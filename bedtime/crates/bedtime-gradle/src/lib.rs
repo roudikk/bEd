@@ -265,13 +265,14 @@ fn follow_workspace(world: &mut World) {
     {
         let mut targets = world.resource_mut::<RunTargets>();
         targets.seen = Some(root.clone());
-        targets.root = gradle.then(|| root.clone());
+        targets.root = gradle.then(|| toolchain::plain_path(&root));
         targets.status = Discovery::NotGradle;
         targets.targets.clear();
     }
     if !gradle {
         return;
     }
+    let root = toolchain::plain_path(&root);
     let memory = world.resource::<RunMemory>().clone();
     let files = discovery::build_files(&root, &memory.projects);
     let fingerprint = discovery::fingerprint(&files);
@@ -626,11 +627,10 @@ fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Resul
         None => {
             let mut terminal = TerminalPanel::new(options);
             terminal.set_title(Some(title));
-            let panel = world.bedtime_mut().open_panel(terminal);
+            // Where there's room for a build's output.
             world
-                .get_entity(panel)
-                .map_err(|_| "The terminal couldn't be placed".to_owned())?;
-            panel
+                .bedtime_mut()
+                .open_panel_at(terminal, bedtime_workbench::Placement::Largest)?
         }
     };
     let mut targets = world.resource_mut::<RunTargets>();

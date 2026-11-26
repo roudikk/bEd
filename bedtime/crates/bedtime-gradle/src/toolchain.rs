@@ -70,6 +70,19 @@ impl Host {
     }
 }
 
+/// `path` in its ordinary spelling: a canonical Windows path is verbatim
+/// (`\\?\C:\p`), which `cmd` can't run a batch file from.
+pub fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(plain) => PathBuf::from(plain),
+        None => path.to_owned(),
+    }
+}
+
 /// Whether `root` is a Gradle build: it has a settings script.
 pub fn is_gradle_build(root: &Path) -> bool {
     ["settings.gradle.kts", "settings.gradle"]
@@ -290,6 +303,16 @@ mod tests {
                 .collect(),
             home: Some(PathBuf::from(home)),
         }
+    }
+
+    #[test]
+    fn verbatim_paths_are_made_plain() {
+        assert_eq!(plain_path(Path::new(r"\\?\C:\p\app")), PathBuf::from(r"C:\p\app"));
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\p")),
+            PathBuf::from(r"\\server\share\p")
+        );
+        assert_eq!(plain_path(Path::new("/home/me/p")), PathBuf::from("/home/me/p"));
     }
 
     #[test]
