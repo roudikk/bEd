@@ -1,0 +1,91 @@
+// bEd's Compose preview: for each project with a JVM target (Kotlin
+// Multiplatform's `jvm()`, or Kotlin/JVM), a `bedPreviewClasspath` task that
+// compiles it and writes what its previews need to run, one path a line:
+// the project's own outputs (classes, resources) under "[project]", the
+// libraries under "[libraries]". Libraries a desktop app would bring but a
+// library module needn't have (Skiko's native runtime, the Swing main
+// dispatcher) are added when missing.
+//
+// Run as: gradlew --init-script bed-preview.gradle --no-configuration-cache
+//         :module:bedPreviewClasspath -PbedPreviewOut=<file>
+// It's in Groovy so it needs no plugin types to compile against.
+
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects { project ->
+        def kotlin = project.extensions.findByName('kotlin')
+        if (kotlin == null) {
+            return
+        }
+        def target = null
+        try {
+            target = kotlin.targets.find { it.platformType.name() == 'jvm' }
+        } catch (ignored) {
+        }
+        if (target == null) {
+            try {
+                if (kotlin.target.platformType.name() == 'jvm') {
+                    target = kotlin.target
+                }
+            } catch (ignored) {
+            }
+        }
+        if (target == null) {
+            return
+        }
+        def main = target.compilations.getByName('main')
+        project.tasks.register('bedPreviewClasspath') { task ->
+            task.group = 'bed'
+            task.description = 'Compiles the JVM target and lists what its Compose previews need.'
+            task.dependsOn(main.compileAllTaskName)
+            try {
+                task.dependsOn(main.processResourcesTaskName)
+            } catch (ignored) {
+            }
+            // Other projects' jars, built.
+            task.dependsOn(main.runtimeDependencyFiles)
+            if (task.metaClass.respondsTo(task, 'notCompatibleWithConfigurationCache', String)) {
+                task.notCompatibleWithConfigurationCache('Reads the project model when it runs')
+            }
+            task.doLast {
+                def own = [] as LinkedHashSet
+                main.output.allOutputs.files.each { own << it }
+                def libraries = [] as LinkedHashSet
+                main.runtimeDependencyFiles.files.each { libraries << it }
+
+                def names = libraries.collect { it.name }
+                def extra = []
+                def skiko = names.find { it ==~ /skiko-awt-\d.*\.jar/ }
+                if (skiko != null && !names.any { it.startsWith('skiko-awt-runtime-') }) {
+                    def version = (skiko =~ /skiko-awt-(.+)\.jar/)[0][1]
+                    def osName = System.getProperty('os.name').toLowerCase()
+                    def os = osName.contains('win') ? 'windows' : (osName.contains('mac') ? 'macos' : 'linux')
+                    def arch = System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'arm64' : 'x64'
+                    extra << "org.jetbrains.skiko:skiko-awt-runtime-${os}-${arch}:${version}"
+                }
+                def coroutines = names.find { it ==~ /kotlinx-coroutines-core-jvm-.*\.jar/ }
+                if (coroutines != null && !names.any { it.startsWith('kotlinx-coroutines-swing') }) {
+                    def version = (coroutines =~ /kotlinx-coroutines-core-jvm-(.+)\.jar/)[0][1]
+                    extra << "org.jetbrains.kotlinx:kotlinx-coroutines-swing:${version}"
+                }
+                extra.each { notation ->
+                    try {
+                        def configuration = project.configurations.detachedConfiguration(
+                            project.dependencies.create(notation))
+                        configuration.transitive = false
+                        configuration.resolve().each { libraries << it }
+                    } catch (Exception e) {
+                        logger.warn("bed: couldn't add ${notation}: ${e.message}")
+                    }
+                }
+
+                def out = new File(project.findProperty('bedPreviewOut') as String)
+                out.parentFile.mkdirs()
+                def text = new StringBuilder('[project]\n')
+                own.findAll { it.exists() }.each { text.append(it.absolutePath).append('\n') }
+                text.append('[libraries]\n')
+                libraries.findAll { it.exists() }.each { text.append(it.absolutePath).append('\n') }
+                out.text = text.toString()
+            }
+        }
+    }
+}

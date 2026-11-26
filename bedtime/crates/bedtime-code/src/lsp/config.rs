@@ -170,6 +170,17 @@ pub const KNOWN_SERVERS: &[KnownServer] = &[
         languages: &["java"],
         home: "https://github.com/eclipse-jdtls/eclipse.jdt.ls",
     },
+    // JetBrains' own (IntelliJ's analysis): it imports Gradle builds,
+    // Kotlin Multiplatform ones included. `${cache}` keeps its index between
+    // starts. Installed as `kotlin-lsp` (Homebrew, or the standalone
+    // archive's launcher on the PATH).
+    KnownServer {
+        name: "kotlin-lsp",
+        program: "kotlin-lsp",
+        arguments: &["--stdio", "--system-path=${cache}"],
+        languages: &["kotlin"],
+        home: "https://github.com/Kotlin/kotlin-lsp",
+    },
     KnownServer {
         name: "kotlin-language-server",
         program: "kotlin-language-server",
@@ -450,6 +461,21 @@ fn config(entry: &ServerEntry, program: &std::path::Path) -> ServerConfig {
                 .map(|value| (name.to_owned(), value.clone()))
         })
         .collect();
+    // A Gradle import needs a JDK and, for Android modules, the SDK; GUI
+    // launches (and Windows generally) seldom have either variable set.
+    if entry.languages.iter().any(|l| l == "kotlin" || l == "java") {
+        let shell = environment::shell_environment();
+        if let Some(jdk) = environment::java_home(shell) {
+            environment
+                .entry("JAVA_HOME".into())
+                .or_insert_with(|| jdk.to_string_lossy().into_owned());
+        }
+        if let Some(sdk) = environment::android_sdk(shell) {
+            environment
+                .entry("ANDROID_HOME".into())
+                .or_insert_with(|| sdk.to_string_lossy().into_owned());
+        }
+    }
     environment.extend(entry.environment.clone());
     ServerConfig {
         name: entry.name.clone(),

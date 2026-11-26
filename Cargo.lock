@@ -533,6 +533,7 @@ dependencies = [
  "bedtime-automation",
  "bedtime-cat",
  "bedtime-code",
+ "bedtime-compose",
  "bedtime-datatree",
  "bedtime-diagram",
  "bedtime-document",
@@ -624,6 +625,16 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "bedtime-compose"
+version = "0.1.0"
+dependencies = [
+ "bedtime-code",
+ "bedtime-ui",
+ "bedtime-workbench",
+ "bevy",
 ]
 
 [[package]]

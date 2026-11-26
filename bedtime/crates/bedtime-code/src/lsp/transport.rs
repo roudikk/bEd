@@ -4,16 +4,16 @@
 //! channel that the owner waits on with the same 100 ms bound.
 use crate::lsp::{Launch, MAX_FRAME_BYTES};
 use serde_json::Value;
-#[cfg(unix)]
-use std::{
-    os::fd::{AsRawFd, RawFd},
-    os::unix::{net::UnixStream, process::CommandExt},
-};
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::{
+    os::fd::{AsRawFd, RawFd},
+    os::unix::{net::UnixStream, process::CommandExt},
 };
 
 const IO_BUDGET: usize = 256 * 1024;
@@ -49,13 +49,89 @@ fn resolve_program(launch: &Launch) -> std::path::PathBuf {
         if !std::env::split_paths(&path).any(|p| p.join(&file).is_file())
             && let Some(home) = home
         {
-            let candidate = std::path::PathBuf::from(home).join(".cargo/bin").join(&file);
+            let candidate = std::path::PathBuf::from(home)
+                .join(".cargo/bin")
+                .join(&file);
             if candidate.is_file() {
                 program = candidate;
             }
         }
     }
     program
+}
+
+/// The server's arguments, with `${cache}` as a folder of its own for this
+/// server and root that outlives it: indexes there make the next start quick
+/// (kotlin-lsp re-imports a Gradle build from scratch without one).
+fn arguments(launch: &Launch) -> Vec<String> {
+    if !launch
+        .config
+        .arguments
+        .iter()
+        .any(|a| a.contains("${cache}"))
+    {
+        return launch.config.arguments.clone();
+    }
+    let cache = server_cache(&launch.config.name, &launch.root);
+    let _ = std::fs::create_dir_all(&cache);
+    let cache = cache.to_string_lossy().into_owned();
+    launch
+        .config
+        .arguments
+        .iter()
+        .map(|a| a.replace("${cache}", &cache))
+        .collect()
+}
+
+/// `<cache>/bed/servers/<server>/<root's name>-<hash of root>`.
+pub(crate) fn server_cache(server: &str, root: &std::path::Path) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut hasher);
+    let name: String = root
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let server: String = server
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cache_directory()
+        .join("servers")
+        .join(server)
+        .join(format!("{name}-{:016x}", hasher.finish()))
+}
+
+/// Where bEd keeps what it can rebuild: the platform's cache folder.
+pub(crate) fn cache_directory() -> std::path::PathBuf {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        std::env::home_dir().map(|home| home.join("Library/Caches"))
+    } else {
+        var("XDG_CACHE_HOME").or_else(|| std::env::home_dir().map(|home| home.join(".cache")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("bed")
 }
 
 fn validate(launch: &Launch) -> Result<(), String> {
@@ -94,7 +170,7 @@ impl Transport {
         validate(launch)?;
         let program = resolve_program(launch);
         let mut child = Command::new(program)
-            .args(&launch.config.arguments)
+            .args(arguments(launch))
             .envs(&launch.config.environment)
             .current_dir(&launch.root)
             .stdin(Stdio::piped())
@@ -390,7 +466,7 @@ impl Transport {
         validate(launch)?;
         let program = resolve_program(launch);
         let mut child = Command::new(program)
-            .args(&launch.config.arguments)
+            .args(arguments(launch))
             .envs(&launch.config.environment)
             .current_dir(&launch.root)
             .stdin(Stdio::piped())

@@ -5,6 +5,109 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A location's URI as a file: a `file:` URI as itself, and one into a
+/// library (`jar:`, `jrt:`: an archive's entry, which servers like kotlin-lsp
+/// answer with) as the file its text is cached in, which `library_uri` maps
+/// back. That file is written when its text is fetched (`textDocumentContent`).
+pub fn location_uri(uri: &str) -> Result<FileUri, String> {
+    if uri.starts_with("file:") {
+        return FileUri::parse(uri);
+    }
+    let path = library_path(uri).ok_or_else(|| format!("Unsupported location {uri}"))?;
+    let file = FileUri::from_path(&path)?;
+    libraries()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(path, uri.to_owned());
+    Ok(file)
+}
+
+/// The library URI a cached file stands for (see `location_uri`).
+pub fn library_uri(path: &Path) -> Option<String> {
+    libraries()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(path)
+        .cloned()
+}
+
+fn libraries() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, String>> {
+    static LIBRARIES: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+    > = std::sync::OnceLock::new();
+    LIBRARIES.get_or_init(Default::default)
+}
+
+/// `<cache>/libraries/<archive>/<entry>` for `jar:…/archive.jar!/entry` (and
+/// `jrt:/module/entry`). Compiled entries get the extension of the source
+/// the server shows for them, for highlighting.
+fn library_path(uri: &str) -> Option<PathBuf> {
+    let (scheme, rest) = uri.split_once(':')?;
+    if !matches!(scheme, "jar" | "jrt") {
+        return None;
+    }
+    let decoded = decode(rest);
+    let (archive, entry) = match decoded.split_once('!') {
+        Some((archive, entry)) => (
+            archive.rsplit(['/', '\\']).next()?.to_owned(),
+            entry.to_owned(),
+        ),
+        None => (scheme.to_owned(), decoded.clone()),
+    };
+    let clean = |part: &str| -> String {
+        part.chars()
+            .map(|c| {
+                if c.is_alphanumeric() || "-._".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    let mut path = crate::lsp::transport::cache_directory()
+        .join("libraries")
+        .join(clean(&archive));
+    for part in entry
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+    {
+        path.push(clean(part));
+    }
+    let shown = match path.extension().and_then(|e| e.to_str()) {
+        Some("knm") => Some("kt"),
+        Some("class") => Some("java"),
+        _ => None,
+    };
+    if let Some(extension) = shown {
+        path.set_extension(extension);
+    }
+    Some(path)
+}
+
+/// `%XX` escapes decoded (invalid ones kept as they are).
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[at] == b'%'
+            && let (Some(high), Some(low)) = (
+                bytes.get(at + 1).and_then(|b| hex(*b)),
+                bytes.get(at + 2).and_then(|b| hex(*b)),
+            )
+        {
+            out.push((high * 16 + low) as u8);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Validated absolute, local UTF-8 file URI. No remote authority or query state.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileUri(String);
@@ -34,8 +137,7 @@ impl FileUri {
         };
         let mut uri = String::from("file://");
         for b in text.bytes() {
-            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) || (cfg!(windows) && b == b':')
-            {
+            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) || (cfg!(windows) && b == b':') {
                 uri.push(b as char);
             } else {
                 use std::fmt::Write;
@@ -231,10 +333,17 @@ mod tests {
         #[cfg(windows)]
         {
             let uri = FileUri::from_path(path).unwrap();
-            assert!(uri.as_str().starts_with("file:///C:/tmp/a%20b"), "{}", uri.as_str());
+            assert!(
+                uri.as_str().starts_with("file:///C:/tmp/a%20b"),
+                "{}",
+                uri.as_str()
+            );
             // Servers may lowercase or escape the drive; both name the same file.
             for other in ["file:///c:/tmp/x.rs", "file:///c%3A/tmp/x.rs"] {
-                assert_eq!(FileUri::parse(other).unwrap().as_str(), "file:///C:/tmp/x.rs");
+                assert_eq!(
+                    FileUri::parse(other).unwrap().as_str(),
+                    "file:///C:/tmp/x.rs"
+                );
             }
             let verbatim = FileUri::from_path(Path::new(r"\\?\C:\tmp\x.rs")).unwrap();
             assert_eq!(verbatim.as_str(), "file:///C:/tmp/x.rs");
@@ -253,5 +362,31 @@ mod tests {
         ] {
             assert!(FileUri::parse(value).is_err(), "{value}");
         }
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    #[test]
+    fn library_locations_become_cached_files_that_map_back() {
+        let uri = "jar:///c%3A/repo/.kotlin/metadata/runtime-1.12.0-commonMain.klib!/default/linkdata/package_androidx.compose.runtime/06_runtime.knm";
+        let file = location_uri(uri).unwrap();
+        let path = file.path();
+        assert!(path.ends_with("runtime-1.12.0-commonMain.klib/default/linkdata/package_androidx.compose.runtime/06_runtime.kt"));
+        assert_eq!(library_uri(&path).as_deref(), Some(uri));
+        let sources = location_uri("jar:file:///home/me/.gradle/ktor-server-core-3.5.1-sources.jar!/commonMain/io/ktor/Application.kt").unwrap();
+        assert!(
+            sources
+                .path()
+                .ends_with("ktor-server-core-3.5.1-sources.jar/commonMain/io/ktor/Application.kt")
+        );
+        assert!(location_uri("https://example.com/a.kt").is_err());
+        // Nothing climbs out of the cache.
+        let sneaky = location_uri("jar:///a.jar!/../../etc/passwd")
+            .unwrap()
+            .path();
+        assert!(sneaky.starts_with(crate::lsp::transport::cache_directory()));
     }
 }

@@ -114,8 +114,16 @@ pub const VSCODE: &Keymap = &[
         &[keys(PRIMARY_ALT, KeyCode::KeyS)],
     ),
     // Language servers.
-    ("code.go_to_definition", &[keys(NONE, KeyCode::F12)]),
-    ("code.find_references", &[keys(SHIFT, KeyCode::F12)]),
+    // F12 and Shift+F12 as VS Code has them; Ctrl/Cmd+B and Alt+F7 as
+    // IntelliJ does.
+    (
+        "code.go_to_definition",
+        &[keys(NONE, KeyCode::F12), keys(PRIMARY, KeyCode::KeyB)],
+    ),
+    (
+        "code.find_references",
+        &[keys(SHIFT, KeyCode::F12), keys(ALT, KeyCode::F7)],
+    ),
     ("code.rename", &[keys(NONE, KeyCode::F2)]),
     ("code.actions", &[keys(PRIMARY, KeyCode::Period)]),
     // Not Alt-based: Alt with a letter types a character while editing.

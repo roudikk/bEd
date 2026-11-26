@@ -134,7 +134,7 @@ fn progress(world: &mut World) {
     let mut waiting = Vec::with_capacity(pending.len());
     for mut save in pending {
         if save.since.elapsed() >= FORMAT_WAIT {
-                    if let Some(ticket) = save.ticket {
+            if let Some(ticket) = save.ticket {
                 crate::lsp::actions::forget_format(world, ticket);
             }
             world.bedtime_mut().notify(Notification::info(
@@ -144,7 +144,7 @@ fn progress(world: &mut World) {
             report(world, result);
             continue;
         }
-            if save.ticket.is_none() {
+        if save.ticket.is_none() {
             save.ticket = crate::lsp::actions::format_for_save(world, save.panel).ok();
         }
         waiting.push(save);

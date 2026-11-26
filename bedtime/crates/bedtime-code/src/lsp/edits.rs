@@ -195,7 +195,9 @@ pub(crate) fn parse_references(value: &Value, encoding: Encoding) -> Result<Vec<
         .take(10_000)
         .map(|v| {
             Ok(Location {
-                uri: FileUri::parse(v["uri"].as_str().ok_or("Missing reference URI")?)?,
+                uri: super::protocol::location_uri(
+                    v["uri"].as_str().ok_or("Missing reference URI")?,
+                )?,
                 range: serde_json::from_value(v["range"].clone())
                     .map_err(|_| "Invalid reference range")?,
                 encoding,

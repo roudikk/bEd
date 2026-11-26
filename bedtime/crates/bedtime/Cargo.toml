@@ -25,6 +25,8 @@ filesystem = ["dep:bedtime-filesystem", "documents", "bedtime-workbench?/files"]
 file_explorer = ["dep:bedtime-file-explorer", "workbench", "filesystem"]
 # Code editing: the editor, syntax, Structure, language servers.
 code = ["dep:bedtime-code", "workbench", "filesystem"]
+# Compose previews of Kotlin files.
+compose = ["dep:bedtime-compose", "code"]
 # Terminal panels.
 terminal = ["dep:bedtime-terminal", "workbench"]
 # Audio files: a player with waveform and spectrum.
@@ -100,6 +102,7 @@ bedtime-markdown = { workspace = true, optional = true }
 bedtime-mascots = { workspace = true, optional = true }
 bedtime-model = { workspace = true, optional = true }
 bedtime-notes = { workspace = true, optional = true }
+bedtime-compose = { workspace = true, optional = true }
 bedtime-schedules = { workspace = true, optional = true }
 bedtime-search = { workspace = true, optional = true }
 bedtime-sqlite = { workspace = true, optional = true }

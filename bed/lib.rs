@@ -57,6 +57,7 @@ impl PluginGroup for BedPlugins {
             // The file tree, the editor, and the viewers.
             .add(bedtime::file_explorer::FileExplorerPlugin)
             .add(bedtime::code::CodePlugin)
+            .add(bedtime::compose::ComposePreviewPlugin)
             .add(bedtime::hex::HexPlugin)
             .add(bedtime::image::ImagePlugin)
             .add(bedtime::model::ModelViewerPlugin)

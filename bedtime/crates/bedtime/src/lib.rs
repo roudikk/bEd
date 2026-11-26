@@ -57,6 +57,8 @@ pub use bedtime_mascots as mascots;
 pub use bedtime_model as model;
 #[cfg(feature = "notes")]
 pub use bedtime_notes as notes;
+#[cfg(feature = "compose")]
+pub use bedtime_compose as compose;
 #[cfg(feature = "persistence")]
 pub use bedtime_persistence as persistence;
 #[cfg(feature = "schedules")]

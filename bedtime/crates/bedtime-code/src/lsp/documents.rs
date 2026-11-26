@@ -109,6 +109,8 @@ impl Action for RestartLanguageServer {
 #[derive(Resource, Default)]
 struct Definitions {
     latest: Option<RequestOrigin>,
+    /// Where the latest was asked: its byte in the document.
+    byte: usize,
     next_ticket: u64,
 }
 
@@ -237,6 +239,7 @@ pub fn go_to_definition(world: &mut World, panel: Entity, byte: usize) -> Result
     origin.ticket = definitions.next_ticket;
     // Only the latest request's answer is opened.
     definitions.latest = Some(origin);
+    definitions.byte = byte;
     world
         .get::<LanguageServer>(server)
         .unwrap()
@@ -498,7 +501,7 @@ fn receive(world: &mut World) {
                 super::Event::Definition { origin, result } => {
                     if world.resource::<Definitions>().latest == Some(origin) {
                         world.resource_mut::<Definitions>().latest = None;
-                        open_definition(world, result);
+                        open_definition(world, origin, result);
                     }
                 }
                 super::Event::Answer {
@@ -549,7 +552,22 @@ fn connection_mut(
         .filter(|connection| connection.key == document && connection.server == server)
 }
 
-fn open_definition(world: &mut World, result: Result<Vec<Location>, String>) {
+fn open_definition(
+    world: &mut World,
+    origin: RequestOrigin,
+    result: Result<Vec<Location>, String>,
+) {
+    // On the declaration itself, as IntelliJ has it: its usages instead.
+    if let Ok(locations) = &result
+        && let Some((panel, text, byte)) = on_declaration(world, origin, locations)
+    {
+        if let Err(error) = super::actions::show_usages_at(world, panel, &text, byte) {
+            world
+                .bedtime_mut()
+                .notify(Notification::warning(format!("Find Usages: {error}")));
+        }
+        return;
+    }
     let opened = result.and_then(|locations| {
         let location = locations.first().ok_or("No definition found")?;
         let start = location.range.start;
@@ -570,6 +588,30 @@ fn open_definition(world: &mut World, result: Result<Vec<Location>, String>) {
             .bedtime_mut()
             .notify(Notification::warning(format!("Go to Definition: {error}")));
     }
+}
+
+/// The editor asked from, its text and the byte asked about, when the one
+/// definition found is the name that was asked about.
+fn on_declaration(
+    world: &World,
+    origin: RequestOrigin,
+    locations: &[Location],
+) -> Option<(Entity, TextBuffer, usize)> {
+    let [location] = locations else { return None };
+    let byte = world.resource::<Definitions>().byte;
+    let panel = Entity::try_from_bits(origin.panel)?;
+    let document = Entity::try_from_bits(origin.document.id)?;
+    let server = world.get::<DocumentServer>(document)?;
+    if location.uri.path() != server.file {
+        return None;
+    }
+    let workbench = world.bedtime();
+    let text = workbench
+        .cast_document::<TextBuffer>(DocumentId(document))
+        .and_then(|handle| workbench.read_document(handle).cloned())
+        .ok()?;
+    let range = location.encoding.range(&text, location.range).ok()?;
+    (range.start <= byte && byte <= range.end).then_some((panel, text, byte))
 }
 
 /// Close documents no editor shows any more (unless they have unsaved

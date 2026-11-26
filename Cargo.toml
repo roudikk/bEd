@@ -31,7 +31,7 @@ bedtime = { workspace = true, features = [
     "markdown", "datatree", "table", "sqlite", "diagram", "hex",
     "image", "audio", "video", "model", "font",
     "http_client", "web", "notes", "schedules", "mascots",
-    "cat", "frame_rate",
+    "cat", "frame_rate", "compose",
 ] }
 bevy_egui.workspace = true
 bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_winit", "bevy_log", "png", "keyboard", "mouse", "x11", "wayland"] }
@@ -52,6 +52,7 @@ members = [
     "src/hello",
     "bedtime/crates/bedtime-clipboard",
     "bedtime/crates/bedtime-code",
+    "bedtime/crates/bedtime-compose",
     "bedtime/crates/bedtime-hex",
     "bedtime/crates/bedtime-image",
     "bedtime/crates/bedtime-model",
@@ -102,6 +103,7 @@ opt-level = 1
 bedtime = { path = "bedtime/crates/bedtime" }
 bedtime-document = { path = "bedtime/crates/bedtime-document" }
 bedtime-code = { path = "bedtime/crates/bedtime-code" }
+bedtime-compose = { path = "bedtime/crates/bedtime-compose" }
 bedtime-font = { path = "bedtime/crates/bedtime-font" }
 bedtime-hex = { path = "bedtime/crates/bedtime-hex" }
 bedtime-image = { path = "bedtime/crates/bedtime-image" }

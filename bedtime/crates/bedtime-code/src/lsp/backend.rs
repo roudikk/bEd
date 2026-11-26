@@ -201,6 +201,12 @@ struct SyncedDocument {
 enum Pending {
     Initialize,
     Definition(RequestOrigin),
+    /// A definition in a library, waiting for its text.
+    LibrarySource {
+        origin: RequestOrigin,
+        locations: Vec<Location>,
+        path: std::path::PathBuf,
+    },
     LanguageQuery {
         origin: RequestOrigin,
         kind: QueryKind,
@@ -891,6 +897,41 @@ impl Runtime {
             }
             Pending::Definition(origin) => {
                 let result = result.and_then(|value| locations(value, self.capabilities.encoding));
+                // In a library: its text first, for the file it opens as.
+                if let Ok(found) = &result
+                    && let Some(first) = found.first()
+                    && let path = first.uri.path()
+                    && let Some(uri) = super::protocol::library_uri(&path)
+                    && !path.is_file()
+                {
+                    let pending = Pending::LibrarySource {
+                        origin,
+                        locations: found.clone(),
+                        path,
+                    };
+                    self.request(
+                        "workspace/textDocumentContent",
+                        json!({"uri": uri}),
+                        pending,
+                    )?;
+                    return Ok(());
+                }
+                Self::publish(events, Event::Definition { origin, result })?;
+            }
+            Pending::LibrarySource {
+                origin,
+                locations,
+                path,
+            } => {
+                let written = result.and_then(|value| {
+                    let text = value["text"]
+                        .as_str()
+                        .ok_or("The server sent no text for this library file")?;
+                    write_library_file(&path, text)
+                });
+                let result = written
+                    .map(|()| locations)
+                    .map_err(|error| format!("Couldn't show the library's source: {error}"));
                 Self::publish(events, Event::Definition { origin, result })?;
             }
             Pending::LanguageQuery {
@@ -1141,7 +1182,7 @@ impl Runtime {
                 Pending::Initialize => {
                     return Err("Language server initialization timed out".into());
                 }
-                Pending::Definition(origin) => {
+                Pending::Definition(origin) | Pending::LibrarySource { origin, .. } => {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
                     Self::publish(
                         events,
@@ -1291,6 +1332,21 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
     }
     Ok(out)
 }
+/// A library's file as the server showed it, read-only (it's not the
+/// project's to change).
+fn write_library_file(path: &std::path::Path, text: &str) -> Result<(), String> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    let mut permissions = std::fs::metadata(path)
+        .map_err(|e| e.to_string())?
+        .permissions();
+    permissions.set_readonly(true);
+    let _ = std::fs::set_permissions(path, permissions);
+    Ok(())
+}
+
 fn locations(value: &Value, encoding: Encoding) -> Result<Vec<Location>, String> {
     if value.is_null() {
         return Ok(Vec::new());
@@ -1306,7 +1362,7 @@ fn locations(value: &Value, encoding: Encoding) -> Result<Vec<Location>, String>
     values
         .iter()
         .map(|v| {
-            let uri = FileUri::parse(
+            let uri = super::protocol::location_uri(
                 v.get("targetUri")
                     .or_else(|| v.get("uri"))
                     .and_then(Value::as_str)

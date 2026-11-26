@@ -88,6 +88,79 @@ pub fn find_program(program: &str, environment: &BTreeMap<String, String>) -> Op
         .find(|candidate| executable(candidate))
 }
 
+/// The Android SDK, where Gradle's Android plugin would look without a
+/// `local.properties`: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, then where
+/// Android Studio installs it.
+pub fn android_sdk(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let named = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+        .into_iter()
+        .filter_map(|name| variable(environment, name))
+        .map(PathBuf::from);
+    let usual = home(environment).map(|home| {
+        let home = Path::new(home);
+        if cfg!(windows) {
+            variable(environment, "LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("AppData/Local"))
+                .join("Android/Sdk")
+        } else if cfg!(target_os = "macos") {
+            home.join("Library/Android/sdk")
+        } else {
+            home.join("Android/Sdk")
+        }
+    });
+    named
+        .chain(usual)
+        .find(|sdk| sdk.join("platform-tools").is_dir())
+}
+
+/// A JDK for a Java or Kotlin server's build import: `JAVA_HOME`, else the
+/// one IntelliJ or Android Studio bundles, else the newest Gradle provisioned.
+pub fn java_home(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let java =
+        |jdk: &Path| candidates(&jdk.join("bin/java")).any(|candidate| executable(&candidate));
+    if let Some(home) = variable(environment, "JAVA_HOME").map(PathBuf::from)
+        && java(&home)
+    {
+        return Some(home);
+    }
+    let mut found: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        if let Some(local) = variable(environment, "LOCALAPPDATA") {
+            let local = Path::new(local);
+            found.push(local.join("Programs/IntelliJ IDEA/jbr"));
+            found.push(local.join("Programs/Android Studio/jbr"));
+        }
+        found.push(PathBuf::from(
+            r"C:\Program Files\Android\Android Studio\jbr",
+        ));
+    } else if cfg!(target_os = "macos") {
+        found.push(PathBuf::from(
+            "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+        ));
+        found.push(PathBuf::from(
+            "/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home",
+        ));
+    }
+    if let Some(home) = home(environment) {
+        let mut provisioned: Vec<PathBuf> = std::fs::read_dir(Path::new(home).join(".gradle/jdks"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        provisioned.sort();
+        found.extend(provisioned.into_iter().rev());
+    }
+    found.into_iter().find(|jdk| java(jdk))
+}
+
+/// Where bEd keeps what it can make again: the platform's cache folder
+/// (`%LOCALAPPDATA%\bed`, `~/Library/Caches/bed`, `~/.cache/bed`).
+pub fn cache_directory() -> PathBuf {
+    super::transport::cache_directory()
+}
+
 /// Windows names variables case-insensitively (`Path`, not `PATH`).
 fn variable<'a>(environment: &'a BTreeMap<String, String>, name: &str) -> Option<&'a String> {
     environment.get(name).or_else(|| {

@@ -1,0 +1,13 @@
+[package]
+name = "bedtime-compose"
+version.workspace = true
+edition = "2024"
+publish = false
+license.workspace = true
+description = "Compose previews: a Kotlin file's @Preview functions rendered live beside it"
+
+[dependencies]
+bedtime-code.workspace = true
+bedtime-ui.workspace = true
+bedtime-workbench = { workspace = true, features = ["persistence"] }
+bevy = { workspace = true, features = ["std"] }

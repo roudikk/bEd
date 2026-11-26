@@ -10,6 +10,7 @@ bEd is a next-gen IDE built with [Bevy](https://bevy.org/). it brings code editi
 
 - **code editing:** tree-sitter syntax highlighting for 30+ languages, multiple carets, folding, a structure outline with breadcrumbs, find and replace, auto-closing pairs, comment toggling, soft wrap, undo/redo, and VS Code-style keybindings ootb.
 - **language intelligence:** LSP completions, diagnostics, hover docs, go to definition, references, rename, code actions, and formatting. language servers are managed in the **Language Servers** panel.
+- **kotlin and compose multiplatform:** JetBrains' [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) for Kotlin Multiplatform projects (go to definition across modules and into library sources, find usages in an IntelliJ-style popup with each usage's module and source set: <kbd>Shift</kbd>+<kbd>F12</kbd> or <kbd>Alt</kbd>+<kbd>F7</kbd>; on a declaration, go to definition shows its usages), and a **Compose Preview** panel that renders the open file's `@Preview` functions (multipreview annotations included) live, with their animations, and lets you click, drag and scroll inside them. previews run on the module's JVM (desktop) target, so a multiplatform module needs `jvm()` among its targets.
 - **command palette:** every action in one searchable list (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> or <kbd>F1</kbd>).
 - **project search:** search and replace across the workspace, plus a panel that collects TODO/FIXME/HACK comments.
 - **git:** browse changes and diffs, stage or unstage individual changes, commit and amend, switch branches, fetch, pull, push, and resolve conflicts.
@@ -36,6 +37,8 @@ bEd is a next-gen IDE built with [Bevy](https://bevy.org/). it brings code editi
   ```sh
   sudo apt install build-essential pkg-config libasound2-dev libudev-dev       libx11-dev libxkbcommon-dev libwayland-dev libxdo-dev       libgtk-3-dev libwebkit2gtk-4.1-dev       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev       gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
   ```
+
+for Kotlin, install [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) (`brew install JetBrains/utils/kotlin-lsp`, or unpack the standalone archive and put its launcher, `kotlin-lsp` or `bin/intellij-server`, on `PATH` or in the **Language Servers** panel). Kotlin servers and Compose previews find a JDK through `JAVA_HOME`, else the one IntelliJ IDEA or Android Studio bundles, and the Android SDK through `ANDROID_HOME` or Android Studio's default place.
 
 language servers are separate tools installed on your os. install the ones you need and make their executables available on `PATH`, or set their paths in the **Language Servers** panel. git features use the installed `git` executable.
 
