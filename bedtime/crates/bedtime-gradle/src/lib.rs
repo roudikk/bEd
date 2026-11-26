@@ -1,0 +1,641 @@
+//! Running a Gradle build's apps (Kotlin Multiplatform's desktop, Android,
+//! web and iOS apps, and JVM programs), each in a terminal panel so its
+//! output, colours and Ctrl+C work.
+//!
+//! When the workspace is a Gradle build (it has `settings.gradle(.kts)`),
+//! Gradle is asked in the background what it can run ([`discovery`]): bEd's
+//! init script, kept in its cache, lists each project's plugins and run
+//! tasks. Those are the [`RunTargets`]; they're kept with the workspace
+//! ([`RunMemory`], with the last target run) and asked for again when a
+//! build script changes, or on Refresh Run Targets.
+//!
+//! Running a target opens a terminal panel for it (the same one each time,
+//! while it's open) running the command itself, not a shell: a Gradle task
+//! through the wrapper, or for Android and iOS a script of bEd's that
+//! builds, installs and launches the app. Stop sends Ctrl+C, then ends the
+//! process tree if it's still running after a moment.
+//!
+//! Actions: Run… (a picker), Run Again, Stop, Refresh Run Targets and Start
+//! Android Emulator. An app draws its own Run button from `RunTargets`, as
+//! bEd's titlebar does.
+pub mod discovery;
+pub mod launch;
+mod picker;
+pub mod project;
+pub mod toolchain;
+
+use bedtime_persistence::Persisted;
+use bedtime_terminal::{TerminalOptions, TerminalPanel, TerminalShell};
+use bedtime_ui::layouts::ModalAppExt as _;
+use bedtime_workbench::{
+    Action, ActionAppExt as _, ActionInvocation, ActionResult, BedtimeWorldExt as _, ErrorDialog,
+    Handler, ManagedTask, ManagedWork, Notification, OnWorkspaceClose, Root,
+    persistence::{PersistenceAppExt as _, PersistenceDirectory, WorkbenchStore},
+};
+use bevy::prelude::*;
+use project::{GradleProject, RunTarget, TargetKind};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use toolchain::{Host, Platform};
+
+pub use picker::RunPicker;
+
+/// Pick a target and run it.
+pub struct Run;
+impl Action for Run {
+    const KEY: &'static str = "gradle.run";
+    const LABEL: &'static str = "Run…";
+}
+
+/// Run the last target again.
+pub struct RunAgain;
+impl Action for RunAgain {
+    const KEY: &'static str = "gradle.run_again";
+    const LABEL: &'static str = "Run Again";
+}
+
+/// Stop the running target.
+pub struct Stop;
+impl Action for Stop {
+    const KEY: &'static str = "gradle.stop";
+    const LABEL: &'static str = "Stop";
+}
+
+/// Ask Gradle again what the build can run.
+pub struct RefreshRunTargets;
+impl Action for RefreshRunTargets {
+    const KEY: &'static str = "gradle.refresh";
+    const LABEL: &'static str = "Refresh Run Targets";
+}
+
+/// Boot the first Android virtual device.
+pub struct StartAndroidEmulator;
+impl Action for StartAndroidEmulator {
+    const KEY: &'static str = "gradle.start_emulator";
+    const LABEL: &'static str = "Start Android Emulator";
+}
+
+/// How often build scripts are checked for changes.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+/// How long Stop waits after Ctrl+C before ending the process tree.
+const STOP_GRACE: Duration = Duration::from_secs(3);
+
+pub struct GradlePlugin;
+
+impl Plugin for GradlePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<RunTargets>()
+            .init_resource::<RunMemory>()
+            .init_resource::<RunPicker>()
+            .persist::<RunMemory, WorkbenchStore>()
+            .add_action_handler::<Run>(
+                Handler::new(|world, _| picker::open(world))
+                    .available_when(|world, _| !world.resource::<RunTargets>().targets.is_empty()),
+            )
+            .add_action_handler::<RunAgain>(
+                Handler::new(run_again).available_when(|world, _| last_target(world).is_some()),
+            )
+            .add_action_handler::<Stop>(
+                Handler::new(stop_action).available_when(|world, _| is_running(world)),
+            )
+            .add_action_handler::<RefreshRunTargets>(
+                Handler::new(|world, _| {
+                    refresh(world);
+                    Ok(())
+                })
+                .available_when(|world, _| world.resource::<RunTargets>().is_gradle()),
+            )
+            .add_action_handler::<StartAndroidEmulator>(
+                Handler::new(start_emulator).available_when(|world, _| {
+                    world
+                        .resource::<RunTargets>()
+                        .targets
+                        .iter()
+                        .any(|target| matches!(target.kind, TargetKind::Android { .. }))
+                }),
+            )
+            .add_modal(picker::draw)
+            .add_systems(
+                Update,
+                (follow_workspace, watch_build_files, collect, follow_runs).chain(),
+            )
+            .add_systems(OnWorkspaceClose, forget);
+    }
+}
+
+/// What the workspace's build is, as far as running goes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Discovery {
+    /// Not a Gradle build.
+    #[default]
+    NotGradle,
+    /// Gradle is being asked.
+    Discovering,
+    Ready,
+    /// Gradle couldn't say; the targets are what it said last, if anything.
+    Failed(String),
+}
+
+/// The workspace's run targets, and what's running.
+#[derive(Resource, Default)]
+pub struct RunTargets {
+    /// The build's root, for a Gradle build.
+    root: Option<PathBuf>,
+    /// The workspace root last looked at.
+    seen: Option<PathBuf>,
+    pub status: Discovery,
+    pub targets: Vec<RunTarget>,
+    discovering: Option<ManagedTask<Result<Vec<GradleProject>, String>>>,
+    /// Asked for again while discovering: start over when it's done.
+    again: bool,
+    /// The build files, and their fingerprint when last discovered.
+    files: Vec<PathBuf>,
+    fingerprint: Option<u64>,
+    checked: Option<Instant>,
+    /// Each target's terminal, while it's open, in the order last run.
+    panels: Vec<(String, Entity)>,
+    /// Panels sent Ctrl+C by Stop, and when to end them if still running.
+    stopping: Vec<(Entity, Instant)>,
+    /// An Android target waiting for its device check.
+    preparing: Option<(RunTarget, ManagedTask<Result<String, String>>)>,
+}
+
+impl RunTargets {
+    pub fn is_gradle(&self) -> bool {
+        self.root.is_some()
+    }
+
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    pub fn target(&self, id: &str) -> Option<&RunTarget> {
+        self.targets.iter().find(|target| target.id == id)
+    }
+
+    /// A target's terminal, while it's open.
+    pub fn panel(&self, id: &str) -> Option<Entity> {
+        self.panels
+            .iter()
+            .find(|(target, _)| target == id)
+            .map(|(_, panel)| *panel)
+    }
+
+    /// Whether an Android target is waiting for its device check.
+    pub fn is_preparing(&self) -> bool {
+        self.preparing.is_some()
+    }
+}
+
+/// What's kept with the workspace: the last target run, and what Gradle
+/// said the build has (so a workspace opens with its targets without
+/// asking Gradle again, unless a build file changed since).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize, Persisted)]
+#[persisted(key = "gradle_run")]
+pub struct RunMemory {
+    #[serde(default)]
+    pub last: Option<String>,
+    #[serde(default)]
+    pub root: Option<PathBuf>,
+    #[serde(default)]
+    pub projects: Vec<GradleProject>,
+    #[serde(default)]
+    pub fingerprint: Option<u64>,
+}
+
+/// The last target run, if it's still one of the build's.
+pub fn last_target(world: &World) -> Option<&RunTarget> {
+    let last = world.resource::<RunMemory>().last.as_deref()?;
+    world.resource::<RunTargets>().target(last)
+}
+
+/// Whether a target's terminal is running it.
+pub fn is_running(world: &World) -> bool {
+    running(world).next().is_some()
+}
+
+/// The targets running, most recently run first.
+pub fn running(world: &World) -> impl Iterator<Item = (&str, Entity)> {
+    let targets = world.resource::<RunTargets>();
+    targets
+        .panels
+        .iter()
+        .rev()
+        .filter(|(_, panel)| {
+            world
+                .get::<TerminalPanel>(*panel)
+                .is_some_and(TerminalPanel::is_running)
+                && !targets.stopping.iter().any(|(stopping, _)| stopping == panel)
+        })
+        .map(|(id, panel)| (id.as_str(), *panel))
+}
+
+/// Where bEd keeps its scripts for runs, and the init script.
+fn cache(world: &World) -> PathBuf {
+    world
+        .get_resource::<PersistenceDirectory>()
+        .and_then(|directory| directory.join("cache"))
+        .map(|cache| cache.join("gradle"))
+        .unwrap_or_else(|| std::env::temp_dir().join("bedtime-gradle"))
+}
+
+/// The workspace was switched: its targets are another's.
+fn forget(world: &mut World) {
+    world.insert_resource(RunMemory::default());
+    let mut targets = world.resource_mut::<RunTargets>();
+    if let Some(task) = targets.discovering.take() {
+        task.cancel();
+    }
+    *targets = RunTargets::default();
+}
+
+/// A new workspace (or the first): if it's a Gradle build, its targets as
+/// kept, if its build files haven't changed since, else from Gradle.
+fn follow_workspace(world: &mut World) {
+    let Some(root) = world.get_resource::<Root>().map(|root| root.0.clone()) else {
+        return;
+    };
+    if world.resource::<RunTargets>().seen.as_ref() == Some(&root) {
+        return;
+    }
+    let gradle = toolchain::is_gradle_build(&root);
+    {
+        let mut targets = world.resource_mut::<RunTargets>();
+        targets.seen = Some(root.clone());
+        targets.root = gradle.then(|| root.clone());
+        targets.status = Discovery::NotGradle;
+        targets.targets.clear();
+    }
+    if !gradle {
+        return;
+    }
+    let memory = world.resource::<RunMemory>().clone();
+    let files = discovery::build_files(&root, &memory.projects);
+    let fingerprint = discovery::fingerprint(&files);
+    let kept = memory.root.as_ref() == Some(&root)
+        && memory.fingerprint == Some(fingerprint)
+        && !memory.projects.is_empty();
+    if kept {
+        let listed = list(&root, &memory.projects);
+        let mut targets = world.resource_mut::<RunTargets>();
+        targets.targets = listed;
+        targets.status = Discovery::Ready;
+        targets.files = files;
+        targets.fingerprint = Some(fingerprint);
+    } else {
+        refresh(world);
+    }
+}
+
+/// The run targets of `projects`, and of the Xcode projects in `root`.
+fn list(root: &Path, projects: &[GradleProject]) -> Vec<RunTarget> {
+    let xcode = project::find_xcode_projects(root);
+    project::run_targets(projects, &xcode, Platform::current() == Platform::MacOs)
+}
+
+/// Ask Gradle what the build runs, in the background (again, after the
+/// current asking, if it's under way).
+pub fn refresh(world: &mut World) {
+    let Some(root) = world.resource::<RunTargets>().root.clone() else {
+        return;
+    };
+    if world.resource::<RunTargets>().discovering.is_some() {
+        world.resource_mut::<RunTargets>().again = true;
+        return;
+    }
+    let init_script = match discovery::write_init_script(&cache(world)) {
+        Ok(path) => path,
+        Err(error) => {
+            world.resource_mut::<RunTargets>().status = Discovery::Failed(error);
+            return;
+        }
+    };
+    let task = world.resource_mut::<ManagedWork>().spawn_task(
+        None,
+        "List run targets",
+        move |cancel| {
+            let java_home = toolchain::java_home(&Host::current());
+            discovery::discover(&root, &init_script, java_home.as_deref(), |pause| {
+                cancel.wait(pause)
+            })
+        },
+    );
+    let mut targets = world.resource_mut::<RunTargets>();
+    match task {
+        Ok(task) => {
+            targets.discovering = Some(task);
+            targets.status = Discovery::Discovering;
+        }
+        Err(error) => targets.status = Discovery::Failed(error),
+    }
+}
+
+/// Ask again when a build file changes.
+fn watch_build_files(world: &mut World) {
+    let targets = world.resource::<RunTargets>();
+    let due = targets
+        .checked
+        .is_none_or(|checked| checked.elapsed() >= WATCH_EVERY);
+    if targets.root.is_none() || targets.discovering.is_some() || !due {
+        return;
+    }
+    let fingerprint = discovery::fingerprint(&targets.files);
+    let changed = targets.fingerprint.is_some_and(|known| known != fingerprint);
+    world.resource_mut::<RunTargets>().checked = Some(Instant::now());
+    if changed {
+        refresh(world);
+    }
+}
+
+/// Gradle's answer, and the Android device check.
+fn collect(world: &mut World) {
+    let finished = world
+        .resource::<RunTargets>()
+        .discovering
+        .as_ref()
+        .and_then(|task| task.try_recv().ok());
+    if let Some(result) = finished {
+        let root = world.resource::<RunTargets>().root.clone();
+        world.resource_mut::<RunTargets>().discovering = None;
+        if let Some(root) = root {
+            let projects = match &result {
+                Ok(projects) => projects.clone(),
+                Err(_) => world.resource::<RunMemory>().projects.clone(),
+            };
+            let files = discovery::build_files(&root, &projects);
+            let fingerprint = discovery::fingerprint(&files);
+            let listed = list(&root, &projects);
+            let mut targets = world.resource_mut::<RunTargets>();
+            targets.files = files;
+            targets.fingerprint = Some(fingerprint);
+            targets.targets = listed;
+            match result {
+                Ok(projects) => {
+                    targets.status = Discovery::Ready;
+                    let mut memory = world.resource_mut::<RunMemory>();
+                    memory.root = Some(root);
+                    memory.projects = projects;
+                    memory.fingerprint = Some(fingerprint);
+                }
+                Err(error) => {
+                    warn!("Run targets: {error}");
+                    targets.status = Discovery::Failed(error.clone());
+                    world
+                        .bedtime_mut()
+                        .notify(Notification::error(format!("Run targets: {error}")));
+                }
+            }
+        }
+        if std::mem::take(&mut world.resource_mut::<RunTargets>().again) {
+            refresh(world);
+        }
+    }
+
+    let checked = world
+        .resource::<RunTargets>()
+        .preparing
+        .as_ref()
+        .and_then(|(_, task)| task.try_recv().ok());
+    if let Some(result) = checked
+        && let Some((target, _)) = world.resource_mut::<RunTargets>().preparing.take()
+    {
+        let result = result.and_then(|device| start(world, &target, Some(device)));
+        if let Err(error) = result {
+            world.bedtime_mut().request_error_dialog(ErrorDialog {
+                title: format!("Run {}", target.label),
+                message: error,
+                details: None,
+            });
+        }
+    }
+}
+
+/// Forget closed terminals; end the process trees Stop gave a moment to.
+fn follow_runs(world: &mut World) {
+    let (panels, stopping) = {
+        let targets = world.resource::<RunTargets>();
+        (targets.panels.clone(), targets.stopping.clone())
+    };
+    let open: Vec<(String, Entity)> = panels
+        .into_iter()
+        .filter(|(_, panel)| world.get::<TerminalPanel>(*panel).is_some())
+        .collect();
+    let mut waiting = Vec::new();
+    for (panel, deadline) in stopping {
+        let Some(mut terminal) = world.get_mut::<TerminalPanel>(panel) else {
+            continue;
+        };
+        if !terminal.is_running() {
+            continue;
+        }
+        if Instant::now() >= deadline {
+            terminal.stop();
+        } else {
+            waiting.push((panel, deadline));
+        }
+    }
+    let mut targets = world.resource_mut::<RunTargets>();
+    if targets.panels.len() != open.len() {
+        targets.panels = open;
+    }
+    if targets.stopping.len() != waiting.len() {
+        targets.stopping = waiting;
+    }
+}
+
+/// Run target `id`, remembering it as the last.
+pub fn run(world: &mut World, id: &str) -> Result<(), String> {
+    let target = world
+        .resource::<RunTargets>()
+        .target(id)
+        .cloned()
+        .ok_or_else(|| format!("{id} isn't one of the build's run targets"))?;
+    if let Some(reason) = &target.unavailable {
+        return Err(format!("{} can't run here: {reason}", target.label));
+    }
+    let mut memory = world.resource_mut::<RunMemory>();
+    if memory.last.as_deref() != Some(id) {
+        memory.last = Some(id.to_owned());
+    }
+    match target.kind {
+        TargetKind::Android { .. } => check_device(world, target),
+        _ => start(world, &target, None),
+    }
+}
+
+fn run_again(world: &mut World, _: ActionInvocation) -> ActionResult {
+    let id = last_target(world)
+        .map(|target| target.id.clone())
+        .ok_or("Nothing has run yet")?;
+    run(world, &id)
+}
+
+fn stop_action(world: &mut World, _: ActionInvocation) -> ActionResult {
+    stop(world);
+    Ok(())
+}
+
+/// Stop the last target run if it's running, else every target running:
+/// Ctrl+C first, so a build cancels and an app closes on its own terms,
+/// then, if it's still running after a moment, its whole process tree.
+pub fn stop(world: &mut World) {
+    let last = world.resource::<RunMemory>().last.clone();
+    let running: Vec<(String, Entity)> = running(world)
+        .map(|(id, panel)| (id.to_owned(), panel))
+        .collect();
+    let chosen: Vec<Entity> = match running.iter().find(|(id, _)| Some(id) == last.as_ref()) {
+        Some((_, panel)) => vec![*panel],
+        None => running.iter().map(|(_, panel)| *panel).collect(),
+    };
+    let deadline = Instant::now() + STOP_GRACE;
+    for panel in chosen {
+        if let Some(mut terminal) = world.get_mut::<TerminalPanel>(panel) {
+            terminal.interrupt();
+        }
+        world
+            .resource_mut::<RunTargets>()
+            .stopping
+            .push((panel, deadline));
+    }
+}
+
+/// What a run needs to know about this computer, for the build at `root`.
+fn context(world: &World, root: &Path, device: Option<String>) -> launch::Context {
+    let host = Host::current();
+    launch::Context {
+        root: root.to_owned(),
+        platform: host.platform,
+        java_home: toolchain::java_home(&host),
+        android_sdk: toolchain::android_sdk(root, &host, Path::is_file),
+        device,
+        cache: cache(world),
+    }
+}
+
+/// Before an Android target runs: is a device online? Asked of `adb` in the
+/// background; the run starts when it says one is (`collect`).
+fn check_device(world: &mut World, target: RunTarget) -> Result<(), String> {
+    if world.resource::<RunTargets>().preparing.is_some() {
+        return Err("An Android run is already being started".into());
+    }
+    let root = world.resource::<RunTargets>().root.clone().ok_or("Not a Gradle build")?;
+    let context = context(world, &root, None);
+    let sdk = context.android_sdk.clone().ok_or(
+        "The Android SDK wasn't found. Set ANDROID_HOME, or sdk.dir in the build's local.properties.",
+    )?;
+    let task = world.resource_mut::<ManagedWork>().spawn_task(
+        None,
+        "Find an Android device",
+        move |_| online_device(&sdk, context.platform),
+    )?;
+    world.resource_mut::<RunTargets>().preparing = Some((target, task));
+    Ok(())
+}
+
+/// The first device `adb` has online, or why there's none.
+fn online_device(sdk: &Path, platform: Platform) -> Result<String, String> {
+    let adb = toolchain::adb(sdk, platform);
+    let output = discovery::quiet_command(&adb)
+        .arg("devices")
+        .output()
+        .map_err(|error| format!("adb couldn't start ({}): {error}", adb.display()))?;
+    let listed = String::from_utf8_lossy(&output.stdout);
+    if let Some(device) = toolchain::online_devices(&listed).into_iter().next() {
+        return Ok(device);
+    }
+    let avds = list_avds(sdk, platform);
+    Err(match avds.first() {
+        Some(avd) => format!(
+            "No Android device is online. Connect one, or start an emulator: \
+             Start Android Emulator boots {avd}."
+        ),
+        None => "No Android device is online, and there's no emulator to start. \
+                 Connect a device, or create a virtual device in Android Studio."
+            .to_owned(),
+    })
+}
+
+/// The SDK's virtual devices.
+fn list_avds(sdk: &Path, platform: Platform) -> Vec<String> {
+    discovery::quiet_command(toolchain::emulator(sdk, platform))
+        .arg("-list-avds")
+        .output()
+        .map(|output| toolchain::avds(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_default()
+}
+
+/// Boot the first virtual device, left running on its own.
+fn start_emulator(world: &mut World, _: ActionInvocation) -> ActionResult {
+    let root = world.resource::<RunTargets>().root.clone().ok_or("Not a Gradle build")?;
+    let host = Host::current();
+    let sdk = toolchain::android_sdk(&root, &host, Path::is_file)
+        .ok_or("The Android SDK wasn't found")?;
+    let platform = host.platform;
+    let avd = list_avds(&sdk, platform)
+        .into_iter()
+        .next()
+        .ok_or("There's no Android virtual device to start")?;
+    discovery::quiet_command(toolchain::emulator(&sdk, platform))
+        .args(["-avd", &avd])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("The emulator couldn't start: {error}"))?;
+    world
+        .bedtime_mut()
+        .notify(Notification::info(format!("Starting the {avd} emulator")));
+    Ok(())
+}
+
+/// Run `target` in its terminal: the one it ran in before, while that's
+/// open (restarted), else a new one.
+fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Result<(), String> {
+    let root = world.resource::<RunTargets>().root.clone().ok_or("Not a Gradle build")?;
+    let context = context(world, &root, device);
+    let launch = launch::launch(target, &context)?;
+    if let Some((path, script)) = &launch.script {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)
+                .map_err(|error| format!("{}: {error}", folder.display()))?;
+        }
+        std::fs::write(path, script).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    let options = TerminalOptions {
+        working_directory: Some(root),
+        shell: Some(TerminalShell::new(launch.program, launch.args)),
+        env: launch.env.into_iter().collect(),
+        ..TerminalOptions::default()
+    };
+    let title = format!("Run {}", target.label);
+    let reused = world
+        .resource::<RunTargets>()
+        .panel(&target.id)
+        .filter(|panel| world.get::<TerminalPanel>(*panel).is_some());
+    let panel = match reused {
+        Some(panel) => {
+            let mut terminal = world.get_mut::<TerminalPanel>(panel).unwrap();
+            terminal.options = options;
+            terminal.set_title(Some(title));
+            terminal.restart();
+            let _ = world.bedtime_mut().layouts_mut().focus_panel(panel);
+            panel
+        }
+        None => {
+            let mut terminal = TerminalPanel::new(options);
+            terminal.set_title(Some(title));
+            let panel = world.bedtime_mut().open_panel(terminal);
+            world
+                .get_entity(panel)
+                .map_err(|_| "The terminal couldn't be placed".to_owned())?;
+            panel
+        }
+    };
+    let mut targets = world.resource_mut::<RunTargets>();
+    targets.panels.retain(|(id, _)| *id != target.id);
+    targets.panels.push((target.id.clone(), panel));
+    targets.stopping.retain(|(stopping, _)| *stopping != panel);
+    Ok(())
+}

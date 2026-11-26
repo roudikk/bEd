@@ -1,0 +1,96 @@
+// Written by bEd (bedtime-gradle) to its cache, and passed to Gradle with
+// --init-script: it adds one task, `bedRunTargets`, which prints what each
+// project can run as JSON between two marker lines. It changes nothing in
+// the build. Groovy, so plugins' types are looked up as it runs: a project
+// without a plugin never fails to compile against it.
+import groovy.json.JsonOutput
+
+// Plugins that say what a project is.
+def bedPlugins = [
+    'com.android.application',
+    'com.android.library',
+    'org.jetbrains.kotlin.multiplatform',
+    'org.jetbrains.kotlin.jvm',
+    'org.jetbrains.compose',
+    'org.jetbrains.compose.hot-reload',
+    'application',
+    'io.ktor.plugin',
+    'org.springframework.boot',
+]
+
+// Tasks that run something, by name.
+def bedRuns = { String name ->
+    name == 'run' ||
+        name == 'wasmJsBrowserDevelopmentRun' ||
+        name == 'jsBrowserDevelopmentRun' ||
+        (name.startsWith('hotRun') && !name.endsWith('Async') && !name.endsWith('Argfile')) ||
+        (name ==~ /install[A-Za-z0-9]*Debug/ && !name.contains('AndroidTest'))
+}
+
+def bedDescribe = { project ->
+    def info = [
+        path: project.path,
+        dir: project.projectDir.absolutePath,
+        plugins: bedPlugins.findAll { id ->
+            try { project.pluginManager.hasPlugin(id) } catch (ignored) { false }
+        },
+        tasks: project.tasks.names.findAll { bedRuns(it) }.sort(),
+    ]
+    // Kotlin/JS and Wasm targets that build an app (`binaries.executable()`):
+    // every browser target has a run task, libraries' included.
+    def kotlin = project.extensions.findByName('kotlin')
+    if (kotlin != null && kotlin.hasProperty('targets')) {
+        def executables = []
+        try {
+            kotlin.targets.each { target ->
+                if (target.name == 'js' || target.name == 'wasmJs') {
+                    try {
+                        if (target.binaries.any { it.class.name.contains('Executable') }) {
+                            executables << target.name
+                        }
+                    } catch (ignored) {}
+                }
+            }
+        } catch (ignored) {}
+        info.executables = executables
+    }
+    if (project.pluginManager.hasPlugin('com.android.application')) {
+        try {
+            def android = project.extensions.getByName('android')
+            def id = null
+            try { id = android.defaultConfig.applicationId } catch (ignored) {}
+            if (id == null) {
+                try { id = android.namespace } catch (ignored) {}
+            }
+            if (id != null) info.applicationId = id.toString()
+            try {
+                def suffix = android.buildTypes.findByName('debug')?.applicationIdSuffix
+                if (suffix) info.applicationIdSuffix = suffix.toString()
+            } catch (ignored) {}
+        } catch (ignored) {}
+    }
+    info
+}
+
+def bedProjects = []
+
+gradle.projectsEvaluated { g ->
+    g.rootProject.allprojects.each { project ->
+        try {
+            bedProjects << bedDescribe(project)
+        } catch (error) {
+            bedProjects << [path: project.path, dir: project.projectDir.absolutePath, error: error.toString()]
+        }
+    }
+}
+
+gradle.rootProject { root ->
+    root.tasks.register('bedRunTargets') { task ->
+        try { task.notCompatibleWithConfigurationCache('bEd reads every project') } catch (ignored) {}
+        task.doLast {
+            println '<<<bed-run-targets'
+            println JsonOutput.toJson([version: 1, projects: bedProjects])
+            println 'bed-run-targets>>>'
+        }
+    }
+}

@@ -167,6 +167,12 @@ pub struct TerminalPanel {
     /// Links clicked, opened in `Update`.
     #[reflect(ignore)]
     links: Vec<terminal_links::LinkTarget>,
+    /// The tab's title, rather than what's running (`TerminalPanel::command`).
+    #[reflect(ignore)]
+    title: Option<String>,
+    /// Ctrl+C to send, applied next update (`interrupt`).
+    #[reflect(ignore)]
+    interrupt: bool,
 }
 
 // A saturated backend pauses new process input while this bounded, ordered
@@ -224,6 +230,8 @@ impl Default for TerminalPanel {
             error: None,
             finished: Vec::new(),
             links: Vec::new(),
+            title: None,
+            interrupt: false,
         }
     }
 }
@@ -236,8 +244,51 @@ impl TerminalPanel {
         }
     }
 
+    /// A panel that runs `program` with `args` in `directory` rather than a
+    /// shell, its tab titled `title`. Output, colours and Ctrl+C work as in a
+    /// shell; when the program exits the panel keeps its output, and Restart
+    /// runs it again.
+    pub fn command(
+        title: impl Into<String>,
+        program: impl Into<String>,
+        args: Vec<String>,
+        directory: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        let mut panel = Self::new(TerminalOptions {
+            working_directory: Some(directory.into()),
+            shell: Some(TerminalShell::new(program, args)),
+            ..TerminalOptions::default()
+        });
+        panel.title = Some(title.into());
+        panel
+    }
+
     pub fn status(&self) -> &TerminalStatus {
         &self.status
+    }
+
+    /// The tab's own title, if it has one rather than naming what runs.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn set_title(&mut self, title: Option<String>) {
+        self.title = title;
+    }
+
+    /// Whether its process is starting or running (not stopping or exited).
+    pub fn is_running(&self) -> bool {
+        matches!(
+            self.status,
+            TerminalStatus::Pending | TerminalStatus::Starting | TerminalStatus::Running
+        ) && self.action.is_none()
+            && !self.restart_after_stop
+    }
+
+    /// Send Ctrl+C, as if typed: the program can stop on its own terms
+    /// (a build cancels, a server shuts down). Applied next update.
+    pub fn interrupt(&mut self) {
+        self.interrupt = true;
     }
 
     /// Take the running shell out of this panel, to carry it to another
@@ -390,10 +441,12 @@ impl Panel for TerminalPanel {
                 })
                 .show(ui, |ui| {
                     if !accepts_input {
+                        // A command panel names its program, not a shell.
+                        let what = if state.title.is_some() { "Process" } else { "Shell" };
                         ui.horizontal(|ui| {
                             match &state.status {
                                 TerminalStatus::Pending | TerminalStatus::Starting => {
-                                    ui.weak("Starting shell…");
+                                    ui.weak(format!("Starting {}…", what.to_lowercase()));
                                 }
                                 TerminalStatus::Running => {
                                     ui.weak("Input paused: waiting for the terminal worker…");
@@ -402,10 +455,10 @@ impl Panel for TerminalPanel {
                                     ui.weak("Stopping…");
                                 }
                                 TerminalStatus::Exited(Some(exit)) => {
-                                    ui.weak(format!("Shell exited: {exit}"));
+                                    ui.weak(format!("{what} exited: {exit}"));
                                 }
                                 TerminalStatus::Exited(None) => {
-                                    ui.weak("Shell stopped");
+                                    ui.weak(format!("{what} stopped"));
                                 }
                                 TerminalStatus::Failed(_) => {
                                     ui.weak("Terminal unavailable");
@@ -691,8 +744,10 @@ fn update_terminals(
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| runtime.pty.shell_name().to_owned())
         });
-        let title: String = name
+        let title: String = state
+            .title
             .as_deref()
+            .or(name.as_deref())
             .unwrap_or(TerminalPanel::LABEL)
             .chars()
             .filter(|ch| !ch.is_control())
@@ -721,6 +776,11 @@ fn update_terminal(
         send_inputs(state, cleanup);
     }
     send_inputs(state, Vec::new());
+    if std::mem::take(&mut state.interrupt)
+        && matches!(state.status, TerminalStatus::Running)
+    {
+        send_inputs(state, vec![TerminalInput::Bytes(vec![0x03])]);
+    }
     if let Some(action) = state.action.take() {
         state.error = None;
         match action {

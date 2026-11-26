@@ -1928,8 +1928,13 @@ mod platform {
             self.cleanup_confirmed
         }
 
+        /// End the shell and everything it started (a build tool's own
+        /// children, say), which on Windows outlive their parent otherwise.
         pub fn request_stop(&mut self) {
             if !self.exited() {
+                for descendant in descendants(self.process_id) {
+                    terminate(descendant);
+                }
                 unsafe { TerminateProcess(self.process.as_raw_handle(), 1) };
             }
         }
@@ -1965,6 +1970,64 @@ mod platform {
     impl Drop for Pty {
         fn drop(&mut self) {
             let _ = self.shutdown();
+        }
+    }
+
+    /// The processes descended from `root`, children first. Read from one
+    /// snapshot of the process table; a process started after it is missed.
+    pub(super) fn descendants(root: u32) -> Vec<u32> {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            System::Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+        };
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Vec::new();
+        }
+        let mut table = Vec::new();
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+        while more {
+            table.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+        }
+        unsafe { CloseHandle(snapshot) };
+        tree(root, &table)
+    }
+
+    /// `root`'s descendants in a table of (process, parent), nearest first.
+    pub(super) fn tree(root: u32, table: &[(u32, u32)]) -> Vec<u32> {
+        let mut found = Vec::new();
+        let mut parents = vec![root];
+        while let Some(parent) = parents.pop() {
+            for &(process, of) in table {
+                // A process is never its own parent, but the idle process
+                // (0) claims to be; skip it and anything seen.
+                if of == parent && process != parent && process != root && !found.contains(&process)
+                {
+                    found.push(process);
+                    parents.push(process);
+                }
+            }
+        }
+        found
+    }
+
+    fn terminate(process: u32) {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{OpenProcess, PROCESS_TERMINATE},
+        };
+        let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, process) };
+        if !handle.is_null() {
+            unsafe {
+                TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
         }
     }
 
@@ -2153,6 +2216,45 @@ mod tests {
         running.wait_text("pinged-$");
         wait_until(|| !running.pty.is_alive());
         running.finish().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_tree_is_found_from_its_root() {
+        // (process, parent): 1 started 2 and 3, 3 started 4; 0 is idle.
+        let table = [(0, 0), (1, 9), (2, 1), (3, 1), (4, 3), (5, 8)];
+        let mut found = platform::tree(1, &table);
+        found.sort();
+        assert_eq!(found, [2, 3, 4]);
+        assert!(platform::tree(0, &table).iter().all(|&process| process != 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conpty_stop_ends_what_the_program_started() {
+        let mut running = Running::start(cmd("ping -n 60 127.0.0.1"));
+        running.wait_text("127.0.0.1");
+        let children = platform::descendants(running.pty.process_id());
+        assert!(!children.is_empty(), "ping runs under cmd");
+        running.pty.command(TerminalCommand::Stop).unwrap();
+        wait_until(|| !running.pty.is_alive());
+        running.finish().unwrap();
+        let alive = |process: u32| {
+            use windows_sys::Win32::{
+                Foundation::CloseHandle,
+                System::Threading::{
+                    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+                },
+            };
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process) };
+            if handle.is_null() {
+                return false;
+            }
+            let exited = unsafe { WaitForSingleObject(handle, 0) } == 0;
+            unsafe { CloseHandle(handle) };
+            !exited
+        };
+        wait_until(|| children.iter().all(|&child| !alive(child)));
     }
 
     #[cfg(windows)]

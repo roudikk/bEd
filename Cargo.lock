@@ -541,6 +541,7 @@ dependencies = [
  "bedtime-font",
  "bedtime-frame-rate",
  "bedtime-git",
+ "bedtime-gradle",
  "bedtime-hex",
  "bedtime-http-client",
  "bedtime-image",
@@ -721,6 +722,19 @@ dependencies = [
  "ron",
  "serde",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bedtime-gradle"
+version = "0.1.0"
+dependencies = [
+ "bedtime-persistence",
+ "bedtime-terminal",
+ "bedtime-ui",
+ "bedtime-workbench",
+ "bevy",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
