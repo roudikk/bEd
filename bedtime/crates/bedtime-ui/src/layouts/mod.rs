@@ -28,6 +28,7 @@ mod templates;
 pub(crate) mod tests;
 mod validation;
 pub mod view;
+mod window_controls;
 
 pub use bedtime_ui_macros::panel;
 pub use chrome::*;

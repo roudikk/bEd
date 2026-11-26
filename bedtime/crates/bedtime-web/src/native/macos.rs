@@ -1,23 +1,18 @@
 //! What wry doesn't offer of a WKWebView: a picture of its page (asked of
 //! WebKit, delivered later on the main thread), making it see-through, and
 //! whether it has the keyboard.
+use super::{Shot, Shots};
 use block2::RcBlock;
 use objc2_app_kit::{NSImage, NSView};
 use objc2_foundation::NSError;
-use std::{
-    ffi::c_void,
-    sync::{Arc, Mutex},
-};
+use std::ffi::c_void;
 use wry::WebViewExtMacOS;
 
-/// A picture of the page: RGBA, premultiplied, top row first.
-pub struct Shot {
-    pub pixels: Vec<u8>,
-    pub size: [usize; 2],
+/// A see-through WKWebView still takes the mouse and keyboard, and WebKit's
+/// snapshots are quick: pages can be drawn by the panel.
+pub fn can_draw_pages() -> bool {
+    true
 }
-
-/// Where a snapshot arrives: `Some(None)` is one that couldn't be taken.
-pub type Shots = Arc<Mutex<Option<Option<Shot>>>>;
 
 #[repr(C)]
 struct CGRect {

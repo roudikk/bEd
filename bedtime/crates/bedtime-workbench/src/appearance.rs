@@ -68,6 +68,8 @@ settings! {
             key: "appearance.window_opacity",
             label: "Opacity",
             ui: slider(OPACITY),
+            // Windows's GPU surfaces here are opaque: nothing shows through.
+            visible: |_, _| !cfg!(windows),
             apply: |world, opacity| world.resource_mut::<AppearanceSettings>().window_opacity = crate::settings::limit(*opacity, OPACITY, 1.0),
         }
         pub WindowBlurEnabled: bool {
@@ -340,15 +342,9 @@ fn theme_row(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, laye
             .notify_failure("Couldn't open the Theme Editor", result);
     }
     if open_folder && let Some(folder) = folder {
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(windows) {
-            "explorer"
-        } else {
-            "xdg-open"
-        };
         let result = std::fs::create_dir_all(&folder)
-            .and_then(|()| std::process::Command::new(opener).arg(&folder).spawn());
+            .map_err(|error| error.to_string())
+            .and_then(|()| bedtime_ui::open_with_system(&folder.to_string_lossy()));
         world
             .bedtime_mut()
             .notify_failure(&format!("Couldn't open {}", folder.display()), result);

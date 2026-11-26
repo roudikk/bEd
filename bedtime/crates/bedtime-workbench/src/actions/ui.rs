@@ -247,7 +247,15 @@ fn conflicts_with_text(key: egui::Key, modifiers: Modifiers) -> bool {
     let control = modifiers.contains(Modifiers::CONTROL);
     let alt = modifiers.contains(Modifiers::ALT);
     let meta = modifiers.contains(Modifiers::META);
-    if !meta && (!control || alt) && key.symbol_or_name().chars().count() == 1 {
+    // A key that types: unmodified or shifted, and on macOS with Option too.
+    // Elsewhere Alt and Ctrl+Alt letters are the app's to bind (as VS Code's
+    // are); an AltGr character still arrives as text.
+    let types = if cfg!(target_os = "macos") {
+        !meta && (!control || alt)
+    } else {
+        !meta && !control && !alt
+    };
+    if types && key.symbol_or_name().chars().count() == 1 {
         return true;
     }
     let primary = if cfg!(target_os = "macos") {
@@ -275,7 +283,11 @@ fn conflicts_with_text(key: egui::Key, modifiers: Modifiers) -> bool {
             | Cut
             | Paste
     ) || primary && matches!(key, A | C | X | V | Z | Y)
-        || control && matches!(key, A | E | B | F | P | N | H | K | U | W)
+        // macOS text fields move with Emacs's Control keys; elsewhere Control
+        // is the primary modifier and these are the app's shortcuts.
+        || cfg!(target_os = "macos")
+            && control
+            && matches!(key, A | E | B | F | P | N | H | K | U | W)
 }
 
 /// The Keyboard Shortcuts section of a settings panel: every registered action

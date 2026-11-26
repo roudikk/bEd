@@ -7,7 +7,6 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     io,
-    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -21,12 +20,30 @@ static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 /// Ordinary application invocations return None. A helper failure must exit,
 /// rather than falling through to GUI startup.
 pub fn run_shell_command(args: impl IntoIterator<Item = OsString>) -> Option<io::Result<()>> {
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
     let executable = args.next()?;
+    // `bed --bedterm-helper +alias ...`: a helper script (Windows).
+    if args.peek().is_some_and(|first| first == shell_bridge::HELPER_ARGUMENT) {
+        args.next();
+        let alias = args.next()?.into_string().ok()?;
+        attach_console();
+        return Some(shell_bridge::invoke(&alias, args));
+    }
     let alias = Path::new(&executable).file_name()?.to_str()?;
     alias
         .starts_with('+')
         .then(|| shell_bridge::invoke(alias, args))
+}
+
+/// A Windows GUI build has no console of its own: use the calling shell's,
+/// so a helper's errors are seen there.
+fn attach_console() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // SAFETY: plain call; failing just leaves output where it was.
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
 }
 
 /// Ergonomic main-entrypoint variant: report helper errors and return its exit
@@ -254,7 +271,9 @@ pub(crate) fn poll(world: &mut World) {
                         arguments: request
                             .arguments
                             .into_iter()
-                            .map(OsString::from_vec)
+                            .map(|argument| {
+                                shell_bridge::os_string(argument).unwrap_or_default()
+                            })
                             .collect(),
                         directory: request.directory,
                         panel,

@@ -89,7 +89,6 @@ fn start(world: &mut World, invocation: ActionInvocation, format: bool) -> Actio
         .get::<DocumentReference>(panel)
         .ok_or("The focused panel has no document")?
         .document();
-    #[cfg(unix)]
     if format {
         if crate::lsp::server_of(world, panel).is_some() {
             let mut pending = world.resource_mut::<PendingSaves>();
@@ -110,8 +109,6 @@ fn start(world: &mut World, invocation: ActionInvocation, format: bool) -> Actio
             ));
         }
     }
-    #[cfg(not(unix))]
-    let _ = format;
     finish(world, document)
 }
 
@@ -137,8 +134,7 @@ fn progress(world: &mut World) {
     let mut waiting = Vec::with_capacity(pending.len());
     for mut save in pending {
         if save.since.elapsed() >= FORMAT_WAIT {
-            #[cfg(unix)]
-            if let Some(ticket) = save.ticket {
+                    if let Some(ticket) = save.ticket {
                 crate::lsp::actions::forget_format(world, ticket);
             }
             world.bedtime_mut().notify(Notification::info(
@@ -148,8 +144,7 @@ fn progress(world: &mut World) {
             report(world, result);
             continue;
         }
-        #[cfg(unix)]
-        if save.ticket.is_none() {
+            if save.ticket.is_none() {
             save.ticket = crate::lsp::actions::format_for_save(world, save.panel).ok();
         }
         waiting.push(save);

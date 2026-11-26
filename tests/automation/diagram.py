@@ -21,8 +21,11 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "diagram" / "sample
 
 def until(bed, check, what, tries=300):
     for _ in range(tries):
-        if check():
-            return
+        try:
+            if check():
+                return
+        except PermissionError:
+            pass  # Windows: the file is being replaced as it's read.
         bed.wait(5)
     bed.screenshot("diagram-failed")
     raise AssertionError(f"never: {what}")

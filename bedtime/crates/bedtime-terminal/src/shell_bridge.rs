@@ -5,19 +5,33 @@
 //! JSON acknowledgement. The UI polls nonblocking sockets, so an incomplete or
 //! unresponsive command cannot stop rendering. Paths are encoded as Unix bytes
 //! rather than strings to preserve names that are not UTF-8.
+//!
+//! Unix: a socket in a private directory, beside symlinks to the executable
+//! named for each alias. Windows: a loopback TCP socket whose clients first
+//! send a per-session secret, beside `+alias.cmd` (cmd, PowerShell) and
+//! extensionless `+alias` (Git Bash) scripts that run the executable with
+//! `--bedterm-helper +alias`; paths travel as UTF-8.
 
 use serde::{Deserialize, Serialize};
-use std::fs::{self, DirBuilder, Permissions};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use std::net::{TcpListener as Listener, TcpStream as Stream};
+#[cfg(unix)]
+use std::os::unix::{
+    fs::{DirBuilderExt, PermissionsExt, symlink},
+    net::{UnixListener as Listener, UnixStream as Stream},
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SOCKET_ENV: &str = "BEDTERM_SOCKET";
 pub const PANE_ENV: &str = "BEDTERM_PANE";
+/// The argument a helper script passes before its alias, where the alias
+/// can't be the executable's own name (Windows).
+pub const HELPER_ARGUMENT: &str = "--bedterm-helper";
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_PATHS: usize = 64;
@@ -32,6 +46,36 @@ const MAX_PANE_BYTES: usize = 128;
 #[cfg(test)]
 const HELPERS: &[&str] = &["+custom", "+alias"];
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+/// An OS string as wire bytes: its own bytes on Unix, UTF-8 on Windows.
+fn os_bytes(value: &OsStr) -> io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(value.as_bytes().to_vec())
+    }
+    #[cfg(not(unix))]
+    {
+        value.to_str().map(|text| text.as_bytes().to_vec()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "The name isn't valid Unicode")
+        })
+    }
+}
+
+/// Wire bytes as an OS string (`os_bytes`'s inverse).
+pub(crate) fn os_string(bytes: Vec<u8>) -> Result<OsString, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Ok(OsString::from_vec(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes)
+            .map(OsString::from)
+            .map_err(|_| "terminal shell command names must be UTF-8".into())
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
@@ -81,7 +125,7 @@ impl Request {
                 alias: "+open".into(),
                 arguments: paths
                     .into_iter()
-                    .map(|path| path.as_os_str().as_bytes().to_vec())
+                    .filter_map(|path| os_bytes(path.as_os_str()).ok())
                     .collect(),
                 directory: PathBuf::from("/"),
                 pane,
@@ -145,7 +189,11 @@ impl PrivateDirectory {
         for _ in 0..32 {
             let nonce = timestamp ^ u128::from(NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed));
             let path = std::env::temp_dir().join(format!("bt-{:x}-{nonce:x}", std::process::id()));
-            match DirBuilder::new().mode(0o700).create(&path) {
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut builder = DirBuilder::new();
+            #[cfg(unix)]
+            builder.mode(0o700);
+            match builder.create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
@@ -176,9 +224,14 @@ impl Drop for PrivateDirectory {
 
 /// A single application's private command socket. Dropping it removes the socket.
 pub struct Bridge {
-    listener: UnixListener,
+    listener: Listener,
     clients: Vec<Client>,
+    /// The endpoint shells are given: the socket's path, or on Windows
+    /// `127.0.0.1:<port>/<secret>`.
     socket_path: PathBuf,
+    /// What a Windows client sends first, proving it was given the endpoint.
+    #[cfg(windows)]
+    secret: String,
     // Keep this last so the sockets are closed before their directory is removed.
     _directory: PrivateDirectory,
 }
@@ -203,18 +256,35 @@ impl Bridge {
                     "Duplicate shell helper alias",
                 ));
             }
-            symlink(&executable, directory.0.join(helper))?;
+            write_helper(&executable, &directory.0, helper)?;
         }
-        let socket_path = directory.socket_path();
-        let listener = UnixListener::bind(&socket_path)?;
-        fs::set_permissions(&socket_path, Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
-        Ok(Self {
-            listener,
-            clients: Vec::new(),
-            socket_path,
-            _directory: directory,
-        })
+        #[cfg(unix)]
+        {
+            let socket_path = directory.socket_path();
+            let listener = Listener::bind(&socket_path)?;
+            fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+            listener.set_nonblocking(true)?;
+            Ok(Self {
+                listener,
+                clients: Vec::new(),
+                socket_path,
+                _directory: directory,
+            })
+        }
+        #[cfg(windows)]
+        {
+            let listener = Listener::bind(("127.0.0.1", 0))?;
+            listener.set_nonblocking(true)?;
+            let secret = secret();
+            let socket_path = PathBuf::from(format!("{}/{secret}", listener.local_addr()?));
+            Ok(Self {
+                listener,
+                clients: Vec::new(),
+                socket_path,
+                secret,
+                _directory: directory,
+            })
+        }
     }
 
     pub fn socket_path(&self) -> &Path {
@@ -269,7 +339,11 @@ impl Bridge {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     if self.clients.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
+                        #[cfg(unix)]
                         self.clients.push(Client::new(stream));
+                        #[cfg(windows)]
+                        self.clients
+                            .push(Client::new(stream, Some(self.secret.clone())));
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -289,7 +363,10 @@ enum Dispatch {
 }
 
 struct Client {
-    stream: UnixStream,
+    stream: Stream,
+    /// The secret its first line must be, until it has been (Windows).
+    #[cfg(windows)]
+    secret: Option<String>,
     input: Vec<u8>,
     output: Option<Vec<u8>>,
     written: usize,
@@ -298,9 +375,11 @@ struct Client {
 }
 
 impl Client {
-    fn new(stream: UnixStream) -> Self {
+    fn new(stream: Stream, #[cfg(windows)] secret: Option<String>) -> Self {
         Self {
             stream,
+            #[cfg(windows)]
+            secret,
             input: Vec::new(),
             output: None,
             written: 0,
@@ -354,6 +433,22 @@ impl Client {
                     }
                     Ok(count) => {
                         self.input.extend_from_slice(&chunk[..count]);
+                        #[cfg(windows)]
+                        if let Some(secret) = &self.secret {
+                            let Some(end) = self.input.iter().position(|&byte| byte == b'\n')
+                            else {
+                                if self.input.len() > MAX_PANE_BYTES {
+                                    return false;
+                                }
+                                continue;
+                            };
+                            // A stranger on the loopback gets no answer at all.
+                            if self.input[..end] != *secret.as_bytes() {
+                                return false;
+                            }
+                            self.input.drain(..=end);
+                            self.secret = None;
+                        }
                         if let Some(end) = self.input.iter().position(|&byte| byte == b'\n') {
                             match decode_request(&self.input[..end]) {
                                 Ok(request) => match handler(request) {
@@ -454,8 +549,13 @@ fn decode_request(bytes: &[u8]) -> Result<Request, String> {
 }
 
 fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
-    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
-    if !path.is_absolute() || path.as_os_str().as_bytes().contains(&0) {
+    if bytes.contains(&0) {
+        return Err(
+            "terminal shell command paths must be absolute and contain no NUL bytes".into(),
+        );
+    }
+    let path = PathBuf::from(os_string(bytes)?);
+    if !path.is_absolute() {
         return Err(
             "terminal shell command paths must be absolute and contain no NUL bytes".into(),
         );
@@ -513,8 +613,8 @@ fn encode_request(paths: Vec<PathBuf>, pane: Option<String>) -> io::Result<Vec<u
     encode_wire_request(WireRequest::Open {
         paths: paths
             .into_iter()
-            .map(|path| path.as_os_str().as_bytes().to_vec())
-            .collect(),
+            .map(|path| os_bytes(path.as_os_str()))
+            .collect::<io::Result<_>>()?,
         pane,
     })
 }
@@ -547,8 +647,8 @@ pub fn invoke(
     validate_alias(alias).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let arguments = arguments
         .into_iter()
-        .map(|argument| argument.into_vec())
-        .collect::<Vec<_>>();
+        .map(|argument| os_bytes(&argument))
+        .collect::<io::Result<Vec<_>>>()?;
     if arguments.len() > MAX_PATHS || arguments.iter().any(|argument| argument.contains(&0)) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -558,7 +658,7 @@ pub fn invoke(
     send_request(encode_wire_request(WireRequest::Invoke {
         alias: alias.into(),
         arguments,
-        directory: std::env::current_dir()?.as_os_str().as_bytes().to_vec(),
+        directory: os_bytes(std::env::current_dir()?.as_os_str())?,
         pane: shell_pane()?,
     })?)
 }
@@ -575,7 +675,7 @@ pub fn open(paths: Vec<PathBuf>) -> io::Result<()> {
 /// Promote this shell's window to an editor workspace at its current directory.
 pub fn workspace() -> io::Result<()> {
     send_request(encode_wire_request(WireRequest::Workspace {
-        root: std::env::current_dir()?.as_os_str().as_bytes().to_vec(),
+        root: os_bytes(std::env::current_dir()?.as_os_str())?,
         pane: shell_pane()?,
     })?)
 }
@@ -605,19 +705,79 @@ fn send_request(request: Vec<u8>) -> io::Result<()> {
             "BEDTERM_SOCKET is not set; run this command from a shell inside a bEd terminal",
         )
     })?;
-    let mut stream = UnixStream::connect(PathBuf::from(socket)).map_err(|error| {
+    let connected = |error: io::Error| {
         io::Error::new(
             error.kind(),
             format!("could not connect to terminal shell command: {error}"),
         )
-    })?;
+    };
+    #[cfg(unix)]
+    let mut stream = Stream::connect(PathBuf::from(socket)).map_err(connected)?;
+    #[cfg(windows)]
+    let mut stream = {
+        let endpoint = socket.to_str().unwrap_or_default();
+        let (address, secret) = endpoint.split_once('/').ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "BEDTERM_SOCKET is malformed")
+        })?;
+        let mut stream = Stream::connect(address).map_err(connected)?;
+        stream.write_all(format!("{secret}\n").as_bytes())?;
+        stream
+    };
     stream.set_read_timeout(Some(COMMAND_TIMEOUT))?;
     stream.set_write_timeout(Some(COMMAND_TIMEOUT))?;
     stream.write_all(&request)?;
     read_reply(stream)
 }
 
-fn read_reply(stream: UnixStream) -> io::Result<()> {
+/// The executable's helper for `alias` in `directory`: a symlink to it named
+/// for the alias on Unix; scripts that run it with the alias on Windows.
+fn write_helper(executable: &Path, directory: &Path, alias: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        symlink(executable, directory.join(alias))
+    }
+    #[cfg(windows)]
+    {
+        let exe = executable.to_str().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "The app's path isn't Unicode")
+        })?;
+        // cmd and PowerShell find `+alias.cmd` on PATH.
+        fs::write(
+            directory.join(format!("{alias}.cmd")),
+            format!("@\"{exe}\" {HELPER_ARGUMENT} {alias} %*\r\n"),
+        )?;
+        // Git Bash and MSYS shells run an extensionless script.
+        fs::write(
+            directory.join(alias),
+            format!(
+                "#!/bin/sh\nexec \"{}\" {HELPER_ARGUMENT} {alias} \"$@\"\n",
+                exe.replace('\\', "/")
+            ),
+        )
+    }
+}
+
+/// A random secret for the loopback endpoint.
+#[cfg(windows)]
+fn secret() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // Each RandomState is seeded from the system's random source.
+    let mut secret = String::new();
+    for index in 0..4u64 {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(index ^ u64::from(std::process::id()));
+        hasher.write_u128(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+        );
+        secret.push_str(&format!("{:016x}", hasher.finish()));
+    }
+    secret
+}
+
+fn read_reply(stream: Stream) -> io::Result<()> {
     let mut bytes = Vec::new();
     BufReader::new(stream)
         .take((MAX_MESSAGE_BYTES + 1) as u64)
@@ -635,12 +795,13 @@ fn read_reply(stream: UnixStream) -> io::Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-    fn connect(bridge: &Bridge) -> UnixStream {
-        let stream = UnixStream::connect(bridge.socket_path()).unwrap();
+    fn connect(bridge: &Bridge) -> Stream {
+        let stream = Stream::connect(bridge.socket_path()).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
@@ -908,5 +1069,72 @@ mod tests {
         assert!(!socket.exists());
         assert!(helpers.iter().all(|helper| !helper.exists()));
         assert!(!directory.exists());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn endpoint(bridge: &Bridge) -> (String, String) {
+        let text = bridge.socket_path().to_str().unwrap();
+        let (address, secret) = text.split_once('/').unwrap();
+        (address.to_owned(), secret.to_owned())
+    }
+
+    #[test]
+    fn helpers_are_scripts_that_name_their_alias() {
+        let bridge = Bridge::with_aliases(["+custom"]).unwrap();
+        let directory = bridge.helper_directory().to_owned();
+        let cmd = fs::read_to_string(directory.join("+custom.cmd")).unwrap();
+        assert!(cmd.contains(&format!("{HELPER_ARGUMENT} +custom %*")), "{cmd}");
+        let sh = fs::read_to_string(directory.join("+custom")).unwrap();
+        assert!(sh.starts_with("#!/bin/sh") && sh.contains("+custom \"$@\""), "{sh}");
+        drop(bridge);
+        assert!(!directory.exists());
+    }
+
+    #[test]
+    fn only_clients_with_the_secret_are_answered() {
+        let mut bridge = Bridge::new().unwrap();
+        let (address, secret) = endpoint(&bridge);
+        let request = encode_request(vec![PathBuf::from(r"C:\tmp\a b.txt")], None).unwrap();
+
+        let mut stranger = Stream::connect(&address).unwrap();
+        stranger.write_all(b"guess\n").unwrap();
+        stranger.write_all(&request).unwrap();
+        for _ in 0..10 {
+            bridge.poll(|_| panic!("a stranger's request ran")).unwrap();
+        }
+        stranger.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut byte = [0];
+        assert!(matches!(stranger.read(&mut byte), Ok(0) | Err(_)));
+
+        let mut client = Stream::connect(&address).unwrap();
+        client.write_all(format!("{secret}\n").as_bytes()).unwrap();
+        client.write_all(&request).unwrap();
+        let mut requests = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while requests.is_empty() && Instant::now() < deadline {
+            bridge
+                .poll(|request| {
+                    requests.push(request);
+                    Ok(())
+                })
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            requests,
+            vec![Request::Open {
+                paths: vec![PathBuf::from(r"C:\tmp\a b.txt")],
+                pane: None
+            }]
+        );
+        for _ in 0..10 {
+            bridge.poll(|_| Ok(())).unwrap();
+        }
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        read_reply(client).unwrap();
     }
 }

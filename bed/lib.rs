@@ -23,6 +23,7 @@
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
 pub mod git;
+pub mod icon;
 pub mod mascots;
 pub mod runtime;
 pub mod search;
@@ -83,6 +84,7 @@ impl PluginGroup for BedPlugins {
             .add(bedtime::frame_rate::FrameRatePlugin)
             .add(bedtime::automation::AutomationPlugin::from_env())
             .add(window::BedWindowPlugin)
+            .add(icon::IconPlugin)
     }
 }
 

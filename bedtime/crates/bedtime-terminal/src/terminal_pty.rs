@@ -529,6 +529,12 @@ impl Drop for TerminalPty {
     }
 }
 
+/// The shell a terminal runs when its options name none.
+#[cfg(windows)]
+pub(crate) fn default_shell() -> io::Result<TerminalShell> {
+    platform::shell(&PtyOptions::default())
+}
+
 fn validate_size(size: WindowSize) -> io::Result<()> {
     let valid = 1..=i16::MAX as u16;
     if valid.contains(&size.num_cols) && valid.contains(&size.num_lines) {
@@ -1490,6 +1496,506 @@ mod platform {
     }
 }
 
+/// Windows ConPTY transport. Anonymous pipes cannot join a `Poller`, so two
+/// small threads move bytes: the reader wakes the worker's poller on output,
+/// and the writer performs blocking pipe writes. The worker still owns
+/// parsing, resize, stop and final cleanup.
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use std::{
+        ffi::OsStr,
+        fs::File,
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+            process::ExitStatusExt,
+        },
+    };
+    use windows_sys::Win32::{
+        Foundation::{HANDLE, WAIT_OBJECT_0},
+        System::{
+            Console::{
+                COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
+                SetConsoleCtrlHandler,
+            },
+            Pipes::CreatePipe,
+            Threading::{
+                CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+            },
+        },
+    };
+
+    /// Non-blocking facade over the pipe threads, shaped like the Unix master.
+    pub struct PipeIo {
+        output: mpsc::Receiver<Vec<u8>>,
+        pending: Vec<u8>,
+        offset: usize,
+        input: Option<mpsc::Sender<Vec<u8>>>,
+    }
+
+    impl Read for PipeIo {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.offset >= self.pending.len() {
+                match self.output.try_recv() {
+                    Ok(bytes) => {
+                        self.pending = bytes;
+                        self.offset = 0;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => return Ok(0),
+                }
+            }
+            let available = &self.pending[self.offset..];
+            let length = available.len().min(buffer.len());
+            buffer[..length].copy_from_slice(&available[..length]);
+            self.offset += length;
+            Ok(length)
+        }
+    }
+
+    impl Write for PipeIo {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let input = self
+                .input
+                .as_ref()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "PTY input closed"))?;
+            input
+                .send(bytes.to_vec())
+                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "PTY input closed"))?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    pub struct Pty {
+        console: Option<HPCON>,
+        process: OwnedHandle,
+        process_id: u32,
+        io: PipeIo,
+        /// Taken by `register`, which starts the reader with the poller.
+        reader: Option<File>,
+        exit_observed: bool,
+        exit_status: Option<ExitStatus>,
+        cleanup_confirmed: bool,
+        shell_name: String,
+    }
+
+    // HPCON is an opaque handle owned exclusively by this worker.
+    unsafe impl Send for Pty {}
+
+    fn coord(size: WindowSize) -> COORD {
+        COORD {
+            X: size.num_cols as i16,
+            Y: size.num_lines as i16,
+        }
+    }
+
+    fn pipe() -> io::Result<(File, File)> {
+        let mut read: HANDLE = std::ptr::null_mut();
+        let mut write: HANDLE = std::ptr::null_mut();
+        if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreatePipe returned two fresh handles that we now own.
+        Ok(unsafe {
+            (
+                File::from(OwnedHandle::from_raw_handle(read)),
+                File::from(OwnedHandle::from_raw_handle(write)),
+            )
+        })
+    }
+
+    fn wide(value: &OsStr) -> Vec<u16> {
+        value.encode_wide().chain(Some(0)).collect()
+    }
+
+    /// Quote one argument by the MSVC runtime's command-line rules.
+    fn quote(argument: &str, out: &mut String) {
+        if !argument.is_empty() && !argument.contains([' ', '\t', '\n', '\u{b}', '"']) {
+            out.push_str(argument);
+            return;
+        }
+        out.push('"');
+        let mut backslashes = 0;
+        for character in argument.chars() {
+            match character {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                _ => {
+                    out.extend(std::iter::repeat_n('\\', backslashes));
+                    out.push(character);
+                    backslashes = 0;
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', backslashes * 2));
+        out.push('"');
+    }
+
+    fn environment_block(options: &PtyOptions) -> Vec<u16> {
+        // Windows variable names are case-insensitive; keep the first spelling.
+        let mut variables: Vec<(String, String)> = std::env::vars_os()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let set = |variables: &mut Vec<(String, String)>, key: &str, value: &str| {
+            variables.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+            variables.push((key.to_owned(), value.to_owned()));
+        };
+        for name in ["COLUMNS", "LINES", "TERMCAP"] {
+            variables.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+        }
+        set(&mut variables, "TERM", "xterm-256color");
+        set(&mut variables, "TERM_PROGRAM", "bed");
+        set(&mut variables, "COLORTERM", "truecolor");
+        for name in &options.env_remove {
+            variables.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+        }
+        for (key, value) in &options.env {
+            set(&mut variables, key, value);
+        }
+        variables.sort_by_key(|(k, _)| k.to_uppercase());
+        let mut block = Vec::new();
+        for (key, value) in variables {
+            block.extend(OsStr::new(&format!("{key}={value}")).encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
+    impl Pty {
+        pub fn spawn(options: &PtyOptions, size: WindowSize) -> io::Result<Self> {
+            let launch = shell(options)?;
+            // Children inherit "ignore Ctrl+C" (set for a new process group,
+            // as some launchers start apps). A shell must get Ctrl+C from its
+            // pseudoconsole to interrupt what it runs, so clear it first.
+            // SAFETY: a plain call; it changes only this process's flag.
+            unsafe { SetConsoleCtrlHandler(None, 0) };
+            let (input_read, input_write) = pipe()?;
+            let (output_read, output_write) = pipe()?;
+            let mut console: HPCON = 0;
+            let result = unsafe {
+                CreatePseudoConsole(
+                    coord(size),
+                    input_read.as_raw_handle(),
+                    output_write.as_raw_handle(),
+                    0,
+                    &mut console,
+                )
+            };
+            if result < 0 {
+                return Err(io::Error::from_raw_os_error(result));
+            }
+            // The pseudoconsole holds its own duplicates of these ends.
+            drop(input_read);
+            drop(output_write);
+            let spawned = Self::create_process(console, &launch, options);
+            let (process, process_id) = match spawned {
+                Ok(spawned) => spawned,
+                Err(error) => {
+                    unsafe { ClosePseudoConsole(console) };
+                    return Err(error);
+                }
+            };
+            let (input, writes) = mpsc::channel::<Vec<u8>>();
+            let mut writer = input_write;
+            thread::Builder::new()
+                .name("bed-conpty-writer".into())
+                .spawn(move || {
+                    for bytes in writes {
+                        if writer.write_all(&bytes).is_err() {
+                            break;
+                        }
+                    }
+                })?;
+            let (_, output) = mpsc::channel();
+            Ok(Pty {
+                console: Some(console),
+                process,
+                process_id,
+                io: PipeIo {
+                    output,
+                    pending: Vec::new(),
+                    offset: 0,
+                    input: Some(input),
+                },
+                reader: Some(output_read),
+                exit_observed: false,
+                exit_status: None,
+                cleanup_confirmed: false,
+                shell_name: crate::process_title::program_name(&launch.program),
+            })
+        }
+
+        fn create_process(
+            console: HPCON,
+            launch: &TerminalShell,
+            options: &PtyOptions,
+        ) -> io::Result<(OwnedHandle, u32)> {
+            let mut command_line = String::new();
+            quote(&launch.program, &mut command_line);
+            for argument in &launch.args {
+                command_line.push(' ');
+                quote(argument, &mut command_line);
+            }
+            let mut command_line = wide(OsStr::new(&command_line));
+            // Canonical paths are verbatim (`\\?\C:\a`), which shells show as
+            // provider paths; start them in the ordinary spelling instead.
+            let directory = options.working_directory.as_deref().map(|directory| {
+                let text = directory.to_string_lossy();
+                let plain = text
+                    .strip_prefix(r"\\?\UNC\")
+                    .map(|share| format!(r"\\{share}"))
+                    .or_else(|| text.strip_prefix(r"\\?\").map(str::to_owned));
+                match plain {
+                    Some(plain) => wide(OsStr::new(&plain)),
+                    None => wide(directory.as_os_str()),
+                }
+            });
+            let environment = environment_block(options);
+
+            let mut attribute_size = 0usize;
+            unsafe {
+                InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut attribute_size)
+            };
+            let mut attributes = vec![0u8; attribute_size];
+            let list = attributes.as_mut_ptr().cast();
+            if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut attribute_size) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let result = (|| {
+                if unsafe {
+                    UpdateProcThreadAttribute(
+                        list,
+                        0,
+                        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                        console as *const std::ffi::c_void,
+                        std::mem::size_of::<HPCON>(),
+                        std::ptr::null_mut(),
+                        std::ptr::null(),
+                    )
+                } == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+                startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+                // Null std handles keep the child from inheriting this app's
+                // console handles instead of the pseudoconsole's.
+                startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                startup.lpAttributeList = list;
+                let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+                if unsafe {
+                    CreateProcessW(
+                        std::ptr::null(),
+                        command_line.as_mut_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        0,
+                        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                        environment.as_ptr().cast(),
+                        directory.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
+                        &startup.StartupInfo,
+                        &mut info,
+                    )
+                } == 0
+                {
+                    let error = io::Error::last_os_error();
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("start shell {:?}: {error}", launch.program),
+                    ));
+                }
+                // SAFETY: CreateProcessW returned owned process/thread handles.
+                let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+                drop(unsafe { OwnedHandle::from_raw_handle(info.hThread) });
+                Ok((process, info.dwProcessId))
+            })();
+            unsafe { DeleteProcThreadAttributeList(list) };
+            result
+        }
+
+        pub fn process_id(&self) -> u32 {
+            self.process_id
+        }
+
+        pub fn foreground_process_name(&self) -> Option<String> {
+            Some(self.shell_name.clone())
+        }
+
+        pub fn resize(&mut self, size: WindowSize) -> io::Result<()> {
+            let console = self
+                .console
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "PTY closed"))?;
+            let result = unsafe { ResizePseudoConsole(console, coord(size)) };
+            if result < 0 {
+                return Err(io::Error::from_raw_os_error(result));
+            }
+            Ok(())
+        }
+
+        pub fn io(&mut self) -> &mut PipeIo {
+            &mut self.io
+        }
+
+        /// Starts the output reader, which wakes `poller` as bytes arrive.
+        pub unsafe fn register(
+            &mut self,
+            poller: &Arc<Poller>,
+            _event: Event,
+            _mode: PollMode,
+        ) -> io::Result<()> {
+            let Some(mut reader) = self.reader.take() else {
+                return Ok(());
+            };
+            let (sender, output) = mpsc::channel();
+            self.io.output = output;
+            let poller = poller.clone();
+            thread::Builder::new()
+                .name("bed-conpty-reader".into())
+                .spawn(move || {
+                    let mut buffer = vec![0; OUTPUT_CHUNK_BYTES];
+                    loop {
+                        match reader.read(&mut buffer) {
+                            Ok(0) | Err(_) => break,
+                            Ok(length) => {
+                                if sender.send(buffer[..length].to_vec()).is_err() {
+                                    break;
+                                }
+                                let _ = poller.notify();
+                            }
+                        }
+                    }
+                    drop(sender);
+                    let _ = poller.notify();
+                })?;
+            Ok(())
+        }
+
+        pub fn reregister(
+            &mut self,
+            _poller: &Arc<Poller>,
+            _event: Event,
+            _mode: PollMode,
+        ) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn exited(&self) -> bool {
+            unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+        }
+
+        pub fn next_child_event(&mut self) -> io::Result<Option<ChildEvent>> {
+            if self.exit_observed || !self.exited() {
+                return Ok(None);
+            }
+            self.exit_observed = true;
+            let mut code = 0u32;
+            if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } != 0 {
+                self.exit_status = Some(ExitStatus::from_raw(code));
+            }
+            // Closing the console lets conhost flush and close the output
+            // pipe, so the reader reaches EOF and the worker can finish.
+            if let Some(console) = self.console.take() {
+                unsafe { ClosePseudoConsole(console) };
+            }
+            Ok(Some(ChildEvent::Exited))
+        }
+
+        pub fn exit_status(&self) -> Option<ExitStatus> {
+            self.exit_status
+        }
+
+        pub fn cleanup_confirmed(&self) -> bool {
+            self.cleanup_confirmed
+        }
+
+        pub fn request_stop(&mut self) {
+            if !self.exited() {
+                unsafe { TerminateProcess(self.process.as_raw_handle(), 1) };
+            }
+        }
+
+        pub fn shutdown(&mut self) -> io::Result<()> {
+            if self.cleanup_confirmed {
+                return Ok(());
+            }
+            self.request_stop();
+            self.io.input = None;
+            if let Some(console) = self.console.take() {
+                unsafe { ClosePseudoConsole(console) };
+            }
+            unsafe { WaitForSingleObject(self.process.as_raw_handle(), 2000) };
+            if self.exit_status.is_none() {
+                let mut code = 0u32;
+                if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } != 0 {
+                    self.exit_status = Some(ExitStatus::from_raw(code));
+                }
+            }
+            self.cleanup_confirmed = self.exited();
+            if self.cleanup_confirmed {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("shell PID {} did not exit", self.process_id),
+                ))
+            }
+        }
+    }
+
+    impl Drop for Pty {
+        fn drop(&mut self) {
+            let _ = self.shutdown();
+        }
+    }
+
+    fn on_path(program: &str) -> bool {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+        })
+    }
+
+    pub fn shell(options: &PtyOptions) -> io::Result<TerminalShell> {
+        if let Some(shell) = &options.shell {
+            return Ok(shell.clone());
+        }
+        let program = ["pwsh.exe", "powershell.exe"]
+            .into_iter()
+            .find(|program| on_path(program))
+            .map(str::to_owned)
+            .or_else(|| std::env::var("COMSPEC").ok())
+            .unwrap_or_else(|| "cmd.exe".to_owned());
+        Ok(TerminalShell {
+            args: if program.contains("powershell") || program.contains("pwsh") {
+                vec!["-NoLogo".to_owned()]
+            } else {
+                Vec::new()
+            },
+            program,
+            login: false,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1602,6 +2108,70 @@ mod tests {
                 let _ = owner.join();
             }
         }
+    }
+
+    #[cfg(windows)]
+    fn cmd(script: &str) -> PtyOptions {
+        PtyOptions {
+            shell: Some(TerminalShell::new(
+                "cmd.exe",
+                vec!["/d".into(), "/c".into(), script.into()],
+            )),
+            ..PtyOptions::default()
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conpty_runs_a_command_and_reports_its_exit() {
+        let mut running = Running::start(cmd("echo bed-conpty-ok & exit /b 3"));
+        running.wait_text("bed-conpty-ok");
+        wait_until(|| !running.pty.is_alive());
+        let mut exit = None;
+        wait_until(|| {
+            for event in running.pty.poll() {
+                if let PtyEvent::Exited(status) = event {
+                    exit = Some(status);
+                }
+            }
+            exit.is_some()
+        });
+        assert_eq!(exit.unwrap().and_then(|status| status.code()), Some(3));
+        running.finish().unwrap();
+        assert!(running.pty.cleanup_confirmed());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conpty_ctrl_c_interrupts_the_running_program() {
+        // A Ctrl+C typed in the terminal reaches a program that waits, even
+        // if this process was started ignoring Ctrl+C.
+        unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 1) };
+        let mut running = Running::start(cmd("ping -n 30 127.0.0.1 & echo pinged-$%errorlevel%"));
+        running.wait_text("127.0.0.1");
+        running.pty.write(b"\x03").unwrap();
+        running.wait_text("pinged-$");
+        wait_until(|| !running.pty.is_alive());
+        running.finish().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conpty_echoes_input_and_stops_an_interactive_shell() {
+        let mut running = Running::start(cmd("set /p line=& call echo got-%line%"));
+        running.pty.write(b"hello\r").unwrap();
+        running.wait_text("got-hello");
+        let mut running = Running::start(PtyOptions {
+            shell: Some(TerminalShell::new("cmd.exe", vec!["/d".into(), "/q".into()])),
+            ..PtyOptions::default()
+        });
+        running.pty.write(b"echo interactive-ok\r").unwrap();
+        running.wait_text("interactive-ok");
+        running.pty.resize(WindowSize { num_cols: 100, ..size() }).unwrap();
+        running.pty.command(TerminalCommand::Stop).unwrap();
+        wait_until(|| !running.pty.is_alive());
+        running.finish().unwrap();
+        assert!(running.pty.cleanup_confirmed());
     }
 
     #[test]

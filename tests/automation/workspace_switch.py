@@ -22,7 +22,7 @@ def git(root, *args):
 
 
 def terminal(bed):
-    return any(bed.exists(label) for label in ("zsh", "bash", "Terminal"))
+    return any(bed.exists(label) for label in ("zsh", "bash", "pwsh", "powershell", "cmd", "Terminal"))
 
 
 with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as other:

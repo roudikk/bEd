@@ -17,9 +17,25 @@ impl FileUri {
         if text.contains('\0') {
             return Err("File name contains NUL".into());
         }
+        // Windows: `C:\a\b` is `file:///C:/a/b`, with one drive-letter case.
+        #[cfg(windows)]
+        let text = &{
+            // Canonical paths are verbatim (`\\?\C:\a`); servers want `C:\a`.
+            let text = text
+                .strip_prefix(r"\\?\UNC\")
+                .map(|share| format!(r"\\{share}"))
+                .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(text).to_owned());
+            let mut text = text.replace('\\', "/");
+            if text.as_bytes().get(1) == Some(&b':') {
+                text[..1].make_ascii_uppercase();
+                text.insert(0, '/');
+            }
+            text
+        };
         let mut uri = String::from("file://");
         for b in text.bytes() {
-            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) || (cfg!(windows) && b == b':')
+            {
                 uri.push(b as char);
             } else {
                 use std::fmt::Write;
@@ -54,7 +70,7 @@ impl FileUri {
             }
         }
         let path = String::from_utf8(bytes).map_err(|_| "File URI is not UTF-8")?;
-        Self::from_path(Path::new(&path))
+        Self::from_path(&local_path(path))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -74,8 +90,23 @@ impl FileUri {
                 at += 1;
             }
         }
-        PathBuf::from(String::from_utf8(out).unwrap())
+        local_path(String::from_utf8(out).unwrap())
     }
+}
+/// A decoded URI path as a local path: `/C:/a` is `C:\a` on Windows.
+fn local_path(path: String) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let bytes = path.as_bytes();
+        let path = if bytes.len() >= 3 && bytes[0] == b'/' && bytes[2] == b':' {
+            &path[1..]
+        } else {
+            &path
+        };
+        PathBuf::from(path.replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    PathBuf::from(path)
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Encoding {
@@ -195,6 +226,20 @@ mod tests {
     }
     #[test]
     fn local_uri_boundary_round_trips_and_refuses_foreign_sources() {
+        #[cfg(windows)]
+        let path = Path::new(r"C:\tmp\a b🙂%#.rs");
+        #[cfg(windows)]
+        {
+            let uri = FileUri::from_path(path).unwrap();
+            assert!(uri.as_str().starts_with("file:///C:/tmp/a%20b"), "{}", uri.as_str());
+            // Servers may lowercase or escape the drive; both name the same file.
+            for other in ["file:///c:/tmp/x.rs", "file:///c%3A/tmp/x.rs"] {
+                assert_eq!(FileUri::parse(other).unwrap().as_str(), "file:///C:/tmp/x.rs");
+            }
+            let verbatim = FileUri::from_path(Path::new(r"\\?\C:\tmp\x.rs")).unwrap();
+            assert_eq!(verbatim.as_str(), "file:///C:/tmp/x.rs");
+        }
+        #[cfg(not(windows))]
         let path = Path::new("/tmp/a b🙂%#?.rs");
         let uri = FileUri::from_path(path).unwrap();
         assert_eq!(FileUri::parse(uri.as_str()).unwrap().path(), path);

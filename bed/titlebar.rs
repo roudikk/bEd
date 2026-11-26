@@ -58,14 +58,15 @@ pub fn menu_style(world: &World) -> Option<MenuStyle> {
 }
 
 /// The titlebar's height: a row of tools (beside the window's buttons, on
-/// macOS), under the menu bar where one is drawn.
+/// macOS), under the menu bar where one is drawn. Elsewhere the row holds
+/// the window's own buttons too, drawn by bEd.
 pub fn height(menu: Option<MenuStyle>) -> f32 {
     if menu == Some(MenuStyle::Bar) {
         40.0
     } else if cfg!(target_os = "macos") {
         18.0
     } else {
-        24.0
+        32.0
     }
 }
 

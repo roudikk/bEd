@@ -2,7 +2,7 @@
 
 bEd is a next-gen IDE built with [Bevy](https://bevy.org/). it brings code editing, terminals, git, and viewers for nearly any file together in a customizable workbench.
 
-**prerelease:** bEd currently runs on macOS with Apple silicon. expect rough edges and breaking changes to settings and saved workspaces. Linux support is planned.
+**prerelease:** bEd runs on macOS (Apple silicon), Windows 10/11 and Linux. expect rough edges and breaking changes to settings and saved workspaces.
 
 ![screenshot of bed](src/bed/assets/screenshot_01.png)
 
@@ -28,11 +28,21 @@ bEd is a next-gen IDE built with [Bevy](https://bevy.org/). it brings code editi
 
 ### prerequisites
 
-- a Mac with Apple silicon
-- a current stable [Rust toolchain](https://www.rust-lang.org/tools/install)
-- Python 3 for packaging the macOS app
+- macOS with Apple silicon, Windows 10 or 11, or Linux (X11 or Wayland)
+- a current stable [Rust toolchain](https://www.rust-lang.org/tools/install) (on Windows, the MSVC toolchain)
+- Python 3 for packaging
+- on Linux, the development packages for audio, windowing, GTK/WebKitGTK and GStreamer. on Debian/Ubuntu (22.04 or newer):
+
+  ```sh
+  sudo apt install build-essential pkg-config libasound2-dev libudev-dev       libx11-dev libxkbcommon-dev libwayland-dev libxdo-dev       libgtk-3-dev libwebkit2gtk-4.1-dev       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev       gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+  ```
 
 language servers are separate tools installed on your os. install the ones you need and make their executables available on `PATH`, or set their paths in the **Language Servers** panel. git features use the installed `git` executable.
+
+platform notes:
+
+- **Windows:** terminals use ConPTY and start PowerShell (`pwsh`, else Windows PowerShell, else `cmd`), with prompt marks and `+open`-style commands. the web panel uses the WebView2 runtime that Windows ships with. video plays through Media Foundation. settings live in `%APPDATA%\bed`.
+- **Linux:** video plays through GStreamer (install the plugins for the formats you need). the web panel uses WebKitGTK and needs X11 or XWayland: on a Wayland session, start bEd with `WAYLAND_DISPLAY` unset to use it. settings live in `$XDG_CONFIG_HOME/bed` (`~/.config/bed`).
 
 ### build and install the macOS app
 
@@ -43,6 +53,26 @@ git clone https://github.com/b3nten/bEd.git
 cd bEd
 bash tools/package-macos.sh --install
 open /Applications/bEd.app
+```
+
+### build and install on Windows
+
+from PowerShell, the packaging script builds `target\dist\bEd` and a ZIP. `-Install` also copies it to `%LOCALAPPDATA%\Programs\bEd` and adds a Start menu shortcut:
+
+```powershell
+git clone https://github.com/b3nten/bEd.git
+cd bEd
+powershell -ExecutionPolicy Bypass -File tools/package-windows.ps1 -Install
+```
+
+### build and install on Linux
+
+the packaging script builds `target/dist/bed` and a tarball laid out as a prefix (`bin/`, `share/`). `--install` also copies it into `~/.local`, with a desktop entry:
+
+```sh
+git clone https://github.com/b3nten/bEd.git
+cd bEd
+bash tools/package-linux.sh --install
 ```
 
 ### run from source

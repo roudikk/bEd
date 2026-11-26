@@ -12,7 +12,6 @@ mod edits;
 pub use edits::*;
 mod intelligence;
 pub use intelligence::*;
-#[cfg(unix)]
 mod backend;
 mod protocol;
 pub use activity::{
@@ -21,27 +20,19 @@ pub use activity::{
 #[cfg(feature = "persistence")]
 mod panel;
 pub mod status;
-#[cfg(unix)]
 mod transport;
-#[cfg(unix)]
 pub use backend::*;
 #[cfg(feature = "persistence")]
 pub use panel::{LanguageServerConfig, LanguageServersPanel, LanguageServersPanelPlugin};
 pub use protocol::{Encoding, FileUri, Position, ProtocolRange};
-#[cfg(unix)]
 pub(crate) mod actions;
-#[cfg(unix)]
 pub use actions::{
     CodeActions, FindReferences, FormatDocument, ReferencesPanel, RenameSymbol, choose_code_action,
     find_references_at, format_document, offered_code_actions, rename_symbol, request_code_actions,
 };
-#[cfg(unix)]
 pub(crate) mod assist;
-#[cfg(unix)]
 mod documentation;
-#[cfg(unix)]
 mod documents;
-#[cfg(unix)]
 pub use documents::*;
 
 use crate::editor::Diagnostics;

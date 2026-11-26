@@ -234,6 +234,19 @@ fn load(descriptor: Descriptor, identity: u64, cancel: &Cancellation) -> Result<
         std::str::from_utf8(&git.new_bytes),
     ) {
         (false, Ok(old), Ok(new)) => {
+            // With `core.autocrlf` (Git for Windows's default) the index has
+            // LF and the file CRLF. Compare the edited file against what's
+            // staged as it would be checked out, or every line would differ.
+            let converted;
+            let old = if descriptor.side == DiffSide::Unstaged
+                && new.contains("\r\n")
+                && !old.contains('\r')
+            {
+                converted = old.replace('\n', "\r\n");
+                converted.as_str()
+            } else {
+                old
+            };
             let baseline = TextBuffer::from(old);
             let current = TextBuffer::from(new);
             let ranges = git

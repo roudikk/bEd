@@ -51,5 +51,8 @@ objc2-quartz-core = {workspace = true, optional = true, features=["objc2-core-fo
 objc2-app-kit = { workspace = true, optional = true, features = ["NSAppearance", "NSApplication", "NSVisualEffectView"] }
 objc2-foundation = { workspace = true, optional = true, features = ["NSUserDefaults"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded", "bevy_log", "x11", "wayland", "png"] }

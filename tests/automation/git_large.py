@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from bed import Bed
+from bed import DOCUMENT_END, DOCUMENT_START, Bed
 
 LINES = 60_000
 
@@ -80,13 +80,13 @@ with tempfile.TemporaryDirectory() as folder:
         bed.click(editor(bed))
         for _ in range(5):
             bed.scroll(-3000, at=editor(bed))
-        bed.key("Primary+ArrowDown")
+        bed.key(DOCUMENT_END)
         bed.type("end")
-        bed.key("Primary+ArrowUp")
+        bed.key(DOCUMENT_START)
         bed.type("start")
         bed.invoke("editor.toggle_word_wrap")
-        bed.key("Primary+ArrowDown")
-        bed.key("Primary+ArrowUp")
+        bed.key(DOCUMENT_END)
+        bed.key(DOCUMENT_START)
         bed.invoke("editor.toggle_word_wrap")
         for _ in range(2):
             bed.key("Primary+z")
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as folder:
         bed.click(editor(bed))
         bed.key("End")
         bed.invoke("editor.toggle_word_wrap")
-        bed.key("Primary+ArrowDown")
+        bed.key(DOCUMENT_END)
         bed.invoke("editor.toggle_word_wrap")
 
         # The file changes on disk under its diff: shorter, then gone.
@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as folder:
         (root / "rewrite.txt").write_text("".join(base[: LINES // 3]))
         bed.wait(60)
         bed.click(editor(bed))
-        bed.key("Primary+ArrowDown")
+        bed.key(DOCUMENT_END)
         (root / "rewrite.txt").unlink()
         bed.wait(60)
         until(bed, lambda: bed.exists("Stage"), "the deleted file's diff shows")

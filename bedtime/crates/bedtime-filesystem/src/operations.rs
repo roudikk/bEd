@@ -433,7 +433,7 @@ impl Execution<'_> {
         keep_both: bool,
         is_directory: bool,
     ) -> io::Result<PathBuf> {
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "Atomic no-replace copy commit is unsupported on this platform",
@@ -702,7 +702,15 @@ fn same_identity(first: &Metadata, second: &Metadata) -> bool {
         use std::os::unix::fs::MetadataExt;
         first.dev() == second.dev() && first.ino() == second.ino()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Windows metadata from a path carries no stable file ID; the
+        // creation time (100 ns) and attributes stand in for it.
+        use std::os::windows::fs::MetadataExt;
+        first.creation_time() == second.creation_time()
+            && first.file_attributes() == second.file_attributes()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         // No destructive use on platforms without atomic no-replace support.
         let _ = (first, second);
@@ -760,7 +768,17 @@ fn copy_symlink(source: &Path, destination: &Path) -> io::Result<()> {
     {
         std::os::unix::fs::symlink(fs::read_link(source)?, destination)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Needs Developer Mode or the privilege to create symbolic links.
+        let target = fs::read_link(source)?;
+        if fs::metadata(source).is_ok_and(|metadata| metadata.is_dir()) {
+            std::os::windows::fs::symlink_dir(target, destination)
+        } else {
+            std::os::windows::fs::symlink_file(target, destination)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (source, destination);
         Err(io::Error::new(
@@ -771,8 +789,14 @@ fn copy_symlink(source: &Path, destination: &Path) -> io::Result<()> {
 }
 
 fn move_error(error: io::Error) -> io::Error {
+    // EXDEV, or Windows's ERROR_NOT_SAME_DEVICE.
     #[cfg(unix)]
-    if error.raw_os_error() == Some(libc::EXDEV) {
+    let cross_device = error.raw_os_error() == Some(libc::EXDEV);
+    #[cfg(windows)]
+    let cross_device = error.raw_os_error() == Some(17);
+    #[cfg(not(any(unix, windows)))]
+    let cross_device = false;
+    if cross_device {
         return io::Error::new(
             io::ErrorKind::Unsupported,
             "Cross-device moves are unsupported; source was not removed",
@@ -823,7 +847,35 @@ pub(crate) fn rename_no_replace(source: &Path, destination: &Path) -> io::Result
         }
         Err(error)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+        let wide = |path: &Path| -> io::Result<Vec<u16>> {
+            let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+            if wide.contains(&0) {
+                return Err(invalid("Path contains NUL"));
+            }
+            Ok(wide.into_iter().chain(Some(0)).collect())
+        };
+        let (source, destination) = (wide(source)?, wide(destination)?);
+        // Without MOVEFILE_REPLACE_EXISTING the move fails if the destination
+        // exists: the file system, not a prior check, refuses to replace.
+        // SAFETY: both paths are NUL-terminated and live for the call.
+        if unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), MOVEFILE_WRITE_THROUGH) }
+            != 0
+        {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        // ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS read as AlreadyExists, as
+        // EEXIST does on Unix.
+        Err(match error.raw_os_error() {
+            Some(80 | 183) => io::Error::new(io::ErrorKind::AlreadyExists, error),
+            _ => error,
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (source, destination);
         Err(io::Error::new(
@@ -847,6 +899,7 @@ impl Staging {
         for _ in 0..128 {
             let number = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!(".bedtime-filetree-{}-{number}", std::process::id()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {

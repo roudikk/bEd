@@ -1,7 +1,8 @@
 """Web browser: a new panel is blank; an address typed in its field loads,
 and the page's title shows in the tab; Back returns to the page
-before. The page is drawn in the panel by default, and by the system's web
-view over it with `web.draw_pages` off.
+before. The page is drawn in the panel by default on macOS, and by the
+system's web view over it with `web.draw_pages` off (and on Windows, where
+it's off by default or not offered at all).
 
 The web view is a native view: the automation's clicks and keys don't reach
 the page itself, only bed's own controls around it."""
@@ -11,8 +12,8 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bed import Bed
 
-if sys.platform != "darwin":
-    print("web pages show on macOS only: skipped")
+if sys.platform not in ("darwin", "win32", "linux"):
+    print("web pages are checked on macOS, Windows and Linux only: skipped")
     sys.exit(0)
 
 PAGE = """<!doctype html><title>first page</title>

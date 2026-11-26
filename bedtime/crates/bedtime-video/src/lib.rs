@@ -1,14 +1,12 @@
-//! A video player for workbench apps, on macOS (AVFoundation plays it,
-//! with its sound; anything QuickTime plays, plays). The picture fills its
-//! panel; a floating bar under it plays, scrubs, loops and sets the volume,
-//! and fades while playing. Click or Space plays and pauses, Left and Right
-//! skip five seconds. Files aren't read into memory: the player reads them.
+//! A video player for workbench apps: AVFoundation plays it on macOS,
+//! Media Foundation on Windows and GStreamer on Linux, sound and all (each
+//! `player` module has the same API). The picture fills its panel; a
+//! floating bar under it plays, scrubs, loops and sets the volume, and fades
+//! while playing. Click or Space plays and pauses, Left and Right skip five
+//! seconds. Files aren't read into memory: the player reads them.
 use bedtime_document::DocumentModel;
 use bedtime_filesystem::{ByteModel, FileModel};
-#[cfg(target_os = "macos")]
-use bedtime_ui::{BuiltinIcon, Floating, UiFrame, theme};
-use bedtime_ui::{UiContext, egui};
-#[cfg(target_os = "macos")]
+use bedtime_ui::{BuiltinIcon, Floating, UiContext, UiFrame, egui, theme};
 use bedtime_workbench::ViewersAppExt;
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -16,22 +14,29 @@ use bedtime_workbench::{BedtimeWorldExt, Panel, PanelPresentation, viewer_docume
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::path::PathBuf;
 
-#[cfg(target_os = "macos")]
+#[cfg_attr(target_os = "macos", path = "player_macos.rs")]
+#[cfg_attr(windows, path = "player_windows.rs")]
+#[cfg_attr(target_os = "linux", path = "player_linux.rs")]
+#[cfg_attr(
+    not(any(target_os = "macos", windows, target_os = "linux")),
+    path = "player_none.rs"
+)]
 mod player;
+use player::Player;
+
+/// What the platform's player plays.
 #[cfg(target_os = "macos")]
-use player::Player;
-
-/// Elsewhere, nothing plays.
-#[cfg(not(target_os = "macos"))]
-mod player {
-    pub struct Player;
-}
-#[cfg(not(target_os = "macos"))]
-use player::Player;
-
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "qt", "3gp"];
+#[cfg(windows)]
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "3gp", "wmv", "avi", "mkv"];
+#[cfg(target_os = "linux")]
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "qt", "3gp", "webm", "mkv", "avi", "ogv", "wmv",
+];
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov"];
 
-/// Videos: the extensions in `SUPPORTED_EXTENSIONS` (macOS only plays them).
+/// Videos: the extensions in `SUPPORTED_EXTENSIONS`.
 pub const VIDEO: bedtime_workbench::FormatId = bedtime_workbench::FormatId("video");
 
 pub struct VideoPlugin;
@@ -41,15 +46,10 @@ impl Plugin for VideoPlugin {
         app.register_type::<VideoPanel>()
             .insert_non_send(Players::default())
             .add_systems(Update, drop_players);
-        #[cfg(target_os = "macos")]
-        {
-            use bedtime_workbench::{Format, FormatsAppExt};
-            app.register_format(
-                Format::new(VIDEO).extensions(SUPPORTED_EXTENSIONS.iter().copied()),
-            )
+        use bedtime_workbench::{Format, FormatsAppExt};
+        app.register_format(Format::new(VIDEO).extensions(SUPPORTED_EXTENSIONS.iter().copied()))
             .register_viewer::<VideoFile, VideoPanel>("Video")
             .formats([VIDEO]);
-        }
     }
 }
 
@@ -98,7 +98,8 @@ impl Default for VideoPanel {
     }
 }
 
-/// Each panel's player (AVFoundation objects stay on the main thread).
+/// Each panel's player, polled on the main thread (AVFoundation's objects
+/// stay there).
 #[derive(Default)]
 pub struct Players(HashMap<Entity, Playing>);
 
@@ -115,7 +116,6 @@ struct Playing {
 
 impl Players {
     /// Whether `panel`'s video is playing, and where (in seconds).
-    #[cfg(target_os = "macos")]
     pub fn state(&self, panel: Entity) -> Option<(bool, f64)> {
         let player = self.0.get(&panel)?.player.as_ref().ok()?;
         Some((player.playing(), player.position()))
@@ -155,10 +155,10 @@ impl Panel for VideoPanel {
             let at = players
                 .0
                 .get(&panel)
-                .and_then(|playing| playing.player.as_ref().ok().map(position));
-            let player = open(&file);
+                .and_then(|playing| playing.player.as_ref().ok().map(Player::position));
+            let player = Player::open(&file);
             if let (Ok(player), Some(at)) = (&player, at) {
-                seek(player, at);
+                player.seek(at);
             }
             players.0.insert(
                 panel,
@@ -171,15 +171,12 @@ impl Panel for VideoPanel {
                 },
             );
         }
-        #[cfg(target_os = "macos")]
         let frame = players
             .0
             .get(&panel)
             .and_then(|playing| playing.player.as_ref().ok())
             .filter(|player| player.ready() == Ok(true))
             .and_then(|player| player.frame());
-        #[cfg(not(target_os = "macos"))]
-        let frame: Option<(Vec<u8>, [u32; 2])> = None;
         if let Some((pixels, size)) = frame {
             show_frame(world, panel, pixels, size);
         }
@@ -238,31 +235,6 @@ fn show_frame(world: &mut World, panel: Entity, pixels: Vec<u8>, size: [u32; 2])
     }
 }
 
-#[cfg(target_os = "macos")]
-fn open(file: &std::path::Path) -> Result<Player, String> {
-    Player::open(file)
-}
-#[cfg(not(target_os = "macos"))]
-fn open(_: &std::path::Path) -> Result<Player, String> {
-    Err("Video plays on macOS".into())
-}
-
-#[cfg(target_os = "macos")]
-fn position(player: &Player) -> f64 {
-    player.position()
-}
-#[cfg(not(target_os = "macos"))]
-fn position(_: &Player) -> f64 {
-    0.0
-}
-
-#[cfg(target_os = "macos")]
-fn seek(player: &Player, at: f64) {
-    player.seek(at);
-}
-#[cfg(not(target_os = "macos"))]
-fn seek(_: &Player, _: f64) {}
-
 fn time(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as u64;
     if seconds >= 3600 {
@@ -277,21 +249,6 @@ fn time(seconds: f64) -> String {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn draw(
-    ui: &mut egui::Ui,
-    _: &UiContext<'_>,
-    _: Entity,
-    playing: &mut Playing,
-    _: &mut VideoPanel,
-    _: bool,
-) {
-    if let Err(error) = &playing.player {
-        ui.centered_and_justified(|ui| ui.label(error));
-    }
-}
-
-#[cfg(target_os = "macos")]
 fn draw(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
@@ -488,7 +445,6 @@ enum Scrub {
 }
 
 /// A thin timeline: where it is, and dragging (or clicking) moves it.
-#[cfg(target_os = "macos")]
 fn scrubber(f: &mut UiFrame<'_>, width: f32, now: f64, duration: f64) -> Option<Scrub> {
     let height = f.metrics.font_size + 8.0;
     let (rect, response) =

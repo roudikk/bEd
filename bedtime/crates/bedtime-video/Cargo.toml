@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2024"
 publish = false
 license.workspace = true
-description = "A video player for workbench apps (macOS, with AVFoundation)"
+description = "A video player for workbench apps (AVFoundation on macOS, Media Foundation on Windows, GStreamer on Linux)"
 
 [features]
 default = ["persistence"]
@@ -27,3 +27,12 @@ objc2-core-media = "=0.3.2"
 objc2-core-video = "=0.3.2"
 objc2-core-foundation = "=0.3.2"
 objc2-quartz-core = { workspace = true, features = ["CABase"] }
+
+[target.'cfg(windows)'.dependencies]
+rodio.workspace = true
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer = "=0.21.3"
+gstreamer-app = "=0.21.2"
+gstreamer-video = "=0.21.2"

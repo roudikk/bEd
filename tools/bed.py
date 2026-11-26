@@ -36,8 +36,28 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+if sys.platform == "win32":
+    # Windows Defender and the search indexer briefly hold files a script
+    # just made, so removing its temporary folder can fail for a moment:
+    # retry rather than fail a script that passed.
+    class _TemporaryDirectory(tempfile.TemporaryDirectory):
+        def cleanup(self):
+            for _ in range(50):
+                try:
+                    return super().cleanup()
+                except PermissionError:
+                    time.sleep(0.1)
+            return super().cleanup()
+
+    tempfile.TemporaryDirectory = _TemporaryDirectory
+
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "target" / "automation"
+
+# The text editor's start and end of document: Cmd+Up/Down on macOS,
+# Ctrl+Home/End elsewhere (where Ctrl+Up/Down scroll).
+DOCUMENT_START = "Primary+ArrowUp" if sys.platform == "darwin" else "Primary+Home"
+DOCUMENT_END = "Primary+ArrowDown" if sys.platform == "darwin" else "Primary+End"
 
 # Chord names, as in keybinding settings, to Bevy key codes.
 MODIFIERS = {

@@ -1,6 +1,11 @@
 """Settings: opens with its shortcut, rows line up, and choosing an installed
 font applies it."""
+import sys
+
 from bed import Bed
+
+# A monospace font every install of the system has.
+OTHER_FONT = {"darwin": "Menlo", "win32": "Consolas"}.get(sys.platform, "DejaVu Sans Mono")
 
 
 def centre(widget):
@@ -23,9 +28,9 @@ with Bed() as bed:
         assert abs(offset) < 1, f"{label} is {offset:.1f}pt off its control"
 
     bed.click("Bedfont")
-    bed.click("Menlo")
+    bed.click(OTHER_FONT)
     bed.wait(5)
-    assert bed.exists("Menlo"), "Menlo wasn't chosen"
+    assert bed.exists(OTHER_FONT), f"{OTHER_FONT} wasn't chosen"
     assert bed.exists("rotate-ccw"), "the font row has no reset button"
     bed.screenshot("settings-menlo")
 

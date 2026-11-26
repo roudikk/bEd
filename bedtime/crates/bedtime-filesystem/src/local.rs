@@ -32,6 +32,10 @@ fn metadata(value: &fs::Metadata) -> Metadata {
             token.extend_from_slice(&field.to_le_bytes());
         }
     }
+    // No creation time on Windows: NTFS "tunnels" it, so a file that replaces
+    // another by rename takes the old one's, and it can't tell them apart.
+    #[cfg(not(unix))]
+    let _ = &mut token;
     Metadata {
         kind,
         len: value.len(),
@@ -201,7 +205,7 @@ impl FilesystemBackend for LocalFilesystem {
             path: path.to_owned(),
             target,
             temporary,
-            identity: file.metadata()?,
+            identity: Identity::of(&file)?,
             version: None,
         };
         if let Some(original) = original {
@@ -221,7 +225,7 @@ struct LocalWrite {
     path: PathBuf,
     target: PathBuf,
     temporary: PathBuf,
-    identity: fs::Metadata,
+    identity: Identity,
     version: Option<FileVersion>,
 }
 impl PendingWrite for LocalWrite {
@@ -294,7 +298,7 @@ impl PendingWrite for LocalWrite {
         // Observe the committed object via its target. Failure here follows a
         // possible commit; callers must refresh before retrying any failed save.
         let current = fs::metadata(&self.target).map_err(Error::CommitUncertain)?;
-        if !same_object(&current, &self.identity) {
+        if !self.identity.at(&self.target) {
             return Err(Error::CommitUncertain(io::Error::other(
                 "Committed destination changed",
             )));
@@ -306,26 +310,78 @@ impl Drop for LocalWrite {
     fn drop(&mut self) {
         // Never remove an unrelated file adopted under the staging name. Compare
         // inode identity, not version: writes legitimately changed the ctime.
-        if let Ok(current) = fs::symlink_metadata(&self.temporary)
-            && same_object(&current, &self.identity)
-        {
+        if self.identity.at(&self.temporary) {
             let _ = fs::remove_file(&self.temporary);
         }
     }
 }
 
-fn same_object(left: &fs::Metadata, right: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        left.dev() == right.dev() && left.ino() == right.ino()
+/// Which file an open handle is: device and inode on Unix, volume and file
+/// index on Windows (whose creation time "tunnels" to a file that replaces
+/// another, so it can't tell them apart).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Identity(u64, u64);
+
+impl Identity {
+    fn of(file: &File) -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = file.metadata()?;
+            Ok(Self(metadata.dev(), metadata.ino()))
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            };
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: the handle is open for the call; info is plain data.
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(
+                u64::from(info.dwVolumeSerialNumber),
+                u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+            ))
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = file;
+            Err(io::Error::new(io::ErrorKind::Unsupported, "No file identity here"))
+        }
     }
-    #[cfg(not(unix))]
-    {
-        left.created()
-            .ok()
-            .zip(right.created().ok())
-            .is_some_and(|(a, b)| a == b)
+
+    /// Whether `path` itself (not a link's target) is this file.
+    fn at(&self, path: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            fs::symlink_metadata(path)
+                .is_ok_and(|metadata| Self(metadata.dev(), metadata.ino()) == *self)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+                FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            };
+            // Attributes only, sharing everything: never in another's way.
+            OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+                .and_then(|file| Self::of(&file))
+                .is_ok_and(|identity| identity == *self)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = path;
+            false
+        }
     }
 }
 

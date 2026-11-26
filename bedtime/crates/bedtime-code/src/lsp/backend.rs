@@ -1,10 +1,12 @@
 use crate::editor::{Diagnostic, DiagnosticSeverity};
-use crate::lsp::{transport::Transport, *};
+use crate::lsp::{
+    transport::{self, Transport},
+    *,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::Write,
-    os::unix::net::UnixStream,
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -56,7 +58,7 @@ impl Drop for Admitted {
 pub struct ServerHandle {
     sender: mpsc::SyncSender<Admitted>,
     receiver: Mutex<mpsc::Receiver<Event>>,
-    wake: Mutex<UnixStream>,
+    wake: Mutex<transport::Wake>,
     budget: Arc<AtomicUsize>,
     status: Arc<Mutex<ServerStatus>>,
     activity: Arc<Mutex<Arc<ServerActivity>>>,
@@ -65,7 +67,7 @@ pub struct ServerWorker {
     launch: Launch,
     commands: mpsc::Receiver<Admitted>,
     events: mpsc::SyncSender<Event>,
-    wake: UnixStream,
+    wake: transport::Wake,
     status: Arc<Mutex<ServerStatus>>,
     activity: Arc<Mutex<Arc<ServerActivity>>>,
 }
@@ -75,8 +77,7 @@ impl ServerHandle {
         launch.config.validate()?;
         let (sender, commands) = mpsc::sync_channel(64);
         let (events, receiver) = mpsc::sync_channel(64);
-        let (wake, worker_wake) = UnixStream::pair().map_err(|e| e.to_string())?;
-        wake.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let (wake, worker_wake) = transport::wake_pair().map_err(|e| e.to_string())?;
         let status = Arc::new(Mutex::new(ServerStatus::Starting));
         let activity = Arc::new(Mutex::new(Arc::new(ServerActivity::default())));
         let budget = Arc::new(AtomicUsize::new(0));
@@ -319,12 +320,31 @@ impl ServerWorker {
         result.map_err(|error| {
             if stderr.trim().is_empty() {
                 error
+            } else if let Some(hint) = install_hint(&stderr) {
+                format!("{error}\n{}\n{hint}", stderr.trim())
             } else {
                 format!("{error}\n{}", stderr.trim())
             }
         })
     }
 }
+/// What to do when rustup's proxy ran but the toolchain lacks the server:
+/// rustup puts a `rust-analyzer` proxy on the path whether or not the
+/// component is installed.
+fn install_hint(stderr: &str) -> Option<&'static str> {
+    (stderr.contains("Unknown binary 'rust-analyzer") && stderr.contains("toolchain"))
+        .then_some("Install it with `rustup component add rust-analyzer`")
+}
+
+#[cfg(test)]
+#[test]
+fn rustup_without_the_component_says_how_to_install_it() {
+    let stderr = "error: Unknown binary 'rust-analyzer.exe' in official toolchain \
+                  'nightly-x86_64-pc-windows-msvc'.";
+    assert!(install_hint(stderr).is_some());
+    assert!(install_hint("error: something else").is_none());
+}
+
 impl Runtime {
     fn publish_activity(&mut self, shared: &Mutex<Arc<ServerActivity>>) {
         self.observed_at = Instant::now();

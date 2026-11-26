@@ -1,12 +1,17 @@
 //! One nonblocking stdio owner. No detached pipe threads; idle I/O waits are at
 //! most 100 ms even when a descendant holds a pipe or stdin is blocked.
+//! On Windows, anonymous pipes cannot be polled, so small pipe threads feed one
+//! channel that the owner waits on with the same 100 ms bound.
 use crate::lsp::{Launch, MAX_FRAME_BYTES};
 use serde_json::Value;
+#[cfg(unix)]
+use std::{
+    os::fd::{AsRawFd, RawFd},
+    os::unix::{net::UnixStream, process::CommandExt},
+};
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
-    os::fd::{AsRawFd, RawFd},
-    os::unix::{net::UnixStream, process::CommandExt},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -15,6 +20,53 @@ const IO_BUDGET: usize = 256 * 1024;
 const MAX_HEADER: usize = 64 * 1024;
 pub(crate) const MAX_WRITE_BYTES: usize = 32 * 1024 * 1024;
 
+/// Wakes the transport's owner when a command is queued.
+#[cfg(unix)]
+pub(crate) type Wake = UnixStream;
+
+#[cfg(unix)]
+pub(crate) fn wake_pair() -> io::Result<(Wake, Wake)> {
+    let (wake, worker) = UnixStream::pair()?;
+    wake.set_nonblocking(true)?;
+    Ok((wake, worker))
+}
+
+/// Resolve `program` like the shell would, including rustup's usual home.
+fn resolve_program(launch: &Launch) -> std::path::PathBuf {
+    let mut program = std::path::PathBuf::from(&launch.config.program);
+    // GUI launch environments often omit Cargo's bin directory. Preserve
+    // rustup's dispatch filename; canonicalizing this proxy changes behavior.
+    if launch.config.program == "rust-analyzer" {
+        let path = launch
+            .config
+            .environment
+            .get("PATH")
+            .cloned()
+            .or_else(|| std::env::var("PATH").ok())
+            .unwrap_or_default();
+        let file = format!("rust-analyzer{}", std::env::consts::EXE_SUFFIX);
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        if !std::env::split_paths(&path).any(|p| p.join(&file).is_file())
+            && let Some(home) = home
+        {
+            let candidate = std::path::PathBuf::from(home).join(".cargo/bin").join(&file);
+            if candidate.is_file() {
+                program = candidate;
+            }
+        }
+    }
+    program
+}
+
+fn validate(launch: &Launch) -> Result<(), String> {
+    launch.config.validate()?;
+    if !launch.root.is_absolute() {
+        return Err("Language server root must be absolute".into());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 pub(crate) struct Transport {
     child: Child,
     input: ChildStdin,
@@ -28,6 +80,7 @@ pub(crate) struct Transport {
     pub stderr: VecDeque<u8>,
     pub stderr_revision: u64,
 }
+#[cfg(unix)]
 fn nonblocking(fd: RawFd) -> Result<(), String> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
@@ -35,32 +88,11 @@ fn nonblocking(fd: RawFd) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(unix)]
 impl Transport {
     pub fn start(launch: &Launch, wake: UnixStream) -> Result<Self, String> {
-        launch.config.validate()?;
-        if !launch.root.is_absolute() {
-            return Err("Language server root must be absolute".into());
-        }
-        let mut program = std::path::PathBuf::from(&launch.config.program);
-        // GUI launch environments often omit Cargo's bin directory. Preserve
-        // rustup's dispatch filename; canonicalizing this proxy changes behavior.
-        if launch.config.program == "rust-analyzer" {
-            let path = launch
-                .config
-                .environment
-                .get("PATH")
-                .cloned()
-                .or_else(|| std::env::var("PATH").ok())
-                .unwrap_or_default();
-            if !std::env::split_paths(&path).any(|p| p.join(&program).is_file())
-                && let Some(home) = std::env::var_os("HOME")
-            {
-                let candidate = std::path::PathBuf::from(home).join(".cargo/bin/rust-analyzer");
-                if candidate.is_file() {
-                    program = candidate;
-                }
-            }
-        }
+        validate(launch)?;
+        let program = resolve_program(launch);
         let mut child = Command::new(program)
             .args(&launch.config.arguments)
             .envs(&launch.config.environment)
@@ -261,11 +293,263 @@ impl Transport {
         }
     }
 }
+#[cfg(unix)]
 impl Drop for Transport {
     fn drop(&mut self) {
         unsafe {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);
         }
+        let _ = self.child.wait();
+    }
+}
+#[cfg(windows)]
+pub(crate) enum Signal {
+    Wake,
+    Output(Vec<u8>),
+    Error(Vec<u8>),
+    Written(io::Result<()>),
+}
+
+/// One end of a wake pair. The handle's end writes; the worker's end also
+/// carries the receiver that every pipe thread reports to.
+#[cfg(windows)]
+pub(crate) struct Wake {
+    sender: std::sync::mpsc::Sender<Signal>,
+    receiver: Option<std::sync::mpsc::Receiver<Signal>>,
+}
+
+#[cfg(windows)]
+impl Write for Wake {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let _ = self.sender.send(Signal::Wake);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn wake_pair() -> io::Result<(Wake, Wake)> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    Ok((
+        Wake {
+            sender: sender.clone(),
+            receiver: None,
+        },
+        Wake {
+            sender,
+            receiver: Some(receiver),
+        },
+    ))
+}
+
+#[cfg(windows)]
+pub(crate) struct Transport {
+    child: Child,
+    signals: std::sync::mpsc::Receiver<Signal>,
+    input: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    /// Frames handed to the writer thread and not yet confirmed.
+    in_flight: usize,
+    received: Vec<u8>,
+    writes: VecDeque<Vec<u8>>,
+    queued: usize,
+    pub stderr: VecDeque<u8>,
+    pub stderr_revision: u64,
+}
+
+#[cfg(windows)]
+fn pipe_reader(
+    mut pipe: impl Read + Send + 'static,
+    sender: std::sync::mpsc::Sender<Signal>,
+    wrap: fn(Vec<u8>) -> Signal,
+) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("bed-lsp-pipe".into())
+        .spawn(move || {
+            let mut bytes = vec![0; 64 * 1024];
+            loop {
+                match pipe.read(&mut bytes) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if sender.send(wrap(bytes[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .map(|_| ())
+}
+
+#[cfg(windows)]
+impl Transport {
+    pub fn start(launch: &Launch, mut wake: Wake) -> Result<Self, String> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        validate(launch)?;
+        let program = resolve_program(launch);
+        let mut child = Command::new(program)
+            .args(&launch.config.arguments)
+            .envs(&launch.config.environment)
+            .current_dir(&launch.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("{}: {e}", launch.config.program))?;
+        let input: ChildStdin = child.stdin.take().unwrap();
+        let output: ChildStdout = child.stdout.take().unwrap();
+        let error: ChildStderr = child.stderr.take().unwrap();
+        let signals = wake.receiver.take().ok_or("Wake receiver already taken")?;
+        let sender = wake.sender.clone();
+        let started = (|| {
+            pipe_reader(output, sender.clone(), Signal::Output)?;
+            pipe_reader(error, sender.clone(), Signal::Error)?;
+            let (writes, frames) = std::sync::mpsc::channel::<Vec<u8>>();
+            let mut input = input;
+            std::thread::Builder::new()
+                .name("bed-lsp-stdin".into())
+                .spawn(move || {
+                    for frame in frames {
+                        let result = input.write_all(&frame).and_then(|()| input.flush());
+                        let failed = result.is_err();
+                        if sender.send(Signal::Written(result)).is_err() || failed {
+                            break;
+                        }
+                    }
+                })?;
+            io::Result::Ok(writes)
+        })();
+        let input = match started {
+            Ok(input) => input,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        };
+        Ok(Self {
+            child,
+            signals,
+            input: Some(input),
+            in_flight: 0,
+            received: Vec::new(),
+            writes: VecDeque::new(),
+            queued: 0,
+            stderr: VecDeque::new(),
+            stderr_revision: 0,
+        })
+    }
+    pub fn send(&mut self, value: Value) -> Result<(), String> {
+        let body = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        if body.len() > MAX_FRAME_BYTES {
+            return Err("Encoded LSP message exceeds 16 MiB".into());
+        }
+        let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+        frame.extend_from_slice(&body);
+        if self.queued + frame.len() > MAX_WRITE_BYTES {
+            return Err("Language server write backlog exceeds 32 MiB".into());
+        }
+        self.queued += frame.len();
+        self.writes.push_back(frame);
+        Ok(())
+    }
+    pub fn process_id(&self) -> u32 {
+        self.child.id()
+    }
+    pub fn exited(&mut self) -> Result<bool, String> {
+        self.child
+            .try_wait()
+            .map(|status| status.is_some())
+            .map_err(|e| e.to_string())
+    }
+    fn signal(&mut self, signal: Signal) -> Result<(), String> {
+        match signal {
+            Signal::Wake => {}
+            Signal::Output(bytes) => self.received.extend_from_slice(&bytes),
+            Signal::Error(bytes) => {
+                self.stderr.extend(&bytes);
+                self.stderr_revision = self.stderr_revision.wrapping_add(1);
+                while self.stderr.len() > 64 * 1024 {
+                    self.stderr.pop_front();
+                }
+            }
+            Signal::Written(result) => {
+                self.in_flight = self.in_flight.saturating_sub(1);
+                result.map_err(|e| format!("Language server stdin: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+    pub fn pump(&mut self, timeout: Duration) -> Result<Vec<Value>, String> {
+        let mut messages = Vec::new();
+        let decode_into = |received: &mut Vec<u8>, messages: &mut Vec<Value>| {
+            while messages.len() < 64 {
+                let Some(value) = decode(received)? else {
+                    break;
+                };
+                messages.push(value);
+            }
+            Ok::<(), String>(())
+        };
+        decode_into(&mut self.received, &mut messages)?;
+        // Hand queued frames to the writer thread, a bounded amount at a time.
+        let mut used = 0;
+        while used < IO_BUDGET
+            && let Some(frame) = self.writes.pop_front()
+        {
+            used += frame.len();
+            self.queued -= frame.len();
+            let Some(input) = &self.input else {
+                return Err("Language server stdin closed".into());
+            };
+            if input.send(frame).is_err() {
+                self.input = None;
+                return Err("Language server stdin closed".into());
+            }
+            self.in_flight += 1;
+        }
+        if messages.is_empty() {
+            let wait = timeout.min(Duration::from_millis(100));
+            match self.signals.recv_timeout(wait) {
+                Ok(signal) => self.signal(signal)?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
+            }
+        }
+        for _ in 0..256 {
+            match self.signals.try_recv() {
+                Ok(signal) => self.signal(signal)?,
+                Err(_) => break,
+            }
+            if self.received.len() > MAX_FRAME_BYTES + MAX_HEADER {
+                decode_into(&mut self.received, &mut messages)?;
+                if messages.len() >= 64 {
+                    break;
+                }
+            }
+        }
+        decode_into(&mut self.received, &mut messages)?;
+        Ok(messages)
+    }
+    pub fn stop(&mut self) {
+        self.input = None;
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < deadline {
+            if self.exited().unwrap_or(true) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+#[cfg(windows)]
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.input = None;
+        let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }

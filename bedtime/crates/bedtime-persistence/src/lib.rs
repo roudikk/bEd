@@ -91,13 +91,21 @@ impl Plugin for PersistencePlugin {
 }
 
 /// The app's configuration directory: `$<override_variable>` if it's set,
-/// else `$XDG_CONFIG_HOME/<app>`, else `~/.config/<app>`.
+/// else `$XDG_CONFIG_HOME/<app>`, else `%APPDATA%\<app>` on Windows and
+/// `~/.config/<app>` elsewhere.
 pub fn config_directory(app: &str, override_variable: Option<&str>) -> Option<PathBuf> {
     if let Some(directory) = override_variable.and_then(std::env::var_os) {
         return Some(directory.into());
     }
     let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|base| !base.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| std::env::var_os("APPDATA").filter(|base| !base.is_empty()))
+                .flatten()
+                .map(PathBuf::from)
+        })
+        .or_else(|| std::env::home_dir().map(|home| home.join(".config")))?;
     Some(base.join(app))
 }

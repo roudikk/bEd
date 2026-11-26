@@ -828,6 +828,17 @@ fn joined(bits: impl Iterator<Item = Bit>) -> Vec<Bit> {
     out
 }
 
+/// A notification for the one-line status bar: its lines (an error and the
+/// output under it) joined, so no line break shows as a missing glyph.
+fn one_line(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join(" · ")
+}
+
 fn notification_tone(level: NotificationLevel) -> Tone {
     match level {
         NotificationLevel::Info => Tone::Normal,
@@ -870,7 +881,7 @@ fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui
             false => left,
         });
         Some(Shown {
-            piece: StatusPiece::new(notification_tone(latest.level), latest.text.clone()),
+            piece: StatusPiece::new(notification_tone(latest.level), one_line(&latest.text)),
             urgent,
         })
     });
@@ -879,7 +890,7 @@ fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui
             n.iter()
                 .rev()
                 .take(RECENT)
-                .map(|n| StatusPiece::new(notification_tone(n.level), n.text.clone()))
+                .map(|n| StatusPiece::new(notification_tone(n.level), one_line(&n.text)))
                 .collect()
         })
         .unwrap_or_default();

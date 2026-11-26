@@ -1,24 +1,47 @@
-//! A web browser panel for workbench apps, on macOS (the system's web view,
-//! WKWebView, shows the pages). The address bar is under the page: back,
+//! A web browser panel for workbench apps. The system's web view shows the
+//! pages, through wry: WKWebView on macOS, WebView2 (Edge's) on Windows and
+//! WebKitGTK on Linux, under X11. The address bar is under the page: back,
 //! forward, reload and the address, which shows a link's target while the
 //! pointer is over it. The page's title is the tab's, and its address is
 //! saved with the panel.
 //!
-//! The web view is a native view, not part of the app's picture. By default
-//! (`DrawWebPages`) it's kept see-through over the panel, taking the mouse
-//! and keyboard, while the panel draws snapshots of it taken one after
-//! another: the page then clips, rounds, fades and sits under menus like the
-//! rest of the app. With the setting off the web view shows itself, over
-//! everything the app draws.
+//! The web view is a native view, not part of the app's picture. With
+//! `DrawWebPages` (the default on macOS) it's kept see-through over the
+//! panel, taking the mouse and keyboard, while the panel draws snapshots of
+//! it taken one after another: the page then clips, rounds, fades and sits
+//! under menus like the rest of the app. With the setting off the web view
+//! shows itself, over everything the app draws, and a snapshot stands in
+//! for it only while a menu or popup is open over it.
+//!
+//! On Linux the web view always shows itself: an X11 window can't be
+//! see-through. On Windows it can only be see-through when the program's
+//! manifest says it's made for Windows 8 or later (a layered child window);
+//! without that it always shows itself too, and with it the setting is
+//! offered, off by default (WebView2's snapshots are slower than WebKit's).
 use bedtime_ui::{UiContext, egui};
 use bedtime_workbench::BedtimeWorldExt as _;
 use bedtime_workbench::{Panel, persistence::ReflectPersist};
 use bevy::prelude::*;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod native;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod view;
+
+/// Whether web pages show here: on the systems wry has a web view for.
+const WEB_VIEWS: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+));
+
+/// Whether pages can be drawn by the panel here (`DrawWebPages`).
+fn can_draw_pages() -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    return native::can_draw_pages();
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    return false;
+}
 
 impl bedtime_workbench::ShowPanel for WebPanel {
     const SHOW: &'static str = "web.show";
@@ -34,7 +57,7 @@ impl Plugin for WebPlugin {
             .init_resource::<ScreenWarp>()
             .init_resource::<WebOptions>()
             .register_setting::<DrawWebPages>();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         view::install(app);
     }
 }
@@ -42,9 +65,14 @@ impl Plugin for WebPlugin {
 bedtime_workbench::settings! {
     "Web" {
         /// Whether web panels draw their pages, or leave the system's web
-        /// view showing over them.
+        /// view showing over them. Where it can't be see-through (Linux;
+        /// Windows, unless the program's manifest says it's made for
+        /// Windows 8 or later), it always shows, and the setting isn't
+        /// offered. Off by default on Windows: WebView2's snapshots come
+        /// about 30 times a second at best, so a drawn page scrolls less
+        /// smoothly than the web view does itself.
         pub DrawWebPages: bool {
-            default: true,
+            default: !cfg!(target_os = "windows"),
             key: "web.draw_pages",
             label: "Draw web pages",
             description: "Pages fit in like the rest of the app: under menus and dragged \
@@ -52,8 +80,10 @@ bedtime_workbench::settings! {
                           processor time while a page is changing. Turned off, the \
                           system's web view shows over the panel: quicker, but it covers \
                           whatever is drawn on top of it.",
-            apply: |world, draw| world.resource_mut::<WebOptions>().draw_pages = *draw,
-            visible: |_, _| cfg!(target_os = "macos"),
+            apply: |world, draw| {
+                world.resource_mut::<WebOptions>().draw_pages = *draw && can_draw_pages();
+            },
+            visible: |_, _| can_draw_pages(),
         }
     }
 }
@@ -63,8 +93,8 @@ bedtime_workbench::settings! {
 /// opened from; with none, the focused area). Returns the panel.
 pub fn open_url(world: &mut World, url: &str, from: Option<Entity>) -> Result<Entity, String> {
     use bedtime_workbench::Placement;
-    if cfg!(not(target_os = "macos")) {
-        return Err("Web pages show on macOS".into());
+    if !WEB_VIEWS {
+        return Err("Web pages don't show on this system".into());
     }
     let layout = world.bedtime_mut().layouts_mut().ensure_active()?;
     let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
@@ -121,7 +151,7 @@ impl Default for WebOptions {
     fn default() -> Self {
         use bedtime_workbench::settings::Setting;
         Self {
-            draw_pages: DrawWebPages::default(),
+            draw_pages: DrawWebPages::default() && can_draw_pages(),
         }
     }
 }
@@ -130,7 +160,10 @@ impl Default for WebOptions {
 #[bedtime_ui::panel]
 #[derive(Reflect, Default)]
 #[reflect(Component, Default, Persist)]
-#[cfg_attr(target_os = "macos", require(view::WebBar))]
+#[cfg_attr(
+    any(target_os = "macos", target_os = "windows", target_os = "linux"),
+    require(view::WebBar)
+)]
 pub struct WebPanel {
     pub url: String,
 }
@@ -138,18 +171,18 @@ pub struct WebPanel {
 impl Panel for WebPanel {
     const LABEL: &'static str = "Web";
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
         view::draw(ui, world, context, panel);
     }
 
     /// Elsewhere, no pages.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     fn draw(ui: &mut egui::Ui, _: &mut World, context: &UiContext<'_>, _: Entity) {
         ui.painter().text(
             ui.available_rect_before_wrap().center(),
             egui::Align2::CENTER_CENTER,
-            "Web pages show on macOS",
+            "Web pages don't show on this system",
             egui::FontId::proportional(14.0),
             bedtime_ui::theme::color(context.theme.palette.muted),
         );
@@ -170,7 +203,7 @@ pub type WarpFn = dyn Fn(egui::Pos2, egui::Rect) -> egui::Pos2 + Send + Sync;
 /// The largest rectangle on the screen that shows only what's inside `rect`
 /// of the picture. `warp` is taken to push positions away from the screen's
 /// centre, more the further out they are (as a curved screen does).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 pub(crate) fn fit_inside(rect: egui::Rect, screen: egui::Rect, warp: &WarpFn) -> egui::Rect {
     let centre = screen.center();
     let shown = |x: f32, y: f32| warp(egui::pos2(x, y), screen);

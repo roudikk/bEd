@@ -25,6 +25,10 @@ def terminal_rect(bed):
                 and "notes.txt:3" in (w.get("value") or ""))["rect"]
 
 
+WINDOWS = sys.platform == "win32"
+SHELLS = ("zsh", "bash", "pwsh", "powershell", "cmd", "Terminal")
+
+
 def screen(bed):
     terminals = [w for w in bed.widgets() if w["role"] == "TextInput"]
     return "\n".join(w.get("value") or "" for w in terminals)
@@ -48,7 +52,7 @@ with tempfile.TemporaryDirectory() as folder:
         bed.screenshot("terminal")
 
         # Command blocks: a failed command's bar says so (zsh and bash).
-        if Path(os.environ.get("SHELL", "")).name in ("zsh", "bash"):
+        if not WINDOWS and Path(os.environ.get("SHELL", "")).name in ("zsh", "bash"):
             bed.type("false")
             bed.key("Enter")
             until(bed, lambda: bed.exists(contains="Exit 1"), "the failed command is marked")
@@ -77,12 +81,12 @@ with tempfile.TemporaryDirectory() as folder:
         # Away and back: the terminal is a fresh shell, and `+open` works.
         bed.switched(lambda: bed.call("bedtime.invoke", {"command": "app.close_folder"}))
         bed.switched(lambda: bed.call("bedtime.invoke", {"command": "app.open_recent"}))
-        until(bed, lambda: bed.exists("zsh") or bed.exists("bash") or bed.exists("Terminal"),
-              "the terminal is back")
-        bed.click(min((w for w in bed.widgets() if w.get("label") in ("zsh", "bash", "Terminal")),
+        until(bed, lambda: any(bed.exists(name) for name in SHELLS), "the terminal is back")
+        bed.click(min((w for w in bed.widgets() if w.get("label") in SHELLS),
                       key=lambda w: w["rect"][0]))
         bed.wait(30)
-        bed.type("echo again-$((40+2))")
+        # PowerShell (Windows) has no $((...)); $(...) does the sum.
+        bed.type("echo again-$(40+2)" if WINDOWS else "echo again-$((40+2))")
         bed.key("Enter")
         until(bed, lambda: "again-42" in screen(bed), "the restored shell runs")
         assert not bed.status()["errors"], bed.status()["errors"]

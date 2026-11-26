@@ -422,11 +422,7 @@ fn draw(
         None => editor.view.set_syntax(None),
     }
     editor.view.syntax_palette = syntax::SyntaxPalette::from_theme(context.theme);
-    #[cfg(unix)]
-    {
-        editor.view.language_tools = crate::lsp::server_of(world, panel).is_some();
-    }
-    #[cfg(unix)]
+    editor.view.language_tools = crate::lsp::server_of(world, panel).is_some();
     editor.view.set_diagnostics(
         world
             .get::<crate::lsp::DocumentServer>(document.entity())
@@ -484,7 +480,6 @@ fn draw(
         context_menu(world, panel, &output.response);
     }
     // Hover, completions and Cmd/Ctrl-click, from the language server.
-    #[cfg(unix)]
     if let Ok(output) = &shown
         && crate::lsp::server_of(world, panel).is_some()
     {
@@ -520,7 +515,6 @@ fn context_menu(world: &mut World, panel: Entity, response: &egui::Response) {
             .and_then(|keys| keys.keys(&action).first().map(|chord| chord.label()))
             .unwrap_or_default()
     };
-    #[cfg(unix)]
     let language: Vec<(ActionId, &'static str, String)> =
         if crate::lsp::server_of(world, panel).is_some() {
             use crate::lsp::{
@@ -540,8 +534,6 @@ fn context_menu(world: &mut World, panel: Entity, response: &egui::Response) {
         } else {
             Vec::new()
         };
-    #[cfg(not(unix))]
-    let language: Vec<(ActionId, &'static str, String)> = Vec::new();
     let read_only = world
         .get::<EditorPanel>(panel)
         .is_some_and(|editor| editor.view.settings.read_only);

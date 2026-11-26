@@ -36,6 +36,16 @@ bedtime = { workspace = true, features = [
 bevy_egui.workspace = true
 bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_winit", "bevy_log", "png", "keyboard", "mouse", "x11", "wayland"] }
 
+# The window's icon (macOS takes the app bundle's), with the winit Bevy uses.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+image.workspace = true
+winit = { version = "=0.30.13", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+# A manifest declaring Windows 10/11: layered child windows (the web panel's
+# drawn pages) and true version numbers need it.
+embed-manifest = "=1.4.0"
+
 [workspace]
 members = [
     ".",

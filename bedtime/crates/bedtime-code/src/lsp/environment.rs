@@ -6,7 +6,6 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
 };
 
 /// The login shell's environment, read the first time it's asked for (it
@@ -18,11 +17,13 @@ pub fn shell_environment() -> &'static BTreeMap<String, String> {
         .get_or_init(|| read_shell_environment().unwrap_or_else(|| std::env::vars().collect()))
 }
 
+#[cfg(any(unix, test))]
 const MARKER: &str = "__BEDTIME_ENVIRONMENT__";
 
 #[cfg(unix)]
 fn read_shell_environment() -> Option<BTreeMap<String, String>> {
     use std::process::{Command, Stdio};
+    use std::time::Duration;
     let shell = std::env::var("SHELL")
         .ok()
         .filter(|shell| !shell.is_empty())?;
@@ -59,6 +60,7 @@ fn read_shell_environment() -> Option<BTreeMap<String, String>> {
 }
 
 /// `env -0`'s output after the marker.
+#[cfg(any(unix, test))]
 fn parse(output: &str) -> Option<BTreeMap<String, String>> {
     let (_, variables) = output.split_once(MARKER)?;
     let environment: BTreeMap<String, String> = variables
@@ -76,20 +78,51 @@ fn parse(output: &str) -> Option<BTreeMap<String, String>> {
 pub fn find_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     let program = expand_home(program, environment);
     if program.components().count() > 1 {
-        return executable(&program).then_some(program);
+        return candidates(&program).find(|candidate| executable(candidate));
     }
-    let path = environment.get("PATH").cloned().unwrap_or_default();
-    let cargo = environment
-        .get("HOME")
-        .map(|home| Path::new(home).join(".cargo/bin"));
+    let path = variable(environment, "PATH").cloned().unwrap_or_default();
+    let cargo = home(environment).map(|home| Path::new(home).join(".cargo/bin"));
     std::env::split_paths(&path)
         .chain(cargo)
-        .map(|folder| folder.join(&program))
+        .flat_map(|folder| candidates(&folder.join(&program)).collect::<Vec<_>>())
         .find(|candidate| executable(candidate))
 }
 
+/// Windows names variables case-insensitively (`Path`, not `PATH`).
+fn variable<'a>(environment: &'a BTreeMap<String, String>, name: &str) -> Option<&'a String> {
+    environment.get(name).or_else(|| {
+        cfg!(windows)
+            .then(|| {
+                environment
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value)
+            })
+            .flatten()
+    })
+}
+
+fn home(environment: &BTreeMap<String, String>) -> Option<&String> {
+    variable(environment, "HOME").or_else(|| {
+        cfg!(windows)
+            .then(|| variable(environment, "USERPROFILE"))
+            .flatten()
+    })
+}
+
+/// `path` itself, then (on Windows, without an extension) `path.exe` etc.
+fn candidates(path: &Path) -> impl Iterator<Item = PathBuf> {
+    let mut found = vec![path.to_owned()];
+    if cfg!(windows) && path.extension().is_none() {
+        for extension in ["exe", "cmd", "bat", "com"] {
+            found.push(path.with_extension(extension));
+        }
+    }
+    found.into_iter()
+}
+
 fn expand_home(program: &str, environment: &BTreeMap<String, String>) -> PathBuf {
-    match (program.strip_prefix("~/"), environment.get("HOME")) {
+    match (program.strip_prefix("~/"), home(environment)) {
         (Some(rest), Some(home)) => Path::new(home).join(rest),
         _ => PathBuf::from(program),
     }
@@ -121,6 +154,7 @@ mod tests {
         assert!(parse("no marker").is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn programs_are_found_on_the_path_or_as_paths() {
         let environment: BTreeMap<String, String> =
@@ -132,6 +166,24 @@ mod tests {
         assert_eq!(
             find_program("/bin/sh", &environment),
             Some(PathBuf::from("/bin/sh"))
+        );
+        assert!(find_program("not-a-program-anywhere", &environment).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_programs_are_found_without_their_extension() {
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let folder = Path::new(&system).join("System32");
+        let environment: BTreeMap<String, String> = [(
+            "Path".to_owned(),
+            format!(r"C:\nowhere;{}", folder.display()),
+        )]
+        .into();
+        let found = find_program("cmd", &environment).unwrap();
+        assert_eq!(
+            found.to_string_lossy().to_lowercase(),
+            folder.join("cmd.exe").to_string_lossy().to_lowercase()
         );
         assert!(find_program("not-a-program-anywhere", &environment).is_none());
     }

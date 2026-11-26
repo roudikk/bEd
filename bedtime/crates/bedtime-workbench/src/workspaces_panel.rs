@@ -323,7 +323,7 @@ fn forget(world: &mut World, folder: &Path, config: Option<&Path>) {
 
 /// `~/…` for folders in the home folder.
 fn abbreviate(folder: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     match home
         .as_deref()
         .and_then(|home| folder.strip_prefix(home).ok())

@@ -18,6 +18,10 @@ def row(bed, name):
     return min(bed.find_all(name), key=lambda widget: widget["rect"][0])
 
 
+def shells(bed):
+    return sum(tabs(bed, name) for name in ("zsh", "bash", "pwsh", "powershell", "cmd"))
+
+
 def tabs(bed, name):
     return len([w for w in bed.widgets() if (w.get("label") or "") == f"Close {name}"])
 
@@ -59,10 +63,10 @@ with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as e
 
         # Cmd+N in a terminal: another terminal beside it.
         bed.invoke("terminal.show")
-        until(bed, lambda: tabs(bed, "zsh") + tabs(bed, "bash") >= 1, "a terminal opens")
+        until(bed, lambda: shells(bed) >= 1, "a terminal opens")
         bed.wait(30)
-        before = tabs(bed, "zsh") + tabs(bed, "bash")
+        before = shells(bed)
         bed.key("Primary+N")
-        until(bed, lambda: tabs(bed, "zsh") + tabs(bed, "bash") == before + 1, "another terminal opens")
+        until(bed, lambda: shells(bed) == before + 1, "another terminal opens")
         bed.screenshot("new-terminal")
         assert not bed.status()["errors"], bed.status()["errors"]

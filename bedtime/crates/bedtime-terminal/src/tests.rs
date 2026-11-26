@@ -879,6 +879,7 @@ fn stop_bypasses_an_input_byte_budget_blocked_write_without_waiting_for_the_chil
     finish(&mut app);
 }
 
+#[cfg(unix)]
 #[test]
 fn shell_registration_is_atomic_and_ordinary_launches_are_not_helpers() {
     fn unused(_: &mut World, _: ShellInvocation) {}
@@ -1165,6 +1166,7 @@ fn restarted_or_closed_origins_and_abandoned_commands_fail_explicitly() {
     finish(&mut app);
 }
 
+#[cfg(unix)]
 #[test]
 fn shell_integration_marks_make_command_blocks_and_report_finishes() {
     let (mut app, workspace) = host();

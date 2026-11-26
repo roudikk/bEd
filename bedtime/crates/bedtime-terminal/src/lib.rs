@@ -3,7 +3,6 @@
 mod blocks;
 mod color;
 mod input;
-#[cfg(unix)]
 mod integration;
 mod paste;
 mod process_title;
@@ -867,7 +866,6 @@ fn start_terminal(
         terminal.set_theme(theme);
     }
     let mut options = state.options.clone();
-    #[cfg(unix)]
     integration::apply(&mut options);
     let shell_token = shell.configure(&mut options, panel)?;
     if !options.env_remove.iter().any(|name| name == "TERM_PROGRAM") {

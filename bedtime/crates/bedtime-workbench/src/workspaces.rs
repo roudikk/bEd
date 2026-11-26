@@ -64,7 +64,7 @@ pub struct Workspace {
 impl Workspace {
     /// The default workspace, rooted at the home folder.
     pub fn default_workspace() -> Self {
-        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         Self {
             root: home,
             default: true,
@@ -341,7 +341,7 @@ fn settings_location(world: &World, layer: bedtime_persistence::StoreId) -> Opti
         return Some("Not saved: there's no configuration directory".into());
     };
     let path = config.join("global").join("settings.ron");
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     Some(
         match home
             .as_deref()

@@ -22,7 +22,7 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
     let name = terminal
         .foreground_process_name()
         .or_else(|| terminal.shell_name().map(str::to_owned));
-    let home = std::env::var_os("HOME");
+    let home = std::env::home_dir();
     let pieces = pieces(
         terminal.status(),
         name.as_deref(),

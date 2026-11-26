@@ -29,6 +29,8 @@ impl Repo {
         repo.git(&["config", "commit.gpgsign", "false"]);
         repo.git(&["config", "core.hooksPath", ".git/hooks"]);
         repo.git(&["config", "push.default", "simple"]);
+        // Byte-exact fixtures: no CRLF conversion (Git for Windows turns it on).
+        repo.git(&["config", "core.autocrlf", "false"]);
         repo
     }
 
@@ -255,6 +257,7 @@ fn discard_hunk_preserves_other_changes_and_missing_final_newline() {
     );
 }
 
+#[cfg(unix)] // Names with newlines and colons, which Windows forbids.
 #[test]
 fn literal_paths_renames_and_untracked_discard() {
     let repo = Repo::new();
@@ -513,6 +516,7 @@ fn canceling_stage_removes_its_index_lock_and_allows_the_next_stage() {
     assert_eq!(repo.status().entries[0].index_status, 'M');
 }
 
+#[cfg(unix)] // Shell hooks and symlinks.
 #[test]
 fn canceled_hook_job_finishes_and_releases_repository_lock() {
     use std::os::unix::fs::PermissionsExt;
@@ -689,6 +693,7 @@ fn nested_linked_worktrees_are_not_untracked_but_nested_repositories_are() {
     assert!(status.entries.is_empty());
 }
 
+#[cfg(unix)] // Shell hooks and symlinks.
 #[test]
 fn cancellation_remains_effective_after_git_exits_with_a_signal_ignoring_hook() {
     use std::os::unix::fs::PermissionsExt;
@@ -876,6 +881,7 @@ fn range_staging_respects_clean_crlf_and_discard_preserves_worktree_crlf() {
     );
 }
 
+#[cfg(unix)] // Shell hooks and symlinks.
 #[test]
 fn deleted_symlinks_and_gitlink_directories_use_nontext_summary() {
     use std::os::unix::fs::symlink;
@@ -908,6 +914,7 @@ fn deleted_symlinks_and_gitlink_directories_use_nontext_summary() {
     assert!(diff.new_bytes.starts_with(b"Subproject commit "));
 }
 
+#[cfg(unix)] // Names with newlines and colons, which Windows forbids.
 #[test]
 fn literal_bom_range_deletion_ignores_diff_prefix_configuration() {
     let repo = Repo::new();

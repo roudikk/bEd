@@ -1,7 +1,9 @@
 //! The native menu bar (`native` feature): macOS's, through muda. Elsewhere
 //! nothing is installed and apps draw their egui menu bar instead.
 use crate::BedtimeWorldExt as _;
-use crate::actions::{ActionRequests, InvocationContext};
+#[cfg(target_os = "macos")]
+use crate::actions::ActionRequests;
+use crate::actions::InvocationContext;
 use crate::menus::{MenuBar, MenuSnapshot};
 use bevy::{
     prelude::*,

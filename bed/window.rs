@@ -52,9 +52,13 @@ pub fn window() -> Window {
     Window {
         focused: !bedtime::workbench::driven_by_script(),
         resolution: (960, 640).into(),
+        // Linux's app ID (WM_CLASS on X11): the .desktop file's StartupWMClass.
+        name: Some("bed".into()),
         titlebar_show_title: false,
         titlebar_transparent: true,
         fullsize_content_view: true,
+        // Elsewhere bEd draws its own titlebar, with the window's buttons.
+        decorations: cfg!(target_os = "macos"),
         transparent: true,
         // wgpu resolves `Auto` to opaque, so a transparent window names its
         // mode: Linux keeps the premultiplied alpha the UI writes (where the

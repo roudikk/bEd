@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from bed import Bed
+from bed import DOCUMENT_END, DOCUMENT_START, Bed
 
 
 def until(bed, check, what, seconds=60):
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as folder:
         editor = max((w for w in bed.widgets() if w["role"] in ("TextInput", "MultilineTextInput")),
                      key=lambda widget: widget["rect"][0])
         bed.click(editor)
-        bed.key("Primary+ArrowDown")
+        bed.key(DOCUMENT_END)
         bed.key("ArrowUp")
         bed.key("End")
         bed.type(" more")  # on "five"

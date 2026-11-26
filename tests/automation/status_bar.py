@@ -2,15 +2,18 @@
 and a setting that can't be saved is reported there instead of in a dialog."""
 import os
 import stat
+import sys
 
 from bed import Bed
 
 with Bed() as bed:
 
     # Settings are saved in the global store; make it read-only so saving fails.
+    # Windows ignores a folder's read-only flag, but won't replace a read-only file.
     global_dir = bed.config / "global"
-    mode = global_dir.stat().st_mode
-    os.chmod(global_dir, stat.S_IRUSR | stat.S_IXUSR)
+    locked = global_dir / "settings.ron" if sys.platform == "win32" else global_dir
+    mode = locked.stat().st_mode
+    os.chmod(locked, stat.S_IRUSR | stat.S_IXUSR)
     try:
         bed.key("Primary+Comma")
         # The focused panel is named at the right of the bar.
@@ -32,4 +35,4 @@ with Bed() as bed:
         assert message["rect"][1] > bed.find("Appearance")["rect"][1], "not along the bottom"
         bed.screenshot("status-bar-error")
     finally:
-        os.chmod(global_dir, mode)
+        os.chmod(locked, mode)

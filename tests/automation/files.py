@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     (root / "src").mkdir()
     (root / "src" / "main.rs").write_text("fn main() {}\n")
-    (root / "notes.txt").write_text("first line of notes\nsecond\n")
+    # LF endings everywhere, so its size reads the same on Windows.
+    (root / "notes.txt").write_text("first line of notes\nsecond\n", newline="\n")
     (root / "other.txt").write_text("the other file\n")
     (root / "data.bin").write_bytes(bytes([0, 1, 2, 255]))
 

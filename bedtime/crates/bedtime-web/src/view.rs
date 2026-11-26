@@ -1,5 +1,6 @@
-//! The web panel on macOS: a WKWebView (through wry) as a native view over
-//! the page's rectangle, moved with it.
+//! The web panel: the system's web view (through wry) as a native view over
+//! the page's rectangle, moved with it. What differs by system is in
+//! `native`.
 //!
 //! A native view isn't part of the app's picture: it sits above everything
 //! the app draws, as a plain rectangle, and takes its own input. So, with
@@ -27,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wry::{
-    NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder,
+    NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize},
 };
 
@@ -35,6 +36,7 @@ pub fn install(app: &mut App) {
     app.add_panel::<WebPanel>()
         .insert_non_send(Views::default())
         .add_systems(First, follow_panels);
+    native::install(app);
 }
 
 /// What a web panel keeps while it's open, besides its web view.
@@ -45,6 +47,8 @@ pub struct WebBar {
     editing: bool,
     /// Drawn since `follow_panels` last looked.
     drawn: bool,
+    /// Why its web view couldn't be made: it isn't tried again.
+    failed: Option<String>,
     was_focused: bool,
 }
 
@@ -260,7 +264,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel
         || world.bedtime().layouts().rearranging();
     let showable = ui.is_rect_visible(rect);
 
-    if view.is_none() {
+    if view.is_none() && bar.failed.is_none() {
         let first_url = if saved_url.is_empty() {
             BLANK
         } else {
@@ -268,16 +272,18 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel
         };
         match create(world, context.surface, bounds, first_url) {
             Ok(created) => view = Some(created),
-            Err(error) => {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    format!("The web view couldn't be made: {error}"),
-                    egui::FontId::proportional(14.0),
-                    bedtime_ui::theme::color(context.theme.palette.muted),
-                );
-            }
+            Err(error) => bar.failed = Some(error),
         }
+    }
+    if let Some(error) = &bar.failed {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("The web view couldn't be made: {error}"))
+                        .color(bedtime_ui::theme::color(context.theme.palette.muted)),
+                );
+            });
+        });
     }
 
     if let Some(view) = &mut view {
@@ -399,6 +405,13 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel
             });
         }
         view.had_keyboard = has_keyboard;
+        // Where the web view only runs while the app does, it's kept running
+        // while it shows.
+        if let Some(every) = native::RUN_EVERY
+            && view.visible
+        {
+            view.alarm.at(Instant::now() + every);
+        }
     }
     if let Some(view) = view {
         world.non_send_mut::<Views>().0.insert(panel, view);
@@ -546,6 +559,7 @@ fn create(world: &mut World, surface: Entity, bounds: [i32; 4], url: &str) -> Re
     };
     // SAFETY: panels are drawn on the main thread, where the window lives.
     let window = unsafe { handle.get_handle() };
+    native::prepare(&window)?;
     let page = Arc::new(Mutex::new(Page {
         url: url.to_string(),
         loading: true,
@@ -556,7 +570,12 @@ fn create(world: &mut World, surface: Entity, bounds: [i32; 4], url: &str) -> Re
     let waker = world.get_resource::<UiWaker>().cloned().unwrap_or_default();
     let (titled_wake, loaded_wake, opened_wake, hovered_wake) =
         (waker.clone(), waker.clone(), waker.clone(), waker.clone());
-    let webview = WebViewBuilder::new()
+    let mut web_context = native::data_directory(world).map(|path| WebContext::new(Some(path)));
+    let builder = match &mut web_context {
+        Some(web_context) => WebViewBuilder::new_with_web_context(web_context),
+        None => WebViewBuilder::new(),
+    };
+    let webview = builder
         .with_url(url)
         .with_initialization_script(PAGE_SCRIPT)
         .with_ipc_handler(move |request| {

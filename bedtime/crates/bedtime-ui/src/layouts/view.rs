@@ -193,6 +193,20 @@ pub(crate) fn draw_active(ui: &mut egui::Ui, world: &mut World, context: &UiCont
         return;
     }
     let owns_titlebar = descriptor.titlebar_ownership == TitlebarOwnership::Surface;
+    // Undecorated windows (Windows, Linux): bed draws the caption buttons.
+    let window_controls = owns_titlebar && super::window_controls::drawn(world, frame.surface);
+    let controls = if window_controls {
+        let height = world
+            .get::<Titlebar>(frame.surface)
+            .map_or(0.0, |titlebar| titlebar.height + 4.0);
+        Some(super::window_controls::controls(
+            outer,
+            height,
+            frame.ui.ctx().zoom_factor(),
+        ))
+    } else {
+        controls
+    };
     let background = {
         let titlebar = world
             .get::<Titlebar>(frame.surface)
@@ -244,6 +258,9 @@ pub(crate) fn draw_active(ui: &mut egui::Ui, world: &mut World, context: &UiCont
                     });
             }
         }
+        if window_controls {
+            super::window_controls::draw_buttons(&mut root, world, frame.surface, band, frame.theme);
+        }
         if world.get::<LayoutSurface>(frame.surface).is_none() {
             return;
         }
@@ -262,6 +279,9 @@ pub(crate) fn draw_active(ui: &mut egui::Ui, world: &mut World, context: &UiCont
         presentation.titlebar = observed(band);
         presentation.titlebar_content = observed(content);
         *world.get_mut::<SurfacePresentation>(host_entity).unwrap() = presentation;
+        if window_controls {
+            super::window_controls::resize_edges(&mut root, world, frame.surface, outer);
+        }
         background
     };
     if let Some(background) = background {
@@ -269,6 +289,9 @@ pub(crate) fn draw_active(ui: &mut egui::Ui, world: &mut World, context: &UiCont
             #[cfg(all(feature = "native", target_os = "macos"))]
             if let Some(handle) = world.get::<bevy::window::RawHandleWrapper>(frame.surface) {
                 crate::layouts::chrome::titlebar_double_click(handle);
+            }
+            if super::window_controls::drawn(world, frame.surface) {
+                super::window_controls::toggle_maximized(world, frame.surface);
             }
         } else if background.is_pointer_button_down_on()
             && frame

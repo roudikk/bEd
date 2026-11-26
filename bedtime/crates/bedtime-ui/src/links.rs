@@ -20,19 +20,54 @@ impl Default for ExternalOpener {
     }
 }
 
-/// Open a web link (or any URL) with the system: `open` on macOS, else
-/// `xdg-open`.
+/// Open a web link (or any URL, file or folder) with the system: `open` on
+/// macOS, the shell's default handler on Windows, else `xdg-open`.
 pub fn open_with_system(url: &str) -> Result<(), String> {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(program)
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("Couldn't open {url}: {error}"))
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let wide = |text: &str| -> Vec<u16> {
+            std::ffi::OsStr::new(text)
+                .encode_wide()
+                .chain(Some(0))
+                .collect()
+        };
+        let (verb, target) = (wide("open"), wide(url));
+        // SAFETY: both strings are NUL-terminated and outlive the call.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Values above 32 mean success.
+        if result as isize > 32 {
+            Ok(())
+        } else {
+            Err(format!(
+                "Couldn't open {url}: {}",
+                std::io::Error::last_os_error()
+            ))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Couldn't open {url}: {error}"))
+    }
 }
 
 /// `world.open_externally_from(url, panel)`, `world.open_externally(url)`.
