@@ -170,6 +170,7 @@ pub fn rename_symbol(
 
 /// Find where the symbol at `byte` is used; the answer opens in References.
 pub fn find_references_at(world: &mut World, panel: Entity, byte: usize) -> Result<(), String> {
+    debug!("find references at byte {byte} in {panel}");
     ask(world, panel, Ask::References { byte })
 }
 
@@ -317,8 +318,14 @@ pub(crate) fn answered(
 ) {
     let mut asks = world.resource_mut::<Asks>();
     if asks.latest.get(&kind) != Some(&origin) {
+        debug!("{} answered, but not the latest asked", label(kind));
         return;
     }
+    debug!(
+        "{} answered: {}",
+        label(kind),
+        if result.is_ok() { "ok" } else { "failed" }
+    );
     asks.latest.remove(&kind);
     let Some(panel) = Entity::try_from_bits(origin.panel) else {
         return;
@@ -851,13 +858,12 @@ fn show_usages(world: &mut World, panel: Entity, locations: Vec<Location>) {
 /// The module and source set a file is in, as a Gradle build has them
 /// (`feature/profile/impl · commonMain`), else its folder; relative to `root`.
 fn usage_place(path: &Path, root: Option<&Path>) -> String {
-    let relative = root
-        .and_then(|root| path.strip_prefix(root).ok())
-        .unwrap_or(path);
+    let relative = relative_to(path, root);
     let parts: Vec<String> = relative
         .parent()
         .into_iter()
         .flat_map(|parent| parent.components())
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect();
     match parts.iter().position(|part| part == "src") {
@@ -870,6 +876,37 @@ fn usage_place(path: &Path, root: Option<&Path>) -> String {
             }
         }
         None => parts.join("/"),
+    }
+}
+
+/// `path` under `root`, however the two are spelled: a canonical root is
+/// verbatim on Windows (`\\?\C:\…`), and drive letters and case may differ.
+fn relative_to(path: &Path, root: Option<&Path>) -> PathBuf {
+    let Some(root) = root else {
+        return path.to_owned();
+    };
+    if let Ok(relative) = path.strip_prefix(root) {
+        return relative.to_owned();
+    }
+    let plain = |p: &Path| {
+        let text = p.to_string_lossy().replace('\\', "/");
+        text.strip_prefix("//?/").map(str::to_owned).unwrap_or(text)
+    };
+    let (full, base) = (plain(path), plain(root));
+    let base = base.trim_end_matches('/');
+    // Windows names files case-insensitively.
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    match full.get(..base.len()) {
+        Some(head) if same(head, base) && full[base.len()..].starts_with('/') => {
+            PathBuf::from(&full[base.len() + 1..])
+        }
+        _ => path.to_owned(),
     }
 }
 
@@ -942,6 +979,9 @@ fn draw_usage(
         ink,
     );
     painter.galley(right_at, right, ink);
+    // Read out (and found by scripts) as what it shows.
+    let spoken = format!("{} — {file}:{} {place}", usage.text, usage.line + 1);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &spoken));
     response
 }
 
@@ -1030,10 +1070,7 @@ fn draw_usages(ui: &mut egui::Ui, world: &mut World, panel: Entity, at: egui::Po
                             if selected && reveal {
                                 response.scroll_to_me(None);
                             }
-                            let shown_path = root
-                                .as_deref()
-                                .and_then(|root| usage.path.strip_prefix(root).ok())
-                                .unwrap_or(&usage.path)
+                            let shown_path = relative_to(&usage.path, root.as_deref())
                                 .display()
                                 .to_string();
                             if response.on_hover_text(shown_path).clicked() {
@@ -1192,5 +1229,14 @@ mod usage_tests {
             usage_place(Path::new("/repo/tools/x.py"), Some(root)),
             "tools"
         );
+        #[cfg(windows)]
+        {
+            let root = Path::new(r"\\?\C:\Users\me\Repo");
+            let file = Path::new(r"c:\users\me\repo\feature\album\impl\src\commonMain\kotlin\A.kt");
+            assert_eq!(
+                usage_place(file, Some(root)),
+                "feature/album/impl · commonMain"
+            );
+        }
     }
 }

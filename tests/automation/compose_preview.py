@@ -26,6 +26,7 @@ def until(bed, check, what, seconds=60):
             return
         bed.wait(10)
     shown = [w.get("label") or w.get("value") for w in bed.widgets()]
+    bed.screenshot("compose-preview-failed")
     raise AssertionError(f"never: {what}; showing {[s for s in shown if s][:60]}")
 
 
@@ -36,7 +37,10 @@ def editor(bed):
 def caret_to(bed, text):
     """The caret onto the first `text` in the focused editor, by finding it
     (Find leaves the match selected, the caret at its end)."""
-    bed.click(editor(bed))
+    # Into the editor's text, so it has the keys (not the preview beside it).
+    x0, y0, x1, y1 = editor(bed)["rect"]
+    bed.input({"move": {"x": x0 + 120, "y": y0 + 60}}, {"press": "Left"}, {"release": "Left"})
+    bed.wait(5)
     bed.key("Primary+Home")
     bed.key("Primary+F")
     bed.type(text)
@@ -59,8 +63,9 @@ with Bed(PROJECT, settings=settings, timeout=60) as bed:
     # with Gradle, rendered.
     bed.invoke("compose.show_preview")
     until(bed, lambda: bed.exists("ProfileContentPreview · Phone"), "the previews are listed", 120)
-    until(bed, lambda: bed.exists("ProfileContentPreview · Laptop"), "multipreview frames are listed")
-    until(bed, lambda: not bed.exists("Building…"), "the module builds", 600)
+    until(bed, lambda: bed.exists("ProfileContentPreview · Laptop", visible=False), "multipreview frames are listed")
+    # Built and rendered: a frame settled (shown at 1.5 s, entrances done).
+    until(bed, lambda: bed.exists("1.5s"), "a preview renders", 900)
     assert not bed.exists("The previews couldn't be shown"), [w.get("label") for w in bed.widgets() if w.get("label")]
     bed.wait(120)
     bed.screenshot("compose-preview")
@@ -70,15 +75,12 @@ with Bed(PROJECT, settings=settings, timeout=60) as bed:
     caret_to(bed, "MFAvatar")
     # The server has the file analysed once it reports on it.
     until(bed, lambda: bed.exists(contains="warning") or bed.exists(contains="error"), "kotlin-lsp analyses the file", 900)
-    deadline = time.monotonic() + 600
-    while time.monotonic() < deadline:
-        bed.invoke("code.find_references")
-        bed.wait(60)
-        if bed.exists(contains="Usages of MFAvatar"):
-            break
-        bed.wait(300)
-    until(bed, lambda: bed.exists(contains="Usages of MFAvatar"), "the usages popup shows", 30)
-    assert bed.exists(contains="platform/design · commonMain") or bed.exists(contains="commonMain"), "usages say their module"
+    # Once: only the latest request's answer is shown, and a big build's
+    # search takes a while (longer while kotlin-lsp is still indexing).
+    bed.invoke("code.find_references")
+    until(bed, lambda: bed.exists(contains="Usages of MFAvatar"), "the usages popup shows", 240)
+    assert bed.exists(contains="· commonMain", visible=False), "usages say their module and source set"
+    bed.wait(30)  # past its fade-in
     bed.screenshot("find-usages")
     bed.key("Escape")
 

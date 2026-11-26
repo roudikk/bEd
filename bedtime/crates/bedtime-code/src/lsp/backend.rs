@@ -389,11 +389,20 @@ impl Runtime {
         self.io.send(
             json!({"jsonrpc":"2.0","id":self.next_request,"method":method,"params":params}),
         )?;
+        // Searching the whole project (a big Gradle build mid-index) takes
+        // longer than answering about one place.
+        let patience = match &kind {
+            Pending::Ask {
+                kind: AskKind::References | AskKind::Rename,
+                ..
+            } => Duration::from_secs(180),
+            _ => Duration::from_secs(20),
+        };
         self.requests.insert(
             self.next_request,
             Request {
                 kind,
-                deadline: Instant::now() + Duration::from_secs(20),
+                deadline: Instant::now() + patience,
             },
         );
         Ok(())
