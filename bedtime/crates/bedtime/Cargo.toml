@@ -41,6 +41,8 @@ diagram = ["dep:bedtime-diagram", "workbench", "filesystem"]
 font = ["dep:bedtime-font", "workbench", "filesystem"]
 # The frame rate, in the status bar.
 frame_rate = ["dep:bedtime-frame-rate", "workbench"]
+# Running a Gradle (Kotlin Multiplatform) build's apps in terminals.
+gradle = ["dep:bedtime-gradle", "terminal"]
 # The Git and History panels.
 git = ["dep:bedtime-git", "code", "file_explorer"]
 # Any file's bytes.
@@ -95,6 +97,7 @@ bedtime-diagram = { workspace = true, optional = true }
 bedtime-font = { workspace = true, optional = true }
 bedtime-frame-rate = { workspace = true, optional = true }
 bedtime-git = { workspace = true, optional = true }
+bedtime-gradle = { workspace = true, optional = true }
 bedtime-hex = { workspace = true, optional = true }
 bedtime-http-client = { workspace = true, optional = true }
 bedtime-image = { workspace = true, optional = true }

@@ -14,6 +14,8 @@
 //!   names with bEd's answers to what they leave to the app, mostly what
 //!   one does with another (a folder from Git opens as the workspace,
 //!   `+open` in a terminal opens a file)
+//! - `run`: running a Gradle build's apps (bedtime's `gradle`), and the
+//!   titlebar's Run controls
 //! - `visuals`: backdrop, screen effects, and bedtime's cat
 //!
 //! And for the app that runs them:
@@ -25,6 +27,7 @@ use bevy::{app::PluginGroupBuilder, prelude::*};
 pub mod git;
 pub mod icon;
 pub mod mascots;
+pub mod run;
 pub mod runtime;
 pub mod search;
 pub mod settings;
@@ -69,6 +72,7 @@ impl PluginGroup for BedPlugins {
             .add(bedtime::diagram::DiagramPlugin)
             // Panels.
             .add(terminal::TerminalsPlugin)
+            .add(run::BedRunPlugin)
             .add(mascots::MascotsPlugin)
             .add(git::BedGitPlugin)
             .add(bedtime::http_client::HttpClientPlugin)

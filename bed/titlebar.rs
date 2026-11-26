@@ -1,6 +1,7 @@
 //! The titlebar: the menu, where the platform has no native menu bar or
 //! `WindowMenu` asks for it too (one button, or the bar, as `CompactMenu`
-//! says), and the tool buttons that open (or drag out) panels.
+//! says), the tool buttons that open (or drag out) panels, and the Run
+//! controls for a Gradle build (`run`).
 use bedtime::file_explorer::FileExplorer;
 use bedtime::ui::{BuiltinIcon, Icon, UiContext, UiFrame, egui};
 use bedtime::workbench::{
@@ -140,6 +141,8 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
             PanelFactory::of::<bedtime::search::SearchPanel>(),
         );
         tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
+        // Left of the tools: what the workspace's build can run.
+        crate::run::draw(ui, world, context);
     });
 }
 

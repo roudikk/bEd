@@ -14,7 +14,7 @@
 //!   [`filesystem`].
 //! - Plugins, a feature each: [`file_explorer`], [`code`], [`terminal`],
 //!   [`audio`], [`cat`], [`datatree`], [`diagram`], [`font`], [`frame_rate`],
-//!   [`git`], [`hex`], [`http_client`], [`image`], [`markdown`], [`mascots`],
+//!   [`git`], [`gradle`], [`hex`], [`http_client`], [`image`], [`markdown`], [`mascots`],
 //!   [`model`], [`notes`], [`schedules`], [`search`], [`sqlite`], [`table`],
 //!   [`video`], [`web`].
 //! - [`automation`]: scripts driving the app, with the `automation` feature.
@@ -41,6 +41,8 @@ pub use bedtime_filesystem as filesystem;
 pub use bedtime_font as font;
 #[cfg(feature = "frame_rate")]
 pub use bedtime_frame_rate as frame_rate;
+#[cfg(feature = "gradle")]
+pub use bedtime_gradle as gradle;
 #[cfg(feature = "git")]
 pub use bedtime_git as git;
 #[cfg(feature = "hex")]

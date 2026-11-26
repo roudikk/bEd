@@ -1,0 +1,16 @@
+[package]
+name = "bedtime-gradle"
+version.workspace = true
+edition = "2024"
+publish = false
+license.workspace = true
+description = "Run a Gradle (Kotlin Multiplatform) project's apps: desktop, Android, web and iOS targets, in terminal panels"
+
+[dependencies]
+bevy = { workspace = true, features = ["std"] }
+bedtime-ui.workspace = true
+bedtime-workbench = { workspace = true, features = ["persistence"] }
+bedtime-persistence.workspace = true
+bedtime-terminal.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
