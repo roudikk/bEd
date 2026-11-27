@@ -128,7 +128,22 @@ pub(crate) fn draw(
                 .notify(Notification::warning(format!("Go to Definition: {error}")));
         }
     }
-    let focused = output.response.has_focus();
+    // A press on the completion list takes egui's focus from the text for a
+    // moment: the list is still the editor's.
+    let on_list = output.completion_rect.is_some_and(|list| {
+        ui.input(|input| {
+            let pointer = &input.pointer;
+            // egui forgets where a press began as it's released: there,
+            // where it's let go.
+            let at = if pointer.any_released() {
+                pointer.interact_pos()
+            } else {
+                pointer.press_origin().filter(|_| pointer.any_down())
+            };
+            at.is_some_and(|at| list.contains(at))
+        })
+    });
+    let focused = output.response.has_focus() || on_list;
     let now = ui.input(|i| i.time);
     // Escape closes the list first, then the parameter info.
     let listing = state.completion.is_some();

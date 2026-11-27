@@ -571,6 +571,26 @@ impl EditorView {
         caret: egui::Rect,
         focused: bool,
     ) {
+        // A press on the list takes egui's focus from the text: the list is
+        // still the editor's, so it stays (and focus goes back), or a click
+        // on an item would close the list before the click was through.
+        let on_list = self.assistance.popup_rect.is_some_and(|list| {
+            ui.input(|input| {
+                let pointer = &input.pointer;
+                // egui forgets where a press began as it's released: there,
+                // where it's let go.
+                let at = if pointer.any_released() {
+                    pointer.interact_pos()
+                } else {
+                    pointer.press_origin().filter(|_| pointer.any_down())
+                };
+                at.is_some_and(|at| list.contains(at))
+            })
+        });
+        if on_list && !focused {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        let focused = focused || on_list;
         self.assistance.popup_rect = None;
         if !focused || self.is_composing() {
             self.assistance.menu = None;
