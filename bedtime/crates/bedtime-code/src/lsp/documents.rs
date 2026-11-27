@@ -599,8 +599,10 @@ fn open_definition(
     result: Result<Vec<Location>, String>,
 ) {
     // On the declaration itself, as IntelliJ has it: its usages instead.
+    // Some servers (kotlin-lsp) answer a declaration with no definition.
     if let Ok(locations) = &result
         && let Some((panel, text, byte)) = on_declaration(world, origin, locations)
+            .or_else(|| locations.is_empty().then(|| origin_text(world, origin)).flatten())
     {
         if let Err(error) = super::actions::show_usages_at(world, panel, &text, byte) {
             world
@@ -631,28 +633,40 @@ fn open_definition(
     }
 }
 
-/// The editor asked from, its text and the byte asked about, when the one
-/// definition found is the name that was asked about.
-fn on_declaration(
-    world: &World,
-    origin: RequestOrigin,
-    locations: &[Location],
-) -> Option<(Entity, TextBuffer, usize)> {
-    let [location] = locations else { return None };
+/// The panel, text and byte a definition was asked from.
+fn origin_text(world: &World, origin: RequestOrigin) -> Option<(Entity, TextBuffer, usize)> {
     let byte = world.resource::<Definitions>().byte;
     let panel = Entity::try_from_bits(origin.panel)?;
     let document = Entity::try_from_bits(origin.document.id)?;
-    let server = world.get::<DocumentServer>(document)?;
-    if location.uri.path() != server.file {
-        return None;
-    }
     let workbench = world.bedtime();
     let text = workbench
         .cast_document::<TextBuffer>(DocumentId(document))
         .and_then(|handle| workbench.read_document(handle).cloned())
         .ok()?;
-    let range = location.encoding.range(&text, location.range).ok()?;
-    (range.start <= byte && byte <= range.end).then_some((panel, text, byte))
+    Some((panel, text, byte))
+}
+
+/// The editor asked from, its text and the byte asked about, when one of the
+/// definitions found is the name that was asked about: the click was on a
+/// declaration (an `expect` declaration answers with its `actual`s too).
+fn on_declaration(
+    world: &World,
+    origin: RequestOrigin,
+    locations: &[Location],
+) -> Option<(Entity, TextBuffer, usize)> {
+    let document = Entity::try_from_bits(origin.document.id)?;
+    let server = world.get::<DocumentServer>(document)?;
+    let (panel, text, byte) = origin_text(world, origin)?;
+    let word = crate::editor::word_at(&text, byte);
+    locations
+        .iter()
+        .filter(|location| super::protocol::same_file(&location.uri.path(), &server.file))
+        .filter_map(|location| location.encoding.range(&text, location.range).ok())
+        .any(|range| {
+            (range.start <= byte && byte <= range.end)
+                || (!word.is_empty() && range.start <= word.start && word.end <= range.end)
+        })
+        .then_some((panel, text, byte))
 }
 
 /// Close documents no editor shows any more (unless they have unsaved

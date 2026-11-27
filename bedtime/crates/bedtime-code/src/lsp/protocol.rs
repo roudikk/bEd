@@ -195,6 +195,16 @@ impl FileUri {
         local_path(String::from_utf8(out).unwrap())
     }
 }
+/// Whether two paths name the same file as servers see it: on Windows a
+/// canonical path is verbatim (`\\?\C:\a`) while a server's URI decodes to
+/// `C:\a` (kotlin-lsp sends `file:///c%3A/a`), and names differ only in case.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (FileUri::from_path(a), FileUri::from_path(b)) {
+        (Ok(a), Ok(b)) if cfg!(windows) => a.0.eq_ignore_ascii_case(&b.0),
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
 /// A decoded URI path as a local path: `/C:/a` is `C:\a` on Windows.
 fn local_path(path: String) -> PathBuf {
     #[cfg(windows)]
@@ -292,6 +302,16 @@ impl Encoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn a_servers_uri_names_the_same_file_as_a_canonical_path() {
+        // What kotlin-lsp answers Go to Definition on a declaration with.
+        let uri = FileUri::parse("file:///c%3A/Users/a/Album%20Content.kt").unwrap();
+        let canonical = Path::new(r"\\?\C:\Users\a\Album Content.kt");
+        assert!(same_file(&uri.path(), canonical));
+        assert!(same_file(&uri.path(), Path::new(r"C:\users\A\album content.kt")));
+        assert!(!same_file(&uri.path(), Path::new(r"C:\Users\a\Other.kt")));
+    }
     #[test]
     fn positions_are_protocol_units_not_display_cells() {
         let text = TextBuffer::from("a\t🙂e\u{301}\r\nnext\rfinal\n");

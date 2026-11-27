@@ -304,6 +304,29 @@ struct Draw<'a> {
     compact: bool,
 }
 
+
+/// The name (letters, digits, `_`) at character `index` of `text`, as a
+/// byte range.
+fn word_at(text: &str, index: usize) -> Option<std::ops::Range<usize>> {
+    let byte = text.char_indices().nth(index).map(|(b, _)| b)?;
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    if !text[byte..].chars().next().is_some_and(is_name) {
+        return None;
+    }
+    let start = text[..byte]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_name(*c))
+        .last()
+        .map_or(byte, |(b, _)| b);
+    let end = text[byte..]
+        .char_indices()
+        .find(|(_, c)| !is_name(*c))
+        .map_or(text.len(), |(b, _)| byte + b);
+    // A name starts with a letter or `_`, not a digit.
+    text[start..].starts_with(|c: char| c.is_alphabetic() || c == '_').then_some(start..end)
+}
+
 impl<'a> Draw<'a> {
     fn new(
         ui: &egui::Ui,
@@ -633,9 +656,45 @@ impl<'a> Draw<'a> {
             ))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-                    ui.add(egui::Label::new(job).extend().selectable(true));
-                });
+                if self.compact {
+                    // A hover's signature wraps, as IntelliJ's quick
+                    // documentation does: a scroll bar there lay over the
+                    // text, and a hover can't be scrolled sideways anyway.
+                    job.wrap.max_width = ui.available_width();
+                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job.clone()));
+                    let response = ui.add(egui::Label::new(job).wrap().selectable(true));
+                    // Ctrl+click a name (a type in a signature) to go to its
+                    // declaration, as in IntelliJ's quick documentation: it
+                    // comes back as a `symbol:` link.
+                    let command = ui.input(|i| i.modifiers.command);
+                    if command
+                        && let Some(pointer) = response.hover_pos()
+                        && let Some(word) = word_at(&code.text, galley.cursor_from_pos(pointer - response.rect.min).index.into())
+                    {
+                        let start = galley.pos_from_cursor(egui::text::CCursor::new(code.text[..word.start].chars().count()));
+                        let end = galley.pos_from_cursor(egui::text::CCursor::new(code.text[..word.end].chars().count()));
+                        if (start.min.y - end.min.y).abs() < 1.0 {
+                            let y = response.rect.min.y + start.max.y;
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(response.rect.min.x + start.min.x, y),
+                                    egui::pos2(response.rect.min.x + end.min.x, y),
+                                ],
+                                egui::Stroke::new(1.0, self.text),
+                            );
+                        }
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        if ui.input(|i| i.pointer.primary_clicked()) {
+                            *self.clicked = Some(format!("symbol:{}", &code.text[word]));
+                        }
+                    }
+                } else {
+                    // A bar of its own below the code, not floating over it.
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                    egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+                        ui.add(egui::Label::new(job).extend().selectable(true));
+                    });
+                }
             });
         let rect = frame.response.rect;
         // In a tooltip the language is the file's: no need to say.
@@ -773,6 +832,7 @@ impl<'a> Draw<'a> {
         let bold = crate::fonts::monospace_bold(self.body.size);
         let body = self.body.clone();
         let cell_width = self.body.size * 24.0;
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
             egui::Frame::NONE
                 .stroke(egui::Stroke::new(1.0, self.border))
@@ -852,6 +912,14 @@ mod tests {
     }
 
     #[cfg(feature = "syntax")]
+    #[test]
+    fn a_name_in_code_is_found_under_the_pointer() {
+        let text = "val state: State<AlbumState>";
+        assert_eq!(word_at(text, 12).map(|r| &text[r]), Some("State"));
+        assert_eq!(word_at(text, 20).map(|r| &text[r]), Some("AlbumState"));
+        assert_eq!(word_at(text, 9), None); // the colon
+    }
+
     #[test]
     fn code_blocks_are_coloured_as_their_language_or_the_default() {
         let mut view =

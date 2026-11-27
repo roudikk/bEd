@@ -54,13 +54,17 @@ pub(super) fn scroll_area(ui: &egui::Ui, max_height: f32) -> egui::ScrollArea {
 }
 
 impl Documentation {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, context: &UiContext<'_>) {
-        if let Some(link) = self.view.show(ui, context)
-            && link.contains("://")
-        {
+    /// Draw it: a name Ctrl+clicked in its code comes back, to go to.
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, context: &UiContext<'_>) -> Option<String> {
+        let link = self.view.show(ui, context)?;
+        if let Some(name) = link.strip_prefix("symbol:") {
+            return Some(name.to_owned());
+        }
+        if link.contains("://") {
             // Drawing has no world: it's opened once the frame is drawn.
             bedtime_ui::request_open_externally(ui.ctx(), link);
         }
+        None
     }
 }
 

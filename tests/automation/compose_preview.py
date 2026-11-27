@@ -53,6 +53,8 @@ def caret_to(bed, text):
 server = SERVER.replace("\\", "/")
 # Setting values are RON, as the settings file has them.
 settings = {"language_servers": f'{{"kotlin-lsp": (program: Some("{server}"))}}'} if Path(SERVER).exists() else {}
+# Nothing typed may reach the project's files.
+settings["editor.autosave"] = False
 with Bed(PROJECT, settings=settings, timeout=60) as bed:
     until(bed, lambda: bed.exists("feature"), "the project is listed")
     x0, y0, x1, y1 = next(w for w in bed.widgets() if w.get("label") == "feature")["rect"]
@@ -73,12 +75,17 @@ with Bed(PROJECT, settings=settings, timeout=60) as bed:
     # Find References on MFAvatar's use: the popup lists the usages, with
     # their modules.
     caret_to(bed, "MFAvatar")
-    # The server has the file analysed once it reports on it.
-    until(bed, lambda: bed.exists(contains="warning") or bed.exists(contains="error"), "kotlin-lsp analyses the file", 900)
-    # Once: only the latest request's answer is shown, and a big build's
-    # search takes a while (longer while kotlin-lsp is still indexing).
-    bed.invoke("code.find_references")
-    until(bed, lambda: bed.exists(contains="Usages of MFAvatar"), "the usages popup shows", 240)
+    # Asked again until kotlin-lsp has the project (a request while it's still
+    # importing answers that it's loading); only the latest answer shows.
+    deadline = time.monotonic() + 900
+    while not bed.exists(contains="Usages of MFAvatar"):
+        if time.monotonic() > deadline:
+            until(bed, lambda: False, "the usages popup shows", 0)
+        bed.invoke("code.find_references")
+        for _ in range(30):
+            if bed.exists(contains="Usages of MFAvatar"):
+                break
+            bed.wait(10)
     assert bed.exists(contains="· commonMain", visible=False), "usages say their module and source set"
     bed.wait(30)  # past its fade-in
     bed.screenshot("find-usages")

@@ -9,16 +9,21 @@ use super::{
 };
 use crate::editor::{EditorOutput, EditorPanel, Indentation, editor_id, word_at};
 use bedtime_document::{BufferEdit, TextBuffer};
-use bedtime_ui::{UiContext, egui};
+use bedtime_ui::{UiContext, egui, layouts::ModalAppExt as _};
 use bedtime_workbench::{
     Action, ActionAppExt, ActionInvocation, ActionResult, BedtimeWorldExt, DocumentId,
     DocumentReference, EditOptions, Handler, Notification, Panel, PathOptions, Place, Root,
 };
 use bevy::prelude::*;
+pub use usages::{ReferencesPanel, show_places};
+use usages::{UsagesPopup, draw_usages, show_usages};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
+
+mod related;
+mod usages;
 
 pub struct CodeActions;
 impl Action for CodeActions {
@@ -52,6 +57,21 @@ struct Asks {
     next_ticket: u64,
     menu: Option<Menu>,
     rename: Option<RenameBox>,
+    /// The rename asked of the server: the name's old text and its new.
+    renaming: Option<(String, String)>,
+    /// A rename waiting for the server to finish loading the project: its
+    /// panel, byte, new name, since when.
+    deferred_rename: Option<(Entity, usize, String, std::time::Instant)>,
+    /// The rename last asked: its panel, byte and new name, and how often
+    /// it has been asked again since the server couldn't do it yet.
+    last_rename: Option<(Entity, usize, String, u32)>,
+    /// When to ask it again (kotlin-lsp refuses while a Gradle import
+    /// replaces its project model: "cannot be analyzed in the context of
+    /// the current session").
+    rename_retry: Option<std::time::Instant>,
+    /// A type Ctrl+clicked in a hover: the symbol search's ticket and the
+    /// name looked for.
+    type_lookup: Option<(u64, String)>,
     /// What references were asked for (the panel's title).
     references_of: String,
     /// Where they were asked from: that file, line and column, which the
@@ -75,6 +95,8 @@ struct RenameBox {
     panel: Entity,
     byte: usize,
     name: String,
+    /// The name as it was.
+    from: String,
     focused: bool,
 }
 
@@ -86,7 +108,9 @@ pub(crate) fn install(app: &mut App) {
         .add_action_handler::<RenameSymbol>(Handler::new(rename).available_when(editing))
         .add_action_handler::<FindReferences>(Handler::new(find_references).available_when(editing))
         .add_action_handler::<FormatDocument>(Handler::new(format).available_when(editing))
-        .add_systems(Update, open_references);
+        .init_resource::<related::RelatedRenames>()
+        .add_modal(related::draw)
+        .add_systems(Update, (open_references, related::work, deferred_rename, retry_rename));
 }
 
 /// Send `ask` about `panel`'s document now, or say why it can't be.
@@ -101,6 +125,43 @@ fn ask(world: &mut World, panel: Entity, ask: Ask) -> Result<(), String> {
         .ok_or("The language server has stopped")?
         .handle
         .ask(origin, ask)
+}
+
+/// Ask `panel`'s server for the workspace's symbols matching `query`: the
+/// ticket the answer comes back with (`everywhere::found_symbols`).
+pub fn ask_symbols(world: &mut World, panel: Entity, query: String) -> Result<u64, String> {
+    ask(world, panel, Ask::Symbols { query })?;
+    Ok(world.resource::<Asks>().next_ticket)
+}
+
+/// Go to the declaration of the type called `name` (Ctrl+click in a hover,
+/// as in IntelliJ's quick documentation): the workspace's symbol of that
+/// name, a class or interface first.
+pub fn go_to_type(world: &mut World, panel: Entity, name: String) -> Result<(), String> {
+    let ticket = ask_symbols(world, panel, name.clone())?;
+    world.resource_mut::<Asks>().type_lookup = Some((ticket, name));
+    Ok(())
+}
+
+/// The symbol `name` is best taken to mean: an exact name, a type before a
+/// function before anything else.
+fn best_type(symbols: &[super::WorkspaceSymbol], name: &str) -> Option<Location> {
+    let rank = |kind: u64| match kind {
+        5 | 10 | 11 | 23 | 26 => 0, // class, enum, interface, struct, type parameter
+        6 | 9 | 12 => 1,           // method, constructor, function
+        _ => 2,
+    };
+    symbols
+        .iter()
+        .filter(|symbol| symbol.name == name)
+        .min_by_key(|symbol| rank(symbol.kind))
+        .map(|symbol| symbol.location.clone())
+}
+
+/// Run a server's command (a completion's, say) for `panel`'s document; its
+/// edits come back as the server's own.
+pub fn run_command(world: &mut World, panel: Entity, command: serde_json::Value) -> Result<(), String> {
+    ask(world, panel, Ask::Command(std::sync::Arc::new(command)))
 }
 
 /// The focused editor and its document's text.
@@ -165,7 +226,44 @@ pub fn rename_symbol(
     byte: usize,
     name: String,
 ) -> Result<(), String> {
+    let mut asks = world.resource_mut::<Asks>();
+    let tries = match &asks.last_rename {
+        Some((p, b, n, tries)) if *p == panel && *b == byte && *n == name => *tries,
+        _ => 0,
+    };
+    asks.last_rename = Some((panel, byte, name.clone(), tries));
     ask(world, panel, Ask::Rename { byte, name })
+}
+
+/// How often, and how far apart, a rename the server couldn't do while its
+/// project model was being replaced is asked again.
+const RENAME_RETRIES: u32 = 10;
+const RENAME_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The server can't rename yet: its project is being re-imported.
+fn rename_waits(error: &str) -> bool {
+    error.contains("cannot be analyzed in the context of the current session")
+        || error.contains("KaSession")
+}
+
+/// Ask a refused rename again once it's due.
+fn retry_rename(world: &mut World) {
+    let due = world
+        .resource::<Asks>()
+        .rename_retry
+        .is_some_and(|at| at <= std::time::Instant::now());
+    if !due {
+        return;
+    }
+    let mut asks = world.resource_mut::<Asks>();
+    asks.rename_retry = None;
+    let Some((panel, byte, name, tries)) = asks.last_rename.clone() else {
+        return;
+    };
+    asks.last_rename = Some((panel, byte, name.clone(), tries + 1));
+    if let Err(error) = rename_symbol(world, panel, byte, name) {
+        tell(world, Notification::warning(format!("Rename: {error}")));
+    }
 }
 
 /// Find where the symbol at `byte` is used; the answer opens in References.
@@ -205,7 +303,8 @@ fn rename(world: &mut World, invocation: ActionInvocation) -> ActionResult {
     world.resource_mut::<Asks>().rename = Some(RenameBox {
         panel,
         byte: word.start,
-        name: text.range_text(word),
+        name: text.range_text(word.clone()),
+        from: text.range_text(word),
         focused: false,
     });
     Ok(())
@@ -280,6 +379,7 @@ fn label(kind: AskKind) -> &'static str {
         AskKind::Rename => "Rename",
         AskKind::References => "Find References",
         AskKind::Format => "Format",
+        AskKind::Symbols => "Search Everywhere",
     }
 }
 
@@ -346,6 +446,28 @@ fn respond(
 ) {
     let answer = match result {
         Ok(answer) => answer,
+        // Searching as it's typed: a failure is just no symbols.
+        Err(_) if kind == AskKind::Symbols => return,
+        // Re-importing: asked again shortly, as IntelliJ waits out a sync.
+        Err(error)
+            if kind == AskKind::Rename
+                && rename_waits(&error)
+                && world
+                    .resource::<Asks>()
+                    .last_rename
+                    .as_ref()
+                    .is_some_and(|(.., tries)| *tries < RENAME_RETRIES) =>
+        {
+            let first = world.resource::<Asks>().last_rename.as_ref().is_some_and(|(.., t)| *t == 0);
+            if first {
+                tell(
+                    world,
+                    Notification::info("Rename: the project is being re-imported; renaming once it can be"),
+                );
+            }
+            world.resource_mut::<Asks>().rename_retry = Some(std::time::Instant::now() + RENAME_RETRY_AFTER);
+            return;
+        }
         Err(error) => {
             tell(
                 world,
@@ -380,14 +502,21 @@ fn respond(
             );
         }
         Answer::Edit(edit) => match apply_workspace_edit(world, &edit, label(kind)) {
-            Ok(files) if kind == AskKind::Rename => tell(
-                world,
-                Notification::info(match files {
-                    0 => "Nothing was renamed".to_owned(),
-                    1 => "Renamed in 1 file".to_owned(),
-                    n => format!("Renamed in {n} files"),
-                }),
-            ),
+            Ok(files) if kind == AskKind::Rename => {
+                tell(
+                    world,
+                    Notification::info(match files {
+                        0 => "Nothing was renamed".to_owned(),
+                        1 => "Renamed in 1 file".to_owned(),
+                        n => format!("Renamed in {n} files"),
+                    }),
+                );
+                // A class renamed: offer its variables, as IntelliJ does.
+                if let Some((old, new)) = world.resource_mut::<Asks>().renaming.take() {
+                    let paths = edit.files.iter().map(|file| file.uri.path()).collect();
+                    related::offer(world, &old, &new, paths);
+                }
+            }
             Ok(_) => {}
             Err(error) => tell(
                 world,
@@ -395,6 +524,28 @@ fn respond(
             ),
         },
         Answer::References(locations) => show_usages(world, panel, locations),
+        Answer::Symbols(symbols)
+            if world
+                .resource::<Asks>()
+                .type_lookup
+                .as_ref()
+                .is_some_and(|(ticket, _)| *ticket == origin.ticket) =>
+        {
+            let (_, name) = world.resource_mut::<Asks>().type_lookup.take().unwrap();
+            match best_type(&symbols, &name) {
+                Some(location) => {
+                    let start = location.range.start;
+                    world.resource_mut::<Asks>().open.push((
+                        None,
+                        location.uri.path(),
+                        start.line,
+                        start.character,
+                    ));
+                }
+                None => tell(world, Notification::info(format!("Go to Type: no declaration of {name} found"))),
+            }
+        }
+        Answer::Symbols(symbols) => crate::everywhere::found_symbols(world, origin.ticket, symbols),
         Answer::Done => {}
     }
 }
@@ -471,7 +622,7 @@ fn document_for(world: &mut World, path: &Path) -> Option<DocumentId> {
     if let Some(entity) = world
         .query::<(Entity, &DocumentServer)>()
         .iter(world)
-        .find(|(_, server)| server.file == path)
+        .find(|(_, server)| super::protocol::same_file(&server.file, path))
         .map(|(entity, _)| entity)
     {
         return Some(DocumentId(entity));
@@ -554,7 +705,13 @@ fn edit_file(
 }
 
 /// The code action menu and the rename box, drawn over `panel`'s editor.
-pub(crate) fn draw(ui: &mut egui::Ui, world: &mut World, panel: Entity, output: &EditorOutput) {
+pub(crate) fn draw(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    context: &UiContext<'_>,
+    panel: Entity,
+    output: &EditorOutput,
+) {
     let popup = {
         let asks = world.resource::<Asks>();
         asks.menu.as_ref().is_some_and(|m| m.panel == panel)
@@ -577,7 +734,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, world: &mut World, panel: Entity, output: 
     let at = output.caret_rect.left_bottom();
     draw_menu(ui, world, panel, at);
     draw_rename(ui, world, panel, at);
-    draw_usages(ui, world, panel, at);
+    draw_usages(ui, world, context, panel, at);
 }
 
 fn draw_menu(ui: &mut egui::Ui, world: &mut World, panel: Entity, at: egui::Pos2) {
@@ -684,501 +841,42 @@ fn draw_rename(ui: &mut egui::Ui, world: &mut World, panel: Entity, at: egui::Po
                 if escape {
                     done = Some(None);
                 } else if response.lost_focus() {
-                    done = Some(enter.then(|| (rename.byte, rename.name.trim().to_owned())));
+                    done = Some(enter.then(|| {
+                        (rename.byte, rename.name.trim().to_owned(), rename.from.clone())
+                    }));
                 }
             });
         });
     if let Some(choice) = done {
         asks.rename = None;
-        if let Some((byte, name)) = choice.filter(|(_, name)| !name.is_empty())
-            && let Err(error) = rename_symbol(world, panel, byte, name)
-        {
-            tell(world, Notification::warning(format!("Rename: {error}")));
-        }
-    }
-}
-
-/// Where a symbol is used: files, then lines with their text. Clicking one
-/// opens it there. Not saved with the layout.
-#[bedtime_ui::panel]
-#[derive(Default)]
-pub struct ReferencesPanel {
-    of: String,
-    files: Vec<(PathBuf, Vec<Reference>)>,
-}
-
-struct Reference {
-    line: u32,
-    column: u32,
-    text: String,
-}
-
-/// The usages popup: where a name is used, one row each, the keyboard's row
-/// highlighted. Enter or a click opens one; Escape or a click elsewhere
-/// closes it; "Open in panel" keeps them in the References panel.
-struct UsagesPopup {
-    panel: Entity,
-    of: String,
-    usages: Vec<Usage>,
-    selected: usize,
-    /// Scroll the selected row into view (it moved by key).
-    reveal: bool,
-}
-
-#[derive(Clone)]
-struct Usage {
-    path: PathBuf,
-    line: u32,
-    /// UTF-16 code units, as the server counts them.
-    column: u32,
-    /// The line, trimmed, and where the name is in it (chars).
-    text: String,
-    name: std::ops::Range<usize>,
-}
-
-/// The usages in `locations`, in the order they're listed: `here`'s file
-/// (where they were asked) first, then by path and position; the place
-/// asked from itself left out.
-fn usages(
-    world: &mut World,
-    locations: Vec<Location>,
-    here: Option<&(PathBuf, u32, u32)>,
-) -> Vec<Usage> {
-    let mut files: BTreeMap<PathBuf, Vec<&Location>> = BTreeMap::new();
-    for location in &locations {
-        files.entry(location.uri.path()).or_default().push(location);
-    }
-    let mut found = Vec::new();
-    for (path, locations) in files {
-        // Each line's text, from the open document or the file.
-        let text = match document_for(world, &path) {
-            Some(document) => {
-                let workbench = world.bedtime();
-                workbench
-                    .cast_document::<TextBuffer>(document)
-                    .and_then(|handle| workbench.read_document(handle).map(|t| t.to_string()))
-                    .ok()
-            }
-            None => std::fs::read_to_string(&path).ok(),
-        };
-        let lines: Vec<&str> = text.as_deref().map_or(Vec::new(), |t| t.lines().collect());
-        for location in locations {
-            let (start, end) = (location.range.start, location.range.end);
-            if here.is_some_and(|(file, line, column)| {
-                *file == path
-                    && *line == start.line
-                    && (start.character..=end.character).contains(column)
-            }) {
-                continue;
-            }
-            let line = lines.get(start.line as usize).copied().unwrap_or_default();
-            let (text, name) = usage_text(
-                line,
-                start.character,
-                (end.line == start.line).then_some(end.character),
-            );
-            found.push(Usage {
-                path: path.clone(),
-                line: start.line,
-                column: start.character,
-                text,
-                name,
-            });
-        }
-    }
-    let first = here.map(|(file, _, _)| file.clone());
-    found.sort_by(|a, b| {
-        (Some(&a.path) != first.as_ref(), &a.path, a.line, a.column).cmp(&(
-            Some(&b.path) != first.as_ref(),
-            &b.path,
-            b.line,
-            b.column,
-        ))
-    });
-    found
-}
-
-/// `line` trimmed (and cut to 200 characters), and where the UTF-16 range
-/// `start..end` (to the name's end, without `end`) is in it, in chars.
-fn usage_text(line: &str, start: u32, end: Option<u32>) -> (String, std::ops::Range<usize>) {
-    let char_at = |units: u32| {
-        let mut counted = 0;
-        for (index, c) in line.chars().enumerate() {
-            if counted >= units as usize {
-                return index;
-            }
-            counted += c.len_utf16();
-        }
-        line.chars().count()
-    };
-    let lead = line.chars().take_while(|c| c.is_whitespace()).count();
-    let text: String = line.trim().chars().take(200).collect();
-    let length = text.chars().count();
-    let from = char_at(start).saturating_sub(lead).min(length);
-    let to = match end {
-        Some(end) => char_at(end).saturating_sub(lead),
-        None => {
-            from + text
-                .chars()
-                .skip(from)
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .count()
-        }
-    }
-    .clamp(from, length);
-    (text, from..to)
-}
-
-/// The server's answer to Find References from `panel`: one usage opens at
-/// once; more show in the popup over the editor (or, without one, in the
-/// References panel).
-fn show_usages(world: &mut World, panel: Entity, locations: Vec<Location>) {
-    let here = world.resource_mut::<Asks>().references_at.take();
-    let of = std::mem::take(&mut world.resource_mut::<Asks>().references_of);
-    let usages = usages(world, locations, here.as_ref());
-    match usages.as_slice() {
-        [] => tell(world, Notification::info(format!("No usages of {of}"))),
-        [only] => {
-            let open = (None, only.path.clone(), only.line, only.column);
-            world.resource_mut::<Asks>().open.push(open);
-        }
-        _ if world.get::<EditorPanel>(panel).is_some() => {
-            world.resource_mut::<Asks>().usages = Some(UsagesPopup {
-                panel,
-                of,
-                usages,
-                selected: 0,
-                reveal: true,
-            });
-        }
-        _ => show_references(world, of, usages),
-    }
-}
-
-/// The module and source set a file is in, as a Gradle build has them
-/// (`feature/profile/impl · commonMain`), else its folder; relative to `root`.
-fn usage_place(path: &Path, root: Option<&Path>) -> String {
-    let relative = relative_to(path, root);
-    let parts: Vec<String> = relative
-        .parent()
-        .into_iter()
-        .flat_map(|parent| parent.components())
-        .filter(|c| matches!(c, std::path::Component::Normal(_)))
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    match parts.iter().position(|part| part == "src") {
-        Some(src) => {
-            let module = parts[..src].join("/");
-            match parts.get(src + 1) {
-                Some(set) if module.is_empty() => set.clone(),
-                Some(set) => format!("{module} · {set}"),
-                None => module,
+        if let Some((byte, name, from)) = choice.filter(|(_, name, _)| !name.is_empty()) {
+            world.resource_mut::<Asks>().renaming = Some((from, name.clone()));
+            match rename_symbol(world, panel, byte, name.clone()) {
+                // Loading: done once it has (as IntelliJ waits out indexing).
+                Err(error) if error.contains("is loading") || error.contains("is starting") => {
+                    tell(world, Notification::info(format!("Rename: {error}; renaming once it's done")));
+                    world.resource_mut::<Asks>().deferred_rename =
+                        Some((panel, byte, name, std::time::Instant::now()));
+                }
+                Err(error) => tell(world, Notification::warning(format!("Rename: {error}"))),
+                Ok(()) => {}
             }
         }
-        None => parts.join("/"),
     }
 }
 
-/// `path` under `root`, however the two are spelled: a canonical root is
-/// verbatim on Windows (`\\?\C:\…`), and drive letters and case may differ.
-fn relative_to(path: &Path, root: Option<&Path>) -> PathBuf {
-    let Some(root) = root else {
-        return path.to_owned();
-    };
-    if let Ok(relative) = path.strip_prefix(root) {
-        return relative.to_owned();
-    }
-    let plain = |p: &Path| {
-        let text = p.to_string_lossy().replace('\\', "/");
-        text.strip_prefix("//?/").map(str::to_owned).unwrap_or(text)
-    };
-    let (full, base) = (plain(path), plain(root));
-    let base = base.trim_end_matches('/');
-    // Windows names files case-insensitively.
-    let same = |a: &str, b: &str| {
-        if cfg!(windows) {
-            a.eq_ignore_ascii_case(b)
-        } else {
-            a == b
-        }
-    };
-    match full.get(..base.len()) {
-        Some(head) if same(head, base) && full[base.len()..].starts_with('/') => {
-            PathBuf::from(&full[base.len() + 1..])
-        }
-        _ => path.to_owned(),
-    }
-}
-
-/// One row of the popup: the line with the name marked, and at the right
-/// the file and line, then its module and source set.
-fn draw_usage(
-    ui: &mut egui::Ui,
-    usage: &Usage,
-    root: Option<&Path>,
-    selected: bool,
-    height: f32,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
-        egui::Sense::click(),
-    );
-    let visuals = ui.visuals().clone();
-    if selected {
-        ui.painter()
-            .rect_filled(rect, 3.0, visuals.selection.bg_fill.gamma_multiply(0.6));
-    } else if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 3.0, visuals.widgets.hovered.weak_bg_fill);
-    }
-    let mono = egui::TextStyle::Monospace.resolve(ui.style());
-    let body = egui::TextStyle::Body.resolve(ui.style());
-    let (ink, weak) = (visuals.text_color(), visuals.weak_text_color());
-
-    let mut right = egui::text::LayoutJob::default();
-    let file = usage.path.file_name().unwrap_or_default().to_string_lossy();
-    right.append(
-        &format!("{file}:{}", usage.line + 1),
-        0.0,
-        egui::TextFormat::simple(body.clone(), ink),
-    );
-    let place = usage_place(&usage.path, root);
-    if !place.is_empty() {
-        right.append(&place, 10.0, egui::TextFormat::simple(body, weak));
-    }
-    right.wrap.max_width = rect.width() * 0.5;
-    right.wrap.max_rows = 1;
-    right.wrap.break_anywhere = true;
-    let right = ui.painter().layout_job(right);
-    let right_at = egui::pos2(
-        rect.right() - 6.0 - right.size().x,
-        rect.center().y - right.size().y / 2.0,
-    );
-
-    let chars: Vec<char> = usage.text.chars().collect();
-    let piece = |range: std::ops::Range<usize>| chars[range].iter().collect::<String>();
-    let plain = egui::TextFormat::simple(mono, ink);
-    let marked = egui::TextFormat {
-        background: visuals.selection.bg_fill.gamma_multiply(0.5),
-        color: visuals.strong_text_color(),
-        ..plain.clone()
-    };
-    let mut left = egui::text::LayoutJob::default();
-    left.append(&piece(0..usage.name.start), 0.0, plain.clone());
-    left.append(&piece(usage.name.clone()), 0.0, marked);
-    left.append(&piece(usage.name.end..chars.len()), 0.0, plain);
-    left.wrap.max_width = (rect.width() - right.size().x - 28.0).max(40.0);
-    left.wrap.max_rows = 1;
-    left.wrap.break_anywhere = true;
-    let left = ui.painter().layout_job(left);
-
-    let painter = ui.painter().with_clip_rect(rect);
-    painter.galley(
-        egui::pos2(rect.left() + 6.0, rect.center().y - left.size().y / 2.0),
-        left,
-        ink,
-    );
-    painter.galley(right_at, right, ink);
-    // Read out (and found by scripts) as what it shows.
-    let spoken = format!("{} — {file}:{} {place}", usage.text, usage.line + 1);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &spoken));
-    response
-}
-
-fn draw_usages(ui: &mut egui::Ui, world: &mut World, panel: Entity, at: egui::Pos2) {
-    let root = world.get_resource::<Root>().map(|root| root.0.clone());
-    let mut asks = world.resource_mut::<Asks>();
-    let Some(popup) = asks.usages.as_mut().filter(|u| u.panel == panel) else {
+/// A rename that waited for the server: asked once it can be (a minute at
+/// most).
+fn deferred_rename(world: &mut World) {
+    let Some((panel, byte, name, since)) = world.resource_mut::<Asks>().deferred_rename.take() else {
         return;
     };
-    let count = popup.usages.len();
-    let keys = ui.input_mut(|input| {
-        [
-            egui::Key::ArrowDown,
-            egui::Key::ArrowUp,
-            egui::Key::PageDown,
-            egui::Key::PageUp,
-            egui::Key::Home,
-            egui::Key::End,
-            egui::Key::Enter,
-            egui::Key::Escape,
-        ]
-        .map(|key| input.consume_key(egui::Modifiers::NONE, key))
-    });
-    let [down, up, page_down, page_up, home, end, enter, escape] = keys;
-    let before = popup.selected;
-    if down {
-        popup.selected = (popup.selected + 1) % count;
-    }
-    if up {
-        popup.selected = (popup.selected + count - 1) % count;
-    }
-    if page_down {
-        popup.selected = (popup.selected + 10).min(count - 1);
-    }
-    if page_up {
-        popup.selected = popup.selected.saturating_sub(10);
-    }
-    if home {
-        popup.selected = 0;
-    }
-    if end {
-        popup.selected = count - 1;
-    }
-    let reveal = popup.reveal || popup.selected != before;
-    popup.reveal = false;
-    let mut chosen = enter.then_some(popup.selected);
-    let mut to_panel = false;
-    let id = egui::Id::new((panel, "usages"));
-    let height = {
-        let style = ui.style();
-        egui::TextStyle::Monospace
-            .resolve(style)
-            .size
-            .max(egui::TextStyle::Body.resolve(style).size)
-            + 8.0
-    };
-    let shown = egui::Area::new(id)
-        .order(egui::Order::Foreground)
-        .fixed_pos(at)
-        .constrain_to(ui.ctx().content_rect().shrink(8.0))
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(720.0_f32.min(ui.ctx().content_rect().width() - 32.0));
-                ui.horizontal(|ui| {
-                    ui.strong(format!("Usages of {}", popup.of));
-                    ui.weak(match count {
-                        1 => "1 usage".to_owned(),
-                        n => format!("{n} usages"),
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        to_panel = ui
-                            .small_button("Open in panel")
-                            .on_hover_text("Keep these in the References panel")
-                            .clicked();
-                    });
-                });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(height * 14.0)
-                    .auto_shrink([false, true])
-                    .show_rows(ui, height, count, |ui, rows| {
-                        for index in rows {
-                            let usage = &popup.usages[index];
-                            let selected = index == popup.selected;
-                            let response = draw_usage(ui, usage, root.as_deref(), selected, height);
-                            if selected && reveal {
-                                response.scroll_to_me(None);
-                            }
-                            let shown_path = relative_to(&usage.path, root.as_deref())
-                                .display()
-                                .to_string();
-                            if response.on_hover_text(shown_path).clicked() {
-                                chosen = Some(index);
-                            }
-                        }
-                    });
-            });
-        });
-    let clicked_outside = ui.input(|input| {
-        input.pointer.any_pressed()
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|pointer| !shown.response.rect.contains(pointer))
-    });
-    if escape || clicked_outside || chosen.is_some() || to_panel {
-        let popup = asks.usages.take().unwrap();
-        if let Some(index) = chosen {
-            let usage = &popup.usages[index];
-            asks.open
-                .push((None, usage.path.clone(), usage.line, usage.column));
-        } else if to_panel {
-            show_references(world, popup.of, popup.usages);
+    match rename_symbol(world, panel, byte, name.clone()) {
+        Ok(()) => {}
+        Err(error) if since.elapsed().as_secs() < 60 && (error.contains("is loading") || error.contains("is starting")) => {
+            world.resource_mut::<Asks>().deferred_rename = Some((panel, byte, name, since));
         }
-    }
-}
-
-/// Show `usages` in the current layout's References panel, made if needed.
-fn show_references(world: &mut World, of: String, usages: Vec<Usage>) {
-    let mut files: BTreeMap<PathBuf, Vec<Reference>> = BTreeMap::new();
-    for usage in usages {
-        files.entry(usage.path).or_default().push(Reference {
-            line: usage.line,
-            column: usage.column,
-            text: usage.text,
-        });
-    }
-    for references in files.values_mut() {
-        references.sort_by_key(|reference| (reference.line, reference.column));
-    }
-    let content = ReferencesPanel {
-        of,
-        files: files.into_iter().collect(),
-    };
-    let Some(layout) = world.bedtime().layouts().active() else {
-        return;
-    };
-    match world.bedtime().layouts().find::<ReferencesPanel>(layout) {
-        Some(panel) => {
-            world.entity_mut(panel).insert(content);
-            let _ = world.bedtime_mut().layouts_mut().focus_panel(panel);
-        }
-        None => {
-            world.spawn((content, Place::largest()));
-            world.flush();
-        }
-    }
-}
-
-impl Panel for ReferencesPanel {
-    const LABEL: &'static str = "References";
-
-    fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
-        let Some(references) = world.get::<ReferencesPanel>(panel) else {
-            return;
-        };
-        let root = world.get_resource::<Root>().map(|root| root.0.clone());
-        let mut open = None;
-        let count: usize = references.files.iter().map(|(_, refs)| refs.len()).sum();
-        egui::ScrollArea::vertical()
-            .id_salt((panel, "references"))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
-                    ui.weak(match count {
-                        1 => format!("1 reference to {}", references.of),
-                        n => format!("{n} references to {}", references.of),
-                    });
-                    for (path, lines) in &references.files {
-                        ui.add_space(context.metrics.spacing[0]);
-                        let shown = root
-                            .as_ref()
-                            .and_then(|root| path.strip_prefix(root).ok())
-                            .unwrap_or(path);
-                        ui.strong(shown.display().to_string());
-                        for reference in lines {
-                            let text = egui::RichText::new(format!(
-                                "{:>5}  {}",
-                                reference.line + 1,
-                                reference.text
-                            ))
-                            .monospace();
-                            if ui.add(egui::Button::selectable(false, text)).clicked() {
-                                open = Some((
-                                    Some(panel),
-                                    path.clone(),
-                                    reference.line,
-                                    reference.column,
-                                ));
-                            }
-                        }
-                    }
-                });
-            });
-        if let Some(open) = open {
-            world.resource_mut::<Asks>().open.push(open);
-        }
+        Err(error) => tell(world, Notification::warning(format!("Rename: {error}"))),
     }
 }
 
@@ -1194,49 +892,6 @@ fn open_references(world: &mut World) {
         };
         if let Err(error) = world.bedtime_mut().open_path(&path, options) {
             tell(world, Notification::warning(error));
-        }
-    }
-}
-
-#[cfg(test)]
-mod usage_tests {
-    use super::*;
-
-    #[test]
-    fn a_usage_line_is_trimmed_with_its_name_marked() {
-        let (text, name) = usage_text("        MFAvatar(user = it)", 8, Some(16));
-        assert_eq!(text, "MFAvatar(user = it)");
-        assert_eq!(&text[name], "MFAvatar");
-        // Without an end, to the end of the name; UTF-16 columns past emoji.
-        let (text, name) = usage_text("val 🙂 = Thing()", 9, None);
-        let marked: String = text.chars().skip(name.start).take(name.len()).collect();
-        assert_eq!(marked, "Thing");
-    }
-
-    #[test]
-    fn usages_say_their_module_and_source_set() {
-        let root = Path::new("/repo");
-        let file = Path::new("/repo/feature/profile/impl/src/commonMain/kotlin/a/B.kt");
-        assert_eq!(
-            usage_place(file, Some(root)),
-            "feature/profile/impl · commonMain"
-        );
-        assert_eq!(
-            usage_place(Path::new("/repo/src/main/x.rs"), Some(root)),
-            "main"
-        );
-        assert_eq!(
-            usage_place(Path::new("/repo/tools/x.py"), Some(root)),
-            "tools"
-        );
-        #[cfg(windows)]
-        {
-            let root = Path::new(r"\\?\C:\Users\me\Repo");
-            let file = Path::new(r"c:\users\me\repo\feature\album\impl\src\commonMain\kotlin\A.kt");
-            assert_eq!(
-                usage_place(file, Some(root)),
-                "feature/album/impl · commonMain"
-            );
         }
     }
 }

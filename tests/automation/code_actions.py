@@ -29,6 +29,7 @@ def until(bed, check, what, seconds=60):
         if check():
             return
         bed.wait(10)
+    bed.screenshot("code-actions-failed")
     raise AssertionError(f"never: {what}")
 
 
@@ -65,7 +66,11 @@ def editor(bed):
 
 
 def text(bed):
-    return editor(bed).get("value") or ""
+    """The focused area's editor's text; none between frames that show one."""
+    try:
+        return editor(bed).get("value") or ""
+    except StopIteration:
+        return ""
 
 
 with tempfile.TemporaryDirectory() as folder:
@@ -91,9 +96,17 @@ with tempfile.TemporaryDirectory() as folder:
             bed.key("ArrowDown")
         for _ in range(12):
             bed.key("ArrowRight")
-        bed.key("Shift+F12")
-        until(bed, lambda: bed.exists(contains="references to helper"), "references are listed")
-        assert bed.exists(contains="pub fn helper"), "the definition's line is listed"
+        # IntelliJ's Find Usages: its one other usage (the definition) is
+        # gone to at once, rather than listed. Asked again while the server
+        # still says it's loading.
+        for _ in range(6):
+            bed.key("Shift+F12")
+            try:
+                until(bed, lambda: text(bed).startswith("pub fn helper"), "the only other usage is shown", 10)
+                break
+            except AssertionError:
+                continue
+        until(bed, lambda: text(bed).startswith("pub fn helper"), "the only other usage is shown", 1)
         bed.screenshot("code-actions-references")
 
         # Back to main.rs; F2 renames `helper` to `assist` everywhere.
@@ -106,15 +119,26 @@ with tempfile.TemporaryDirectory() as folder:
         bed.screenshot("code-actions-rename")
         bed.key("Enter")
         until(bed, lambda: "other::assist();" in text(bed), "main.rs is renamed")
-        until(bed, lambda: (root / "src" / "other.rs").read_text() == "pub fn assist() {}\n",
-              "other.rs is renamed on disk")
+        # other.rs is open (Find Usages went there): renamed there, unsaved,
+        # like main.rs.
         assert "helper" in (root / "src" / "main.rs").read_text(), "main.rs was saved"
+        assert "helper" in (root / "src" / "other.rs").read_text(), "other.rs was saved"
+        bed.click(tab(bed, "other.rs"))
+        until(bed, lambda: text(bed).startswith("pub fn assist()"), "other.rs is renamed")
+        bed.click(tab(bed, "main.rs"))
+        until(bed, lambda: editor(bed)["focused"] and "other::assist();" in text(bed), "back in main.rs")
 
         # Formatting.
         bed.key("Primary+Shift+I")
         until(bed, lambda: "let count: u32 = 7;" in text(bed), "formatted")
 
         # Cmd+. offers code actions; Escape closes them.
+        # On `assist` (line 4) again.
+        bed.key("Primary+Home")
+        for _ in range(3):
+            bed.key("ArrowDown")
+        for _ in range(12):
+            bed.key("ArrowRight")
         before = {w.get("label") for w in bed.widgets()}
         bed.key("Primary+Period")
         until(bed, lambda: {w.get("label") for w in bed.widgets()} - before - {None},

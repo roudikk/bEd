@@ -329,10 +329,35 @@ impl ServerWorker {
         };
         runtime.activity.value.process_id = Some(runtime.io.process_id());
         runtime.publish_activity(&self.activity);
+        // kotlin-lsp, once it has imported this build before (its index is
+        // in the cache): an import that keeps the libraries' sources it
+        // fetched then rather than fetching them all again (30 to 60
+        // seconds of each start on a large build). Go to Definition still
+        // reaches them. `BED_KOTLIN_LSP_ARTIFACTS=1` fetches them anyway.
+        let mut initialization_options = self.launch.config.initialization_options.clone();
+        let imported_before = || {
+            std::fs::read_dir(
+                super::transport::server_cache(&self.launch.config.name, &self.launch.root).join("system"),
+            )
+            .is_ok_and(|mut entries| entries.next().is_some())
+        };
+        if initialization_options.is_null()
+            && self.launch.config.name == "kotlin-lsp"
+            && std::env::var("BED_KOTLIN_LSP_ARTIFACTS").as_deref() != Ok("1")
+            && imported_before()
+        {
+            initialization_options = json!({
+                "projects": [{
+                    "type": "gradle",
+                    "path": root_uri.as_str(),
+                    "downloadAdditionalArtifacts": false,
+                }],
+            });
+        }
         runtime.request("initialize", json!({
             "processId":std::process::id(),"clientInfo":{"name":"bed"},"rootUri":root_uri.as_str(),
             "workspaceFolders":[{"uri":root_uri.as_str(),"name":self.launch.root.file_name().unwrap_or_default().to_string_lossy()}],
-            "initializationOptions":self.launch.config.initialization_options,
+            "initializationOptions":initialization_options,
                 "capabilities":{"experimental":{"serverStatusNotification":true},"general":{"positionEncodings":["utf-8","utf-16"]},"window":{"workDoneProgress":true},
                 "workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
                 "textDocument":{"synchronization":{"didSave":true,"dynamicRegistration":false},"definition":{"linkSupport":true},
@@ -521,6 +546,9 @@ impl Runtime {
                 kind: AskKind::References | AskKind::Rename,
                 ..
             } => Duration::from_secs(180),
+            // kotlin-lsp answers `initialize` once it has read the build's
+            // model (seconds, more on a busy machine).
+            Pending::Initialize => Duration::from_secs(120),
             _ => Duration::from_secs(20),
         };
         self.requests.insert(
@@ -720,6 +748,13 @@ impl Runtime {
             }
             Command::Ask { origin, ask } => {
                 let kind = ask.kind();
+                // A newer look for usages or symbols replaces the last: the
+                // server stops working on it (only the latest is shown).
+                if matches!(kind, AskKind::References | AskKind::Symbols) {
+                    self.cancel_where(|pending| {
+                        matches!(pending, Pending::Ask { kind: k, .. } if *k == kind)
+                    })?;
+                }
                 if let Err(error) = self.ask(origin, ask) {
                     Self::publish(
                         events,
@@ -732,6 +767,7 @@ impl Runtime {
                 }
             }
             Command::Definition { origin, byte } => {
+                self.cancel_where(|pending| matches!(pending, Pending::Definition(_)))?;
                 let result = (|| {
                     if !self.ready || !self.capabilities.definition {
                         return Err("This language server has no ready definition provider".into());
@@ -767,6 +803,19 @@ impl Runtime {
                     )?;
                 }
             }
+        }
+        Ok(())
+    }
+    /// Cancel the requests on their way that `which` picks.
+    fn cancel_where(&mut self, which: impl Fn(&Pending) -> bool) -> Result<(), String> {
+        let ids: Vec<_> = self
+            .requests
+            .iter()
+            .filter_map(|(id, request)| which(&request.kind).then_some(*id))
+            .collect();
+        for id in ids {
+            self.requests.remove(&id);
+            self.notify("$/cancelRequest", json!({"id":id}))?;
         }
         Ok(())
     }
