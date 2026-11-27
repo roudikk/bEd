@@ -14,7 +14,6 @@ persistence = ["bedtime-workbench/persistence"]
 [dependencies]
 bedtime-host.workspace = true
 bedtime-document.workspace = true
-bedtime-file-explorer.workspace = true
 bedtime-filesystem.workspace = true
 bedtime-syntax.workspace = true
 bedtime-ui = { workspace = true, features = ["markdown", "syntax"] }

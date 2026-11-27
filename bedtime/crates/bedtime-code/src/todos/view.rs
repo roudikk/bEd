@@ -390,7 +390,7 @@ fn draw_rows(
                         let icon = match row {
                             Row::Folder { .. } if open => BuiltinIcon::FolderOpen,
                             Row::Folder { .. } => BuiltinIcon::Folder,
-                            _ => bedtime_file_explorer::file_icon(std::path::Path::new(label)),
+                            _ => bedtime_ui::file_icon(std::path::Path::new(label)),
                         };
                         let tree_row = tree::Row {
                             label: Some(label),

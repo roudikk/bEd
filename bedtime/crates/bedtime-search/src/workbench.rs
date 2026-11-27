@@ -1815,7 +1815,7 @@ fn file_row(
     let row = tree::Row {
         label: Some(&name),
         depth: 0,
-        icon: Some(bedtime_file_explorer::file_icon(&found.path)),
+        icon: Some(bedtime_ui::file_icon(&found.path)),
         expanded: Some(!state.collapsed.contains(&found.path)),
         selected: matches!(&state.selected, Some(Selected::File(path)) if *path == found.path),
         ink: color(palette.text),

@@ -15,7 +15,6 @@ workbench = [
     "dep:bedtime-workbench",
     "dep:bedtime-document",
     "dep:bedtime-filesystem",
-    "dep:bedtime-file-explorer",
 ]
 # Save the search panel's query with the layout.
 persistence = ["workbench", "bedtime-workbench/persistence"]
@@ -29,7 +28,6 @@ bedtime-ui = { workspace = true, optional = true }
 bedtime-workbench = { workspace = true, features = ["files"], optional = true }
 bedtime-document = { workspace = true, optional = true }
 bedtime-filesystem = { workspace = true, optional = true }
-bedtime-file-explorer = { workspace = true, optional = true }
 
 [dev-dependencies]
 ron = "0.12.2"

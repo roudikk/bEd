@@ -300,7 +300,7 @@ pub(super) fn entry_row<'a>(
             (
                 entry.path.as_str(),
                 *depth,
-                bedtime_file_explorer::file_icon(Path::new(&entry.path)),
+                bedtime_ui::file_icon(Path::new(&entry.path)),
                 None,
                 selected == Some(entry.path.as_str()),
                 ink,

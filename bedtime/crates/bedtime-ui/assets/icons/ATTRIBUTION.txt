@@ -40,3 +40,11 @@ ICNS or Linux hicolor PNG sizes for the application launcher.
 
 UI 2 additions sun.svg, moon.svg and save.svg are original Bedtime artwork,
 licensed under the workspace LICENSE. They are not upstream Lucide imports.
+
+The run-target and module additions monitor, globe, server, flame, smartphone
+and puzzle follow Lucide's icons of those names (ISC); android.svg is original
+Bedtime artwork, licensed under the workspace LICENSE.
+
+The file-tree additions: java.svg is Lucide's coffee icon (ISC); package.svg
+(Lucide's folder with a dot) and stop.svg (a rounded square) are original
+Bedtime artwork, licensed under the workspace LICENSE.

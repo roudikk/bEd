@@ -181,3 +181,171 @@ impl AssetLoader for IconSetLoader {
         &["icons.json"]
     }
 }
+
+/// The icon for a file, by its name and extension. Does no I/O.
+pub fn file_icon(path: &std::path::Path) -> BuiltinIcon {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match name.as_str() {
+        "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts"
+        | "gradlew" | "gradlew.bat" | "gradle.properties" | "gradle-wrapper.properties" => {
+            return BuiltinIcon::Gradle;
+        }
+        "androidmanifest.xml" => return BuiltinIcon::Android,
+        "dockerfile" | ".dockerignore" => return BuiltinIcon::Docker,
+        ".gitignore" | ".gitattributes" | ".gitmodules" => return BuiltinIcon::Git,
+        ".editorconfig" => return BuiltinIcon::Editorconfig,
+        "cmakelists.txt" => return BuiltinIcon::Cmake,
+        "package.json" | "package-lock.json" => return BuiltinIcon::Npm,
+        "yarn.lock" => return BuiltinIcon::Yarn,
+        "cargo.lock" | "gemfile.lock" | "poetry.lock" | "pnpm-lock.yaml" => {
+            return BuiltinIcon::Lock;
+        }
+        _ => {}
+    }
+    if name.starts_with("license") || name.starts_with("licence") || name == "copying" {
+        return BuiltinIcon::License;
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "rs" => BuiltinIcon::Rust,
+        "kt" | "kts" => BuiltinIcon::Kotlin,
+        "java" | "class" => BuiltinIcon::Java,
+        "gradle" => BuiltinIcon::Gradle,
+        "groovy" => BuiltinIcon::Groovy,
+        "scala" | "sc" => BuiltinIcon::Scala,
+        "swift" => BuiltinIcon::Swift,
+        "go" => BuiltinIcon::Go,
+        "c" | "h" => BuiltinIcon::C,
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => BuiltinIcon::Cpp,
+        "cs" | "fs" | "csproj" | "sln" => BuiltinIcon::Dotnet,
+        "py" | "pyi" => BuiltinIcon::Python,
+        "rb" => BuiltinIcon::Ruby,
+        "php" => BuiltinIcon::Php,
+        "lua" => BuiltinIcon::Lua,
+        "dart" => BuiltinIcon::Dart,
+        "zig" => BuiltinIcon::Zig,
+        "js" | "mjs" | "cjs" => BuiltinIcon::Javascript,
+        "jsx" | "tsx" => BuiltinIcon::React,
+        "ts" | "mts" | "cts" => BuiltinIcon::Typescript,
+        "html" | "htm" => BuiltinIcon::Html,
+        "css" | "scss" | "sass" => BuiltinIcon::Css,
+        "less" => BuiltinIcon::Less,
+        "svelte" => BuiltinIcon::Svelte,
+        "graphql" | "gql" => BuiltinIcon::Graphql,
+        "wasm" | "wat" => BuiltinIcon::Wasm,
+        "tf" | "tfvars" => BuiltinIcon::Terraform,
+        "tex" => BuiltinIcon::Tex,
+        "json" | "jsonc" | "json5" => BuiltinIcon::Json,
+        "yaml" | "yml" => BuiltinIcon::Yaml,
+        "xml" | "plist" | "xsd" | "proto" => BuiltinIcon::Code,
+        "toml" | "ini" | "ron" | "properties" | "cfg" | "conf" | "env" | "pro" => {
+            BuiltinIcon::Config
+        }
+        "md" | "markdown" | "mdx" => BuiltinIcon::Markdown,
+        "ipynb" => BuiltinIcon::Notebook,
+        "sql" | "db" | "sqlite" | "sqlite3" => BuiltinIcon::Database,
+        "lock" => BuiltinIcon::Lock,
+        "zip" | "jar" | "aar" | "apk" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" => {
+            BuiltinIcon::Archive
+        }
+        "png" | "apng" | "jpg" | "jpeg" | "jfif" | "svg" | "webp" | "gif" | "bmp" | "ico"
+        | "tif" | "tiff" | "tga" | "qoi" | "dds" | "hdr" | "exr" | "pnm" | "ppm" | "pgm"
+        | "pbm" => BuiltinIcon::Image,
+        "mp3" | "wav" | "wave" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "aif" | "aiff"
+        | "caf" => BuiltinIcon::Audio,
+        "mp4" | "m4v" | "mov" | "qt" | "3gp" | "mkv" | "webm" | "avi" => BuiltinIcon::Video,
+        "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => BuiltinIcon::Font,
+        "csv" | "tsv" | "tab" => BuiltinIcon::Spreadsheet,
+        "gltf" | "glb" | "stl" | "obj" | "fbx" => BuiltinIcon::Box,
+        "sh" | "bash" | "zsh" | "fish" => BuiltinIcon::Bash,
+        "bat" | "cmd" | "ps1" => BuiltinIcon::Terminal,
+        "txt" | "log" => BuiltinIcon::Text,
+        _ => BuiltinIcon::Default,
+    }
+}
+
+/// An icon's own colour, as its language or format is known by (its brand
+/// colour, or IntelliJ's for the file type), picked for a dark background:
+/// [`tint`] fits it to the theme's. `None` for icons drawn in the text's
+/// colour.
+pub fn icon_tint(icon: BuiltinIcon) -> Option<[u8; 3]> {
+    use BuiltinIcon as I;
+    Some(match icon {
+        I::Rust => [0xDE, 0xA5, 0x84],
+        I::Kotlin => [0xA9, 0x7B, 0xFF],
+        I::Java => [0xF0, 0x8D, 0x3C],
+        I::Gradle => [0x4F, 0xB8, 0xC9],
+        I::Groovy => [0x5A, 0xA8, 0xC8],
+        I::Scala => [0xE0, 0x4E, 0x4B],
+        I::Swift => [0xF0, 0x6A, 0x4A],
+        I::Go => [0x29, 0xBE, 0xE0],
+        I::C => [0xA8, 0xB9, 0xCC],
+        I::Cpp | I::Cmake => [0x5B, 0x9B, 0xD5],
+        I::Dotnet => [0x9B, 0x7B, 0xE8],
+        I::Python => [0x5A, 0x9F, 0xD4],
+        I::Ruby => [0xE0, 0x4E, 0x46],
+        I::Php => [0x8F, 0x93, 0xD2],
+        I::Lua => [0x6A, 0x7F, 0xE0],
+        I::Dart => [0x2C, 0xB7, 0xF6],
+        I::Zig => [0xF7, 0xA4, 0x1D],
+        I::Javascript => [0xF0, 0xD5, 0x3C],
+        I::React => [0x61, 0xDA, 0xFB],
+        I::Typescript => [0x4A, 0x90, 0xE2],
+        I::Html => [0xE8, 0x6A, 0x3C],
+        I::Css | I::Less => [0x9B, 0x6B, 0xD6],
+        I::Svelte => [0xFF, 0x6A, 0x3D],
+        I::Graphql => [0xE5, 0x5A, 0xB5],
+        I::Wasm | I::Terraform => [0x8F, 0x7B, 0xF0],
+        I::Tex => [0x3A, 0xB0, 0xA8],
+        I::Json => [0xE8, 0xBF, 0x4A],
+        I::Yaml => [0xE5, 0x5F, 0x58],
+        I::Code => [0xE8, 0xA3, 0x3D],
+        I::Config | I::Editorconfig => [0x9A, 0xA6, 0xB8],
+        I::Markdown => [0x5D, 0xA9, 0xE9],
+        I::Notebook => [0xF3, 0x7C, 0x3A],
+        I::Database => [0x6F, 0xA8, 0xDC],
+        I::Lock => [0xB0, 0xA0, 0x7A],
+        I::License => [0xD4, 0xB0, 0x5A],
+        I::Archive | I::Box => [0xC0, 0x95, 0x62],
+        I::Image => [0x3F, 0xC0, 0x95],
+        I::Audio => [0xE5, 0xA0, 0x4B],
+        I::Video => [0xE0, 0x6C, 0x75],
+        I::Font => [0xC6, 0x78, 0xDD],
+        I::Spreadsheet => [0x45, 0xB0, 0x58],
+        I::Bash | I::Terminal => [0x6C, 0xC0, 0x4A],
+        I::Git => [0xF0, 0x5A, 0x3E],
+        I::Docker => [0x2D, 0x9C, 0xF0],
+        I::Npm => [0xE0, 0x4E, 0x4E],
+        I::Yarn => [0x3C, 0x9C, 0xCB],
+        I::Android => [0x3D, 0xDC, 0x84],
+        _ => return None,
+    })
+}
+
+/// `rgb` (picked for a dark background) made readable on `palette`'s: kept
+/// on a dark one (lightened if it's too dark to see), darkened on a light one.
+pub fn tint(palette: &crate::theme::Palette, rgb: [u8; 3]) -> crate::theme::Rgba {
+    let luminance = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let background = palette.background;
+    let light = luminance([background[0], background[1], background[2]]) > 0.5;
+    let mut c = rgb.map(|v| v as f32 / 255.0);
+    for _ in 0..8 {
+        let l = luminance(c);
+        if !light && l < 0.42 {
+            c = c.map(|v| v + (1.0 - v) * 0.15);
+        } else if light && l > 0.45 {
+            c = c.map(|v| v * 0.85);
+        } else {
+            break;
+        }
+    }
+    [c[0], c[1], c[2], 1.0]
+}
