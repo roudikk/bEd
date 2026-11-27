@@ -710,7 +710,7 @@ where
             len: 0,
             buffer: None,
             capacity: 0,
-            item_size: size_of::<T>(),
+            item_size: T::SHADER_SIZE.get() as usize,
             buffer_usage,
             label: None,
             label_changed: false,

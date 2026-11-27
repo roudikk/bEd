@@ -29,7 +29,7 @@ native = ["clipboard", "bedtime-clipboard/system_clipboard", "bevy/bevy_window",
 bedtime-document = { workspace = true, optional = true }
 bedtime-filesystem = { workspace = true, optional = true }
 bedtime-persistence = { workspace = true, optional = true }
-bevy_world_serialization = { version = "=0.20.0", optional = true }
+bevy_world_serialization = { version = "=0.20.1", optional = true }
 bevy = { workspace = true, features = ["std", "keyboard", "bevy_log", "serialize"] }
 bedtime-clipboard = { workspace = true, optional = true }
 bedtime-ui.workspace = true

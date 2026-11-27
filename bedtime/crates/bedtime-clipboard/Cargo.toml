@@ -11,8 +11,8 @@ default = []
 system_clipboard = ["dep:arboard", "arboard/image-data"]
 
 [dependencies]
-bevy_app = { version = "=0.20.0", default-features = false, features = ["std"] }
-bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_app = { version = "=0.20.1", default-features = false, features = ["std"] }
+bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
 
 [target.'cfg(all(any(unix, windows), not(any(target_os = "android", target_os = "ios"))))'.dependencies]
 arboard = { workspace = true, optional = true }

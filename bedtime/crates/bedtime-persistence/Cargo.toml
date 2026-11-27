@@ -9,6 +9,6 @@ description = "Stores, a persisted world snapshot and persisted resources for Be
 [dependencies]
 bedtime-persistence-macros = { path = "../bedtime-persistence-macros" }
 bevy = { workspace = true, features = ["std", "bevy_asset", "serialize", "bevy_log"] }
-bevy_world_serialization = "=0.20.0"
+bevy_world_serialization = "=0.20.1"
 ron = "0.12.2"
 serde = { workspace = true, features = ["derive"] }
