@@ -275,6 +275,54 @@ impl Backend {
             }
         }
         drop(cursor);
+        // The first run of imports at the top level, from its first to its
+        // last (comments between them belong to it).
+        let import_kinds = folds::import_kinds(language);
+        let mut imports: Option<(usize, usize)> = None;
+        let root = tree.root_node();
+        let mut walker = root.walk();
+        for child in root.named_children(&mut walker) {
+            let kind = child.kind();
+            if import_kinds.contains(&kind) {
+                let start = imports.map_or(child.start_byte(), |(start, _)| start);
+                // A list of imports (Kotlin's) can hold the comments after
+                // them: it ends at its last import.
+                let mut inner = child.walk();
+                let end = child
+                    .named_children(&mut inner)
+                    .filter(|import| !import.kind().contains("comment"))
+                    .last()
+                    .map_or(child.end_byte(), |import| import.end_byte());
+                imports = Some((start, end));
+            } else if imports.is_some() && !kind.contains("comment") {
+                break;
+            }
+        }
+        drop(walker);
+        let imports = imports.and_then(|(start, end)| {
+            // Without the newlines and comments a grammar counts in after
+            // the last import (Kotlin's).
+            let mut body = text.get(start..end)?.trim_end();
+            while let Some((before, last)) = body.rsplit_once('\n') {
+                let last = last.trim_start();
+                if last.is_empty() || ["//", "/*", "*", "# "].iter().any(|c| last.starts_with(c)) {
+                    body = before.trim_end();
+                } else {
+                    break;
+                }
+            }
+            let end = start + body.len();
+            let start_line = budget.point(start).row;
+            let end_line = budget.point(end.saturating_sub(1)).row;
+            (end_line > start_line).then_some(FoldRegion {
+                range: start..end,
+                start_line,
+                end_line,
+            })
+        });
+        if let Some(imports) = &imports {
+            folds.push(imports.clone());
+        }
         folds.sort_by_key(|f| (f.start_line, std::cmp::Reverse(f.end_line)));
         folds.dedup_by_key(|f| f.start_line);
         // Validate once at publication. Source errors remain recoverable trees.
@@ -307,6 +355,7 @@ impl Backend {
             tree,
             highlights,
             folds,
+            imports,
             outline,
             incremental,
             elapsed: budget.start.elapsed(),

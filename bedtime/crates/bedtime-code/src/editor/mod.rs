@@ -160,6 +160,9 @@ pub struct EditorView {
     /// which may be older while a new one runs.
     syntax: Option<std::sync::Arc<crate::syntax::Observation>>,
     syntax_identity: Option<(u64, u64)>,
+    /// The document (as `syntax_identity`) whose imports were folded when
+    /// it opened: once each.
+    imports_folded: Option<(u64, u64)>,
     syntax_highlights: Option<std::sync::Arc<crate::syntax::Observation>>,
     pub syntax_palette: syntax::SyntaxPalette,
     /// The primary selection: the one completion, search and language tools
@@ -190,6 +193,11 @@ pub struct EditorView {
     wrapping: wrapping::Wrapping,
     wrap_active: bool,
     wrap_reveal: Option<(Range<usize>, Scroll)>,
+    /// Where the last jump landed, and when: shown again if the imports fold
+    /// just after (opening a file folds them once its analysis comes, which
+    /// moved the view off what was jumped to).
+    landed: Option<(Range<usize>, Scroll, f64)>,
+    reveal_again: bool,
     search: search::Search,
     indent_job: Option<(
         u64,
@@ -638,6 +646,7 @@ impl EditorView {
                 ));
             }
             self.folding.reveal(&snapshot.text, &nav.range);
+            self.landed = Some((nav.range.clone(), nav.reveal, now));
             if let Some(selection) = nav.selection {
                 self.clear_others();
                 self.selection = selection;
@@ -702,9 +711,19 @@ impl EditorView {
         } else {
             egui::Vec2::splat(1.0)
         };
+        let again = std::mem::take(&mut self.reveal_again)
+            .then(|| self.landed.clone())
+            .flatten()
+            .filter(|(range, _, at)| now - at < 2.0 && range.end <= snapshot.text.len())
+            .map(|(range, scroll, _)| (range, scroll));
         let mut reveal = navigation
             .as_ref()
-            .map(|nav| (nav.range.clone(), nav.reveal));
+            .map(|nav| (nav.range.clone(), nav.reveal))
+            .or(again)
+            .filter(|_| restore.is_none());
+        // A jump (Go to Definition, a usage, Back) lands at once, as
+        // IntelliJ's do; following the caret glides, if things move at all.
+        let glide = motion.enabled && navigation.is_none();
         let mut failure = None;
         let mut number_rows = Vec::new();
         let mut historical_numbers = Vec::new();
@@ -1809,13 +1828,25 @@ impl EditorView {
                             } else {
                                 geometry.caret(range.start).union(geometry.caret(range.end))
                             };
-                            ui.scroll_to_rect(
-                                target.translate(origin.to_vec2()).expand(2.0),
+                            let animation = if glide {
+                                ui.style().scroll_animation
+                            } else {
+                                egui::style::ScrollAnimation::none()
+                            };
+                            let mut target = target.translate(origin.to_vec2()).expand(2.0);
+                            // Sideways only if it's out of sight from the
+                            // line's start: centring is up and down.
+                            if target.right() - origin.x <= viewport.width() {
+                                target.min.x = origin.x;
+                            }
+                            ui.scroll_to_rect_animation(
+                                target,
                                 if *alignment == Scroll::Center {
                                     Some(egui::Align::Center)
                                 } else {
                                     None
                                 },
+                                animation,
                             );
                         }
                         self.wrap_active = wrapped;

@@ -1,3 +1,21 @@
+/// The kinds of a language's import statements, as its top level has them.
+pub(crate) fn import_kinds(language: &str) -> &'static [&'static str] {
+    match language {
+        "kotlin" => &["import_list", "import_header", "import"],
+        "rust" => &["use_declaration", "extern_crate_declaration"],
+        "java" | "scala" | "swift" | "go" | "dart" => &["import_declaration", "import"],
+        "python" => &[
+            "import_statement",
+            "import_from_statement",
+            "future_import_statement",
+        ],
+        "javascript" | "typescript" | "tsx" => &["import_statement"],
+        "c" | "cpp" => &["preproc_include"],
+        "c_sharp" => &["using_directive"],
+        _ => &[],
+    }
+}
+
 // Fold structural containers and compound statements, not arbitrary multiline
 // expressions. Python needs the compound statement's header, not its body block.
 pub(crate) fn fold_kinds(language: &str) -> Option<&'static [&'static str]> {

@@ -30,6 +30,9 @@ pub(crate) fn update_analysis(
 /// The theme's code colours (moved to bedtime-ui, where viewers share them).
 pub use bedtime_ui::theme::SyntaxPalette;
 
+/// Imports this many lines long or more are folded when a file opens.
+const IMPORTS_FOLDED_FROM: usize = 4;
+
 impl EditorView {
     pub fn set_syntax(&mut self, observation: Option<Arc<Observation>>) {
         if let Some(observation) = &observation {
@@ -38,6 +41,20 @@ impl EditorView {
                 self.unfold_all();
             }
             self.syntax_identity = Some(identity);
+            // Imports of 4 lines or more fold when the file opens, as
+            // IntelliJ's do, unless the caret's in them.
+            if self.imports_folded != Some(identity) {
+                self.imports_folded = Some(identity);
+                let head = self.selection.head;
+                if let Some(imports) = &observation.imports
+                    && imports.end_line - imports.start_line >= IMPORTS_FOLDED_FROM - 1
+                    && !(imports.range.start < head && head <= imports.range.end)
+                {
+                    self.folding.collapse(imports.range.clone());
+                    // Lines below moved up: a jump just made lands again.
+                    self.reveal_again = true;
+                }
+            }
         }
         self.syntax_highlights = observation.clone();
         self.syntax = observation;

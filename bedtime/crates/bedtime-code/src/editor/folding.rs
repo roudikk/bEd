@@ -38,6 +38,19 @@ impl FoldMotion {
             + (self.to - self.from) * bedtime_ui::ease(((now - self.started) / duration) as f32)
     }
 }
+impl Folding {
+    /// Fold `range` (a region of the current analysis), unless it is.
+    pub(super) fn collapse(&mut self, range: Range<usize>) {
+        if self.collapsed.contains(&range) {
+            return;
+        }
+        self.collapsed.push(range);
+        self.collapsed
+            .sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+        self.map_key = None;
+    }
+}
+
 impl FoldMap {
     pub fn height(&self, rows: usize) -> f32 {
         self.rows(rows) as f32 - self.trimmed

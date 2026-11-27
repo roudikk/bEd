@@ -79,6 +79,10 @@ pub struct Observation {
     pub tree: tree_sitter::Tree,
     pub highlights: Vec<Highlight>,
     pub folds: Vec<FoldRegion>,
+    /// The file's imports, one run of them at its top, when they're more
+    /// than a line (also among `folds`): folded when a file opens, as
+    /// IntelliJ folds them.
+    pub imports: Option<FoldRegion>,
     pub outline: Vec<OutlineNode>,
     pub incremental: bool,
     pub elapsed: std::time::Duration,

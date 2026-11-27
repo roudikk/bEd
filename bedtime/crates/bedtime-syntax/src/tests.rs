@@ -327,3 +327,52 @@ fn malformed_source_reports_failure_and_new_requests_can_recover() {
     assert_eq!(session.status(), &AnalysisStatus::Ready);
     assert!(session.observation().unwrap().tree.root_node().has_error());
 }
+
+#[test]
+fn a_files_imports_are_one_fold() {
+    let mut backend = Backend::default();
+    let kotlin = "package a.b\n\nimport a.One\nimport a.Two\n// why\nimport a.Three\nimport a.Four\n\n// About main.\nfun main() {\n    println(1)\n}\n";
+    let observation = analyze(&mut backend, "kotlin", kotlin, 0, None);
+    let imports = observation.imports.clone().unwrap_or_else(|| {
+        panic!("no imports: {}", observation.tree.root_node().to_sexp())
+    });
+    assert_eq!((imports.start_line, imports.end_line), (2, 6));
+    assert!(kotlin[imports.range.clone()].starts_with("import a.One"));
+    assert!(kotlin[imports.range.clone()].ends_with("import a.Four"));
+    assert!(observation.folds.contains(&imports));
+
+    let rust = "use a::b;\nuse c::{\n    d,\n    e,\n};\n\nfn main() {}\n";
+    let observation = analyze(&mut backend, "rust", rust, 0, None);
+    let imports = observation.imports.clone().expect("rust imports");
+    assert_eq!((imports.start_line, imports.end_line), (0, 4));
+    // One import line isn't a fold.
+    let observation = analyze(&mut backend, "rust", "use a::b;\nfn main() {}\n", 0, None);
+    assert!(observation.imports.is_none());
+}
+/// How long analysis takes on a big Kotlin file, fresh and after a one-byte
+/// edit: `cargo test --release -p bedtime-syntax analysis_time -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn analysis_time_on_a_big_kotlin_file() {
+    let one = std::env::var("BED_SYNTAX_SAMPLE")
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_else(|| FIXTURES.iter().find(|(l, _)| *l == "kotlin").unwrap().1.repeat(40));
+    let lines = one.lines().count().max(1);
+    let text = one.repeat(5000 / lines + 1);
+    let mut backend = Backend::default();
+    let fresh = analyze(&mut backend, "kotlin", &text, 0, None);
+    let middle = text.len() / 2;
+    let middle = (middle..).find(|i| text.is_char_boundary(*i)).unwrap();
+    let edited = format!("{}x{}", &text[..middle], &text[middle..]);
+    let again = analyze(&mut backend, "kotlin", &edited, 1, Some(0));
+    println!(
+        "{} lines, {} KB: fresh {:?}, after a keystroke {:?} (incremental {}), {} highlights",
+        text.lines().count(),
+        text.len() / 1024,
+        fresh.elapsed,
+        again.elapsed,
+        again.incremental,
+        again.highlights.len()
+    );
+}
