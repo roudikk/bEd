@@ -104,11 +104,6 @@ pub const VSCODE: &Keymap = &[
     // Folding.
     ("editor.fold", &[keys(FOLD, KeyCode::BracketLeft)]),
     ("editor.unfold", &[keys(FOLD, KeyCode::BracketRight)]),
-    // Cmd/Ctrl+Alt+L: Alt+letter types a character on macOS.
-    (
-        "editor.toggle_word_wrap",
-        &[keys(PRIMARY_ALT, KeyCode::KeyL)],
-    ),
     (
         "editor.format_and_save",
         &[keys(PRIMARY_ALT, KeyCode::KeyS)],
@@ -124,10 +119,18 @@ pub const VSCODE: &Keymap = &[
         "code.find_references",
         &[keys(SHIFT, KeyCode::F12), keys(ALT, KeyCode::F7)],
     ),
-    ("code.rename", &[keys(NONE, KeyCode::F2)]),
+    // IntelliJ's Rename (Shift+F6).
+    ("code.rename", &[keys(SHIFT, KeyCode::F6)]),
+    // IntelliJ's Next / Previous Highlighted Error.
+    ("code.next_problem", &[keys(NONE, KeyCode::F2)]),
+    ("code.previous_problem", &[keys(SHIFT, KeyCode::F2)]),
     ("code.actions", &[keys(PRIMARY, KeyCode::Period)]),
-    // Not Alt-based: Alt with a letter types a character while editing.
-    ("code.format", &[keys(PRIMARY_SHIFT, KeyCode::KeyI)]),
+    // IntelliJ's Reformat Code (Cmd/Ctrl+Alt+L: with Cmd or Ctrl, Alt types
+    // nothing), and VS Code's.
+    (
+        "code.format",
+        &[keys(PRIMARY_ALT, KeyCode::KeyL), keys(PRIMARY_SHIFT, KeyCode::KeyI)],
+    ),
     // Structure.
     ("code.go_to_symbol", &[keys(PRIMARY_SHIFT, KeyCode::KeyO)]),
 ];

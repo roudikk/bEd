@@ -14,6 +14,9 @@ pub struct Diagnostic {
     pub range: Range<usize>,
     pub severity: DiagnosticSeverity,
     pub message: Arc<str>,
+    /// Code that does nothing (unused, unreachable): drawn faded, as
+    /// IntelliJ greys it (LSP's `Unnecessary` tag).
+    pub unnecessary: bool,
 }
 #[derive(Debug)]
 pub struct Diagnostics {
@@ -82,6 +85,7 @@ mod tests {
                     range,
                     severity: DiagnosticSeverity::Error,
                     message: "problem".into(),
+                    unnecessary: false,
                 })
                 .collect(),
         );

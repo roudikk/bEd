@@ -69,9 +69,10 @@ with tempfile.TemporaryDirectory() as folder:
         until(bed, lambda: "hello first line" in value(), "paste puts it back")
         assert not bed.status()["errors"], bed.status()["errors"]
 
-        # Word Wrap (Cmd+Alt+L) wraps the long line at the editor's width.
+        # Word Wrap wraps the long line at the editor's width (no key: Cmd+Alt+L
+        # reformats, as IntelliJ's).
         bed.screenshot("editor-unwrapped")
-        bed.key("Primary+Alt+L")
+        bed.invoke("editor.toggle_word_wrap")
         until(bed, lambda: wrap(bed) is True, "the editor wraps")
         bed.screenshot("editor-wrapped")
 

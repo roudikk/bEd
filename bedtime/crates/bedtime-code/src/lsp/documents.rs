@@ -99,6 +99,32 @@ impl Action for GoToDefinition {
     const LABEL: &'static str = "Go to Definition";
 }
 
+/// IntelliJ's F2 and Shift+F2: the next and previous problem in the file.
+pub struct NextProblem;
+impl Action for NextProblem {
+    const KEY: &'static str = "code.next_problem";
+    const LABEL: &'static str = "Next Highlighted Error";
+}
+
+pub struct PreviousProblem;
+impl Action for PreviousProblem {
+    const KEY: &'static str = "code.previous_problem";
+    const LABEL: &'static str = "Previous Highlighted Error";
+}
+
+fn go_to_problem(world: &mut World, invocation: ActionInvocation, forward: bool) -> ActionResult {
+    let panel = invocation
+        .entity
+        .filter(|p| world.get::<EditorPanel>(*p).is_some())
+        .or_else(|| world.get_resource::<bedtime_workbench::status::StatusSource>().and_then(|s| s.0))
+        .ok_or("No editor is focused")?;
+    match crate::editor::navigate_problem(world, panel, forward) {
+        // Its message shows at the caret (`assist`).
+        Some(_) => Ok(()),
+        None => Err("No problems in this file".into()),
+    }
+}
+
 pub struct RestartLanguageServer;
 impl Action for RestartLanguageServer {
     const KEY: &'static str = "code.restart_language_server";
@@ -140,6 +166,8 @@ fn install(app: &mut App) {
                 panel.is_some_and(|p| server_of(world, p).is_some())
             }),
         )
+        .add_action_handler::<NextProblem>(Handler::new(|world, invocation| go_to_problem(world, invocation, true)))
+        .add_action_handler::<PreviousProblem>(Handler::new(|world, invocation| go_to_problem(world, invocation, false)))
         .add_action_handler::<RestartLanguageServer>(
             Handler::new(restart_action).available_when(|world, panel| {
                 panel.is_some_and(|p| server_of(world, p).is_some())

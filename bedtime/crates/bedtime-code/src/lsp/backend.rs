@@ -17,6 +17,11 @@ use std::{
 
 const COMMAND_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 128;
+/// How long after an edit a document's problems are asked for (typing
+/// settles first), the other open documents', and after a refusal.
+const PULL_AFTER_EDIT: Duration = Duration::from_millis(300);
+const PULL_OTHERS_AFTER: Duration = Duration::from_secs(2);
+const PULL_RETRY_AFTER: Duration = Duration::from_secs(1);
 const MAX_REQUESTS: usize = 128;
 
 enum Command {
@@ -221,6 +226,9 @@ struct Capabilities {
     rename: bool,
     references: bool,
     formatting: bool,
+    /// `textDocument/diagnostic`: the server's problems are asked for, not
+    /// (or not only) sent. kotlin-lsp barely sends them unasked.
+    pull_diagnostics: bool,
 }
 struct SyncedDocument {
     update: DocumentUpdate,
@@ -250,6 +258,12 @@ enum Pending {
         origin: RequestOrigin,
         kind: AskKind,
     },
+    /// A document's problems, asked of a server that answers them on
+    /// request, at this version.
+    PullDiagnostics {
+        key: DocumentKey,
+        version: i32,
+    },
     Shutdown,
 }
 struct Request {
@@ -270,6 +284,9 @@ struct Runtime {
     /// When the server's log was last copied out (`publish_activity`).
     stderr_copied: Option<Instant>,
     observed_at: Instant,
+    /// Documents whose problems are to be asked for, and when: shortly after
+    /// an edit (typing settles), later for the others (they can depend on it).
+    pulls: HashMap<DocumentKey, Instant>,
 }
 impl ServerWorker {
     pub fn run(self, cancelled: impl Fn() -> bool) {
@@ -305,6 +322,7 @@ impl ServerWorker {
             stderr_revision: 0,
             stderr_copied: None,
             observed_at: Instant::now(),
+            pulls: HashMap::new(),
         };
         runtime.activity.value.process_id = Some(runtime.io.process_id());
         runtime.publish_activity(&self.activity);
@@ -344,6 +362,7 @@ impl ServerWorker {
                     }
                 }
                 runtime.expire(&self.events)?;
+                runtime.pull_due()?;
                 if runtime.observed_at.elapsed() >= Duration::from_millis(100) {
                     runtime.publish_activity(&self.activity);
                 }
@@ -376,6 +395,67 @@ impl ServerWorker {
 fn install_hint(stderr: &str) -> Option<&'static str> {
     (stderr.contains("Unknown binary 'rust-analyzer") && stderr.contains("toolchain"))
         .then_some("Install it with `rustup component add rust-analyzer`")
+}
+
+/// One report per problem: kotlin-lsp sends some twice, as an inspection and
+/// as the compiler's warning ("Expression is unused" and "Expression is
+/// unused."), where IntelliJ shows one. Same place, same severity and the
+/// same words make one; it's faded if either says so.
+fn merge_duplicates(items: &mut Vec<Diagnostic>) {
+    let words = |message: &str| message.trim().trim_end_matches('.').to_lowercase();
+    let mut kept: Vec<Diagnostic> = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        if let Some(same) = kept.iter_mut().find(|other| {
+            other.range == item.range
+                && other.severity == item.severity
+                && words(&other.message) == words(&item.message)
+        }) {
+            same.unnecessary |= item.unnecessary;
+        } else {
+            kept.push(item);
+        }
+    }
+    *items = kept;
+}
+
+/// Whether a diagnostic is about unused code (shown faded, as IntelliJ
+/// does), by its code or its message, for servers that don't tag it.
+fn unused(code: &str, message: &str) -> bool {
+    let code = code.to_ascii_lowercase();
+    // Not "unused_must_use": a value dropped, not code to fade.
+    (code.contains("unused") && !code.contains("must_use") && !code.contains("results"))
+        || message.contains(" is never used")
+        || message.contains(" is not used")
+        || message.starts_with("Unused ")
+}
+
+#[cfg(test)]
+#[test]
+fn a_problem_reported_twice_shows_once() {
+    let item = |message: &str, unnecessary| Diagnostic {
+        range: 4..9,
+        severity: DiagnosticSeverity::Warning,
+        message: message.into(),
+        unnecessary,
+    };
+    let mut items = vec![
+        item("Expression is unused", true),
+        item("Expression is unused.", false),
+        item("Something else", false),
+    ];
+    merge_duplicates(&mut items);
+    assert_eq!(items.len(), 2);
+    assert!(items[0].unnecessary);
+}
+
+#[cfg(test)]
+#[test]
+fn unused_code_is_known_without_a_tag() {
+    assert!(unused("UNUSED_VARIABLE", "Variable 'a' is never used"));
+    assert!(unused("", "Parameter 'b' is never used"));
+    assert!(unused("UnusedSymbol", "Property \"c\" is never used"));
+    assert!(!unused("unused_must_use", "unused `Result` that must be used"));
+    assert!(!unused("TYPE_MISMATCH", "Type mismatch"));
 }
 
 #[cfg(test)]
@@ -598,6 +678,7 @@ impl Runtime {
                 // The retained canonical root is sufficient for the next batch.
                 // Applied journal entries can otherwise retain obsolete history.
                 update.changes = None;
+                let key = update.key;
                 self.documents.insert(
                     update.key,
                     SyncedDocument {
@@ -608,6 +689,7 @@ impl Runtime {
                         diagnostics,
                     },
                 );
+                self.schedule_pulls(key)?;
             }
             Command::Close(key) => {
                 self.cancel_document(key, events)?;
@@ -680,6 +762,63 @@ impl Runtime {
         for id in ids {
             self.requests.remove(&id);
             self.notify("$/cancelRequest", json!({"id":id}))?;
+        }
+        Ok(())
+    }
+    /// After `edited` changed (or opened): its problems asked for once
+    /// typing settles, the other documents' a little later (a server with
+    /// inter-file dependencies re-checks them too); a request for older text
+    /// is dropped.
+    fn schedule_pulls(&mut self, edited: DocumentKey) -> Result<(), String> {
+        if !self.ready || !self.capabilities.pull_diagnostics {
+            return Ok(());
+        }
+        let now = Instant::now();
+        self.cancel_where(
+            |kind| matches!(kind, Pending::PullDiagnostics { key, .. } if *key == edited),
+        )?;
+        self.pulls.insert(edited, now + PULL_AFTER_EDIT);
+        let others: Vec<DocumentKey> = self
+            .documents
+            .keys()
+            .copied()
+            .filter(|key| *key != edited)
+            .collect();
+        for key in others {
+            let due = self.pulls.entry(key).or_insert(now + PULL_OTHERS_AFTER);
+            *due = (*due).max(now + PULL_AFTER_EDIT);
+        }
+        Ok(())
+    }
+    /// Ask for the problems of the documents that are due, one request each.
+    fn pull_due(&mut self) -> Result<(), String> {
+        if self.pulls.is_empty() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let due: Vec<DocumentKey> = self
+            .pulls
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in due {
+            let asking = self.requests.values().any(
+                |r| matches!(r.kind, Pending::PullDiagnostics { key: k, .. } if k == key),
+            );
+            if asking {
+                continue;
+            }
+            self.pulls.remove(&key);
+            let Some(doc) = self.documents.get(&key).filter(|doc| doc.opened) else {
+                continue;
+            };
+            let (uri, version) = (doc.update.uri.as_str().to_owned(), doc.version);
+            self.request(
+                "textDocument/diagnostic",
+                json!({"textDocument":{"uri":uri}}),
+                Pending::PullDiagnostics { key, version },
+            )?;
         }
         Ok(())
     }
@@ -943,6 +1082,26 @@ impl Runtime {
                         self.save(&doc.update.uri, &text)?;
                     }
                     self.documents.insert(key, doc);
+                    self.pulls.insert(key, Instant::now() + PULL_AFTER_EDIT);
+                }
+            }
+            Pending::PullDiagnostics { key, version } => {
+                let current = self
+                    .documents
+                    .get(&key)
+                    .is_some_and(|doc| doc.version == version);
+                match result {
+                    Ok(report) if current && report["kind"] == "full" => {
+                        let items = report["items"].as_array().cloned().unwrap_or_default();
+                        self.report_diagnostics(key, Some(version), &items, events)?;
+                    }
+                    // "unchanged", or for text that has changed since.
+                    Ok(_) => {}
+                    // Busy or cancelled (the text changed): asked again soon.
+                    Err(_) if current => {
+                        self.pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
+                    }
+                    Err(_) => {}
                 }
             }
             Pending::Definition(origin) => {
@@ -1166,9 +1325,25 @@ impl Runtime {
         if version.is_some_and(|v| v != doc.version) {
             return Ok(());
         }
+        let key = doc.update.key;
         let raw = params["diagnostics"]
             .as_array()
-            .ok_or("Invalid diagnostics")?;
+            .ok_or("Invalid diagnostics")?
+            .clone();
+        self.report_diagnostics(key, version, &raw, events)
+    }
+    /// The server's problems for `key` (sent, or asked for), at `version`:
+    /// to its editors.
+    fn report_diagnostics(
+        &mut self,
+        key: DocumentKey,
+        version: Option<i32>,
+        raw: &[Value],
+        events: &Events,
+    ) -> Result<(), String> {
+        let Some(doc) = self.documents.get(&key) else {
+            return Ok(());
+        };
         if raw.len() > 10000 {
             return Self::publish(
                 events,
@@ -1187,20 +1362,36 @@ impl Runtime {
                 .as_str()
                 .ok_or("Invalid diagnostic message")?;
             let message: String = message.chars().take(4096).collect();
+            let code = match &value["code"] {
+                Value::String(code) => code.clone(),
+                Value::Number(code) => code.to_string(),
+                _ => String::new(),
+            };
+            if crate::lint::hidden(&doc.update.text, range.start, &code, &message) {
+                continue;
+            }
             let severity = match value["severity"].as_u64().unwrap_or(1) {
                 1 => DiagnosticSeverity::Error,
                 2 => DiagnosticSeverity::Warning,
                 3 => DiagnosticSeverity::Information,
                 _ => DiagnosticSeverity::Hint,
             };
+            // Tag 1: unnecessary (unused) code. kotlin-lsp doesn't tag its
+            // unused variables and parameters: known by what they say.
+            let unnecessary = value["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|tag| tag.as_u64() == Some(1)))
+                || unused(&code, &message);
             items.push(Diagnostic {
                 range,
                 severity,
                 message: message.into(),
+                unnecessary,
             });
         }
+        merge_duplicates(&mut items);
         let key = doc.update.key;
-        let kept = raw.clone();
+        let kept = raw.to_vec();
         let result = Self::publish(
             events,
             Event::Diagnostics {
@@ -1231,6 +1422,10 @@ impl Runtime {
             match request.kind {
                 Pending::Initialize => {
                     return Err("Language server initialization timed out".into());
+                }
+                Pending::PullDiagnostics { key, .. } => {
+                    self.notify("$/cancelRequest", json!({"id":id}))?;
+                    self.pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
                 }
                 Pending::Definition(origin) | Pending::LibrarySource { origin, .. } => {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
@@ -1318,6 +1513,9 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
     };
     let mut out = Capabilities {
         encoding,
+        pull_diagnostics: c
+            .get("diagnosticProvider")
+            .is_some_and(|v| v == true || v.is_object()),
         definition: c
             .get("definitionProvider")
             .is_some_and(|v| v == true || v.is_object()),
@@ -1444,6 +1642,10 @@ mod tests {
         assert!(!c.open_close);
         assert!(!c.save);
         assert_eq!(c.encoding, Encoding::Utf16);
+        assert!(!c.pull_diagnostics);
+        // kotlin-lsp's: problems asked for.
+        let c = capabilities(&json!({"capabilities":{"diagnosticProvider":{"interFileDependencies":true,"workspaceDiagnostics":false}}})).unwrap();
+        assert!(c.pull_diagnostics);
         let c=capabilities(&json!({"capabilities":{"positionEncoding":"utf-8","textDocumentSync":{"openClose":false,"change":2,"save":false}}})).unwrap();
         assert_eq!(c.encoding, Encoding::Utf8);
         assert!(!c.open_close);

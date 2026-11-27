@@ -127,6 +127,7 @@ mod tests {
                     range: start..start + 1,
                     severity,
                     message: "problem".into(),
+                    unnecessary: false,
                 })
                 .collect(),
         ))

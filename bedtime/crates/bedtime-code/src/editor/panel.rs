@@ -340,6 +340,28 @@ pub fn navigate_change(world: &mut World, panel: Entity, forward: bool) -> bool 
         .is_some_and(|mut editor| editor.view.navigate_change(&snapshot, forward).is_ok())
 }
 
+/// Go to the next (or previous) problem in `panel`'s file: its message, or
+/// `None` with none to go to.
+pub fn navigate_problem(world: &mut World, panel: Entity, forward: bool) -> Option<String> {
+    let document = world.get::<DocumentReference>(panel).map(|r| r.document())?;
+    let workbench = world.bedtime();
+    let snapshot = workbench
+        .cast_document::<TextBuffer>(document)
+        .and_then(|handle| {
+            Ok(TextSnapshot {
+                text: workbench.read_document(handle)?.clone(),
+                revision: workbench.inspect_document(document)?.revision,
+            })
+        })
+        .ok()?;
+    world
+        .get_mut::<EditorPanel>(panel)?
+        .view
+        .navigate_problem(&snapshot, forward)
+        .ok()
+        .flatten()
+}
+
 /// The egui id of the editor in `panel` showing `document`.
 pub fn editor_id(panel: Entity, document: DocumentId) -> egui::Id {
     egui::Id::new(("bedtime.editor", panel, document))

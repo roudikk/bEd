@@ -672,3 +672,56 @@ fn select_line_grows_by_whole_lines_and_keys_alone_run_no_commands() {
     );
     assert_eq!(doc.text(), "one\ntwo\r\nthree");
 }
+
+#[test]
+fn deleting_a_word_back_from_indentation_stops_at_the_line_above() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("word back");
+    let word = if cfg!(target_os = "macos") {
+        egui::Modifiers::ALT
+    } else {
+        egui::Modifiers::CTRL
+    };
+    let mut doc = MemoryTextSession::new("val a = listOf<Unit>()
+    
+next");
+    let mut view = EditorView::default();
+    focus(&ctx, &mut view, &mut doc, id);
+    at(&mut view, &doc, 27, 27);
+    frame(&ctx, &mut view, &mut doc, id, vec![key(egui::Key::Backspace, word)]);
+    assert_eq!(doc.text(), "val a = listOf<Unit>()
+next");
+    assert_eq!(view.selection.head(), 22);
+    // Then by words, as before.
+    frame(&ctx, &mut view, &mut doc, id, vec![key(egui::Key::Backspace, word)]);
+    assert_eq!(doc.text(), "val a = listOf<Unit
+next");
+}
+
+#[test]
+fn diagnostics_follow_the_text_as_it_is_edited() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("shifted diagnostics");
+    let mut doc = MemoryTextSession::new("val unused = 1\n");
+    let mut view = EditorView::default();
+    focus(&ctx, &mut view, &mut doc, id);
+    let revision = doc.snapshot().unwrap().revision;
+    view.set_diagnostics(Some(std::sync::Arc::new(Diagnostics::new(
+        revision,
+        true,
+        vec![Diagnostic {
+            range: 4..10,
+            severity: DiagnosticSeverity::Warning,
+            message: "Variable 'unused' is never used".into(),
+            unnecessary: true,
+        }],
+    ))));
+    at(&mut view, &doc, 0, 0);
+    frame(&ctx, &mut view, &mut doc, id, vec![egui::Event::Text("// ".into())]);
+    let now = doc.snapshot().unwrap().revision;
+    assert_ne!(now, revision);
+    // Still shown, moved with the word, before the server says anything.
+    let shown = view.drawn_diagnostics(now).expect("kept through the edit");
+    assert_eq!(shown.items()[0].range, 7..13);
+    assert_eq!(&doc.text().range_text(7..13), "unused");
+}

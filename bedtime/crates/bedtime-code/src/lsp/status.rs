@@ -78,7 +78,47 @@ pub fn file_item(world: &World, panel: Entity, status: &mut PanelStatus) {
     if let Some(report) = &connection.diagnostics {
         let [errors, warnings, ..] = report.counts();
         if let Some((text, tone)) = problems(errors, warnings) {
-            status.add(tone, text);
+            // What they are, on hover (errors first, with their lines), and
+            // the next one on a click, as IntelliJ's problems widget does.
+            let text_buffer = world
+                .get::<bedtime_workbench::DocumentReference>(panel)
+                .and_then(|reference| {
+                    let workbench = bedtime_workbench::BedtimeWorldExt::bedtime(world);
+                    let handle = workbench.cast_document::<bedtime_document::TextBuffer>(reference.document()).ok()?;
+                    workbench.read_document(handle).ok().cloned()
+                });
+            let mut items: Vec<_> = report.items().iter().collect();
+            items.sort_by_key(|d| (d.severity as u8, d.range.start));
+            let lines: Vec<String> = items
+                .iter()
+                .take(20)
+                .map(|d| {
+                    let kind = match d.severity {
+                        crate::editor::DiagnosticSeverity::Error => "Error",
+                        crate::editor::DiagnosticSeverity::Warning => "Warning",
+                        _ => "Note",
+                    };
+                    let line = text_buffer
+                        .as_ref()
+                        .map(|t| t.line_of(d.range.start.min(t.len())) + 1)
+                        .map_or(String::new(), |l| format!(" (line {l})"));
+                    format!("{kind}{line}: {}", d.message.lines().next().unwrap_or(""))
+                })
+                .collect();
+            let more = items.len().saturating_sub(lines.len());
+            let mut tooltip = lines.join("
+");
+            if more > 0 {
+                tooltip.push_str(&format!("
+…and {more} more"));
+            }
+            tooltip.push_str("
+
+Click, or F2, for the next one");
+            status
+                .add(tone, text)
+                .tooltip(tooltip)
+                .on_click(bedtime_workbench::actions::ActionId::of::<super::documents::NextProblem>());
         }
     }
     if let Some(error) = &connection.error {
@@ -117,6 +157,10 @@ fn problems(errors: usize, warnings: usize) -> Option<(String, Tone)> {
 /// What each server is working on, as status activity: its first progress
 /// report, or "loading" while it loads the project (it answers nothing
 /// then). Nothing for a server that's idle.
+/// How long a progress may go without a report before the status stops
+/// showing it.
+const PROGRESS_SILENCE: std::time::Duration = std::time::Duration::from_secs(180);
+
 pub(super) fn report_activity(
     servers: Query<&LanguageServer>,
     activity: Option<ResMut<StatusActivity>>,
@@ -131,7 +175,14 @@ pub(super) fn report_activity(
             continue;
         }
         let state = server.activity();
-        let doing = match state.progress.first() {
+        // The latest work, and not work the server stopped reporting on
+        // without ending it (it'd show forever).
+        let live = state
+            .progress
+            .iter()
+            .rev()
+            .find(|work| work.updated_at.elapsed() < PROGRESS_SILENCE);
+        let doing = match live {
             Some(work) => Some(work.label()),
             None if state
                 .project_status

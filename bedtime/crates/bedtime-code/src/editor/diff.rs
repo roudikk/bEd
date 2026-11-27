@@ -895,7 +895,7 @@ mod tests {
         let (height, left) = (caret.height(), caret.left());
         let first = egui::pos2(left + 2.0, caret.top() - 1.5 * height);
         let below = egui::pos2(left + 400.0, caret.top() + 3.0 * height);
-        let mut send = |view: &mut EditorView, doc: &mut MemoryTextSession, events| {
+        let send = |view: &mut EditorView, doc: &mut MemoryTextSession, events| {
             frame(&ctx, view, doc, id, events)
         };
         // A press and a drag far past the old lines: all of them, no further.

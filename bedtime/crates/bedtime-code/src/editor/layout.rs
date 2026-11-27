@@ -382,12 +382,18 @@ impl VisibleLine {
         observation: &crate::syntax::Observation,
         changes: &[crate::editor::TextDelta],
         palette: &crate::editor::syntax::SyntaxPalette,
+        faded: &[std::ops::Range<usize>],
     ) {
         let spans =
             crate::editor::syntax::mapped_highlights(observation, changes, self.start..self.end);
         if spans.is_empty() {
             return;
         }
+        let faded: Vec<std::ops::Range<usize>> = faded
+            .iter()
+            .filter(|range| range.start < self.end && range.end > self.start)
+            .cloned()
+            .collect();
         let mut job = (*self.galley.job).clone();
         let offsets: Vec<usize> = job
             .text
@@ -433,6 +439,42 @@ impl VisibleLine {
                 byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(job.text.len()),
                 format: egui::TextFormat::simple(metrics.font.clone(), normal),
             });
+        }
+        // Unnecessary code faded: sections split where it starts and ends.
+        if !faded.is_empty() {
+            let cuts: Vec<(usize, usize)> = faded
+                .iter()
+                .map(|range| {
+                    (
+                        display_byte(range.start.max(self.start)),
+                        display_byte(range.end.min(self.end)),
+                    )
+                })
+                .collect();
+            let mut sections = Vec::with_capacity(job.sections.len());
+            for section in std::mem::take(&mut job.sections) {
+                let (from, to) = (section.byte_range.start.0, section.byte_range.end.0);
+                let mut points = vec![from, to];
+                for &(a, b) in &cuts {
+                    for point in [a, b] {
+                        if from < point && point < to {
+                            points.push(point);
+                        }
+                    }
+                }
+                points.sort_unstable();
+                points.dedup();
+                for pair in points.windows(2) {
+                    let mut part = section.clone();
+                    part.byte_range = egui::text::ByteIndex(pair[0])..egui::text::ByteIndex(pair[1]);
+                    if cuts.iter().any(|&(a, b)| a <= pair[0] && pair[1] <= b) {
+                        // Grey, as IntelliJ shows unused code.
+                        part.format.color = palette.comment;
+                    }
+                    sections.push(part);
+                }
+            }
+            job.sections = sections;
         }
         self.galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     }

@@ -52,8 +52,8 @@ pub use panel::{
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
-    CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
-    draw_editor, editor_id, navigate_change,
+    ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
+    SymbolClicked, draw_editor, editor_id, navigate_change, navigate_problem,
 };
 use std::ops::Range;
 
@@ -143,6 +143,10 @@ pub struct EditorView {
     diff: diff::DiffState,
     /// A language server's diagnostics, drawn only at their revision.
     diagnostics: Option<std::sync::Arc<Diagnostics>>,
+    /// The report moved through the edits made since it came (as IntelliJ
+    /// keeps its highlights while typing), for the text being drawn: the
+    /// report it's from and the revision it's at.
+    shifted: Option<(usize, u64, std::sync::Arc<Diagnostics>)>,
     /// Their marks along the scroll bar.
     overview: overview::Overview,
     /// Report the word under the pointer (for hover) and Cmd/Ctrl-clicks on
@@ -198,6 +202,9 @@ pub struct EditorView {
     /// moved the view off what was jumped to).
     landed: Option<(Range<usize>, Scroll, f64)>,
     reveal_again: bool,
+    /// The problem F2 went to: its place and message, shown at the caret
+    /// while it stays there (IntelliJ's error tooltip).
+    pub problem_tip: Option<(usize, String)>,
     search: search::Search,
     indent_job: Option<(
         u64,
@@ -344,11 +351,117 @@ impl EditorView {
             self.composition.is_none() && !self.diff_active(),
         );
     }
+    /// The diagnostics for the text at `snapshot`: the report itself, or
+    /// it moved through the edits since (none when those aren't known).
+    fn reconcile_diagnostics(&mut self, session: &dyn TextSession, snapshot: &TextSnapshot) {
+        let Some(report) = self.diagnostics.clone() else {
+            self.shifted = None;
+            return;
+        };
+        if report.revision == snapshot.revision {
+            self.shifted = None;
+            return;
+        }
+        let key = std::sync::Arc::as_ptr(&report) as usize;
+        if self
+            .shifted
+            .as_ref()
+            .is_some_and(|(from, at, _)| *from == key && *at == snapshot.revision)
+        {
+            return;
+        }
+        let changes = session.changes_since(report.revision).ok().flatten().and_then(|commits| {
+            commits.into_iter().try_fold(Vec::new(), |mut all, c| {
+                all.extend(c.changes?);
+                Some(all)
+            })
+        });
+        self.shifted = changes.map(|changes| {
+            let len = snapshot.text.len();
+            let items = report
+                .items()
+                .iter()
+                .filter_map(|item| {
+                    let mut range = item.range.clone();
+                    for change in &changes {
+                        range = change.map_position(range.start)..change.map_position(range.end);
+                    }
+                    let range = range.start.min(len)..range.end.min(len).max(range.start.min(len));
+                    // A word that was underlined and is now gone.
+                    (range.start < range.end || item.range.is_empty()).then(|| Diagnostic {
+                        range,
+                        ..item.clone()
+                    })
+                })
+                .collect();
+            (
+                key,
+                snapshot.revision,
+                std::sync::Arc::new(Diagnostics::new(snapshot.revision, false, items)),
+            )
+        });
+    }
+    /// The diagnostics to draw at `revision`.
+    /// Move the caret to the next (or previous) problem, wrapping around:
+    /// errors when there are any, as IntelliJ's F2 does, else warnings. Its
+    /// message, to show.
+    pub fn navigate_problem(
+        &mut self,
+        snapshot: &TextSnapshot,
+        forward: bool,
+    ) -> Result<Option<String>, EditorError> {
+        let Some(report) = self.drawn_diagnostics(snapshot.revision).cloned() else {
+            return Ok(None);
+        };
+        let errors = report.items().iter().any(|d| d.severity == DiagnosticSeverity::Error);
+        let wanted: Vec<_> = report
+            .items()
+            .iter()
+            .filter(|d| {
+                if errors {
+                    d.severity == DiagnosticSeverity::Error
+                } else {
+                    d.severity == DiagnosticSeverity::Warning
+                }
+            })
+            .filter(|d| d.range.start <= snapshot.text.len())
+            .collect();
+        let head = self.selection.head;
+        let found = if forward {
+            wanted.iter().find(|d| d.range.start > head).or(wanted.first())
+        } else {
+            wanted.iter().rev().find(|d| d.range.start < head).or(wanted.last())
+        };
+        let Some(problem) = found else {
+            return Ok(None);
+        };
+        let byte = snapshot.text.clamp_boundary(problem.range.start);
+        self.request_navigation(
+            snapshot,
+            Navigation {
+                revision: snapshot.revision,
+                range: byte..byte,
+                selection: Some(TextSelection::caret(&snapshot.text, byte)?),
+                reveal: Scroll::Center,
+                focus: true,
+            },
+        )?;
+        self.problem_tip = Some((byte, problem.message.to_string()));
+        Ok(Some(problem.message.to_string()))
+    }
+
+    fn drawn_diagnostics(&self, revision: u64) -> Option<&std::sync::Arc<Diagnostics>> {
+        match &self.shifted {
+            Some((_, at, shifted)) if *at == revision => Some(shifted),
+            _ => self.diagnostics.as_ref().filter(|d| d.revision == revision),
+        }
+    }
     fn reconcile_folds(
         &mut self,
         session: &dyn TextSession,
         snapshot: &TextSnapshot,
     ) -> Result<(), EditorError> {
+        self.reconcile_diagnostics(session, snapshot);
         if self.folding.revision() == Some(snapshot.revision) {
             return Ok(());
         }
@@ -736,6 +849,19 @@ impl EditorView {
         let mut definition_clicked = None;
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
+        // Unnecessary (unused) code, at this revision: drawn faded.
+        let faded: Vec<std::ops::Range<usize>> = self
+            .drawn_diagnostics(snapshot.revision)
+            .map(|diagnostics| {
+                diagnostics
+                    .items()
+                    .iter()
+                    .filter(|item| item.unnecessary)
+                    .map(|item| item.range.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let caret_line = snapshot.text.line_of(self.selection.head.min(snapshot.text.len()));
         let (gutter, scroll) = ui
             .horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1461,6 +1587,7 @@ impl EditorView {
                                     observation,
                                     changes,
                                     &self.syntax_palette,
+                                    &faded,
                                 );
                             }
                             laid_out_bytes += line.source_bytes;
@@ -1655,16 +1782,21 @@ impl EditorView {
                                 ui.visuals().text_color(),
                             );
                             if self.composition.is_none()
-                                && let Some(report) = self
-                                    .diagnostics
-                                    .as_ref()
-                                    .filter(|d| d.revision == snapshot.revision)
+                                && let Some(report) = self.drawn_diagnostics(snapshot.revision)
                             {
                                 // Their messages show in the language hover
                                 // (`lsp::assist`), not a tooltip of their own.
-                                for diagnostic in
-                                    report.intersecting(line.start..line.end).take(256)
-                                {
+                                // Errors and warnings as IntelliJ draws them: a
+                                // wave, errors last so one at the same place
+                                // as a warning isn't hidden under it.
+                                let mut marks: Vec<_> =
+                                    report.intersecting(line.start..line.end).take(256).collect();
+                                marks.sort_by_key(|d| match d.severity {
+                                    DiagnosticSeverity::Error => 2,
+                                    DiagnosticSeverity::Warning => 1,
+                                    _ => 0,
+                                });
+                                for diagnostic in marks {
                                     let left = line.x_at(diagnostic.range.start.max(line.start));
                                     let right = line
                                         .x_at(diagnostic.range.end.min(line.end))
@@ -1675,19 +1807,22 @@ impl EditorView {
                                         _ => ui.visuals().weak_text_color(),
                                     }
                                     .gamma_multiply(if report.verified { 1.0 } else { 0.6 });
-                                    painter.line_segment(
-                                        [
-                                            egui::pos2(
-                                                origin.x + 8.0 + left,
-                                                y + metrics.height - 1.0,
-                                            ),
-                                            egui::pos2(
-                                                origin.x + 8.0 + right,
-                                                y + metrics.height - 1.0,
-                                            ),
-                                        ],
-                                        egui::Stroke::new(1.0, color),
-                                    );
+                                    let baseline = y + metrics.height - 1.5;
+                                    let (left, right) = (origin.x + 8.0 + left, origin.x + 8.0 + right);
+                                    match diagnostic.severity {
+                                        DiagnosticSeverity::Error | DiagnosticSeverity::Warning => {
+                                            painter.add(egui::Shape::line(
+                                                wave(left, right, baseline),
+                                                egui::Stroke::new(1.0, color),
+                                            ));
+                                        }
+                                        _ => {
+                                            painter.line_segment(
+                                                [egui::pos2(left, baseline + 0.5), egui::pos2(right, baseline + 0.5)],
+                                                egui::Stroke::new(1.0, color),
+                                            );
+                                        }
+                                    }
                                 }
                             }
                             // Colors written in the line: underlined in their color.
@@ -1908,10 +2043,7 @@ impl EditorView {
         self.scroll = scroll.state.offset;
         self.observed_revision = Some(snapshot.revision);
         if self.composition.is_none()
-            && let Some(report) = self
-                .diagnostics
-                .clone()
-                .filter(|d| d.revision == snapshot.revision)
+            && let Some(report) = self.drawn_diagnostics(snapshot.revision).cloned()
         {
             let mut overview = std::mem::take(&mut self.overview);
             let wrap = self.active_wrap(&snapshot, self.settings.wrap.then_some(1));
