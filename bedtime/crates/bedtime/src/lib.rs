@@ -13,7 +13,7 @@
 //! - Building blocks below the workbench: [`persistence`], [`document`],
 //!   [`filesystem`].
 //! - Plugins, a feature each: [`file_explorer`], [`code`], [`terminal`],
-//!   [`audio`], [`cat`], [`datatree`], [`diagram`], [`font`], [`frame_rate`],
+//!   [`audio`], [`cat`], [`copilot`], [`datatree`], [`debug`], [`diagram`], [`font`], [`frame_rate`],
 //!   [`git`], [`gradle`], [`hex`], [`http_client`], [`image`], [`markdown`], [`mascots`],
 //!   [`model`], [`notes`], [`schedules`], [`search`], [`sqlite`], [`table`],
 //!   [`video`], [`web`].
@@ -27,6 +27,8 @@ pub use bedtime_audio as audio;
 pub use bedtime_cat as cat;
 #[cfg(feature = "code")]
 pub use bedtime_code as code;
+#[cfg(feature = "copilot")]
+pub use bedtime_copilot as copilot;
 #[cfg(feature = "datatree")]
 pub use bedtime_datatree as datatree;
 #[cfg(feature = "diagram")]

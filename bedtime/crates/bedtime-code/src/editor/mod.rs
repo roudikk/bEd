@@ -10,6 +10,8 @@ pub use saving::FormatAndSave;
 pub(crate) use saving::formatted;
 mod comments;
 mod completion;
+mod inline_hint;
+pub use inline_hint::{InlineHint, InlineHintEvent, next_word};
 pub mod diff;
 mod lines;
 mod pairs;
@@ -226,6 +228,11 @@ pub struct EditorView {
     /// Paste…, an editor action from a menu), handled on the next draw as
     /// if typed.
     queued: Vec<Queued>,
+    /// Text suggested at the caret, drawn as ghost text: set by whoever
+    /// suggests it (`inline_hint`).
+    pub inline_hint: Option<InlineHint>,
+    /// What's become of hints, for `take_inline_events`.
+    inline_events: Vec<InlineHintEvent>,
 }
 enum Queued {
     Event(egui::Event),
@@ -732,6 +739,7 @@ impl EditorView {
             session.end_undo_group();
         }
         self.prepare_assistance(id, session, &mut snapshot)?;
+        self.follow_inline_hint(session, &snapshot);
         if let Some((revision, selection, job)) = &self.indent_job {
             let (revision, selection) = (*revision, *selection);
             match job.poll() {
@@ -957,6 +965,13 @@ impl EditorView {
                             now,
                             motion.enabled,
                             ui.ctx(),
+                        );
+                        self.folding.display_map.space = self.hint_space(
+                            &snapshot.text,
+                            self.wrapping.index.as_ref().filter(|index| {
+                                wrap_width.is_some() && index.snapshot.revision == snapshot.revision
+                            }),
+                            snapshot.revision,
                         );
                         let geometry = layout::Geometry {
                             text: &snapshot.text,
@@ -1411,6 +1426,8 @@ impl EditorView {
                             motion.enabled,
                             ui.ctx(),
                         );
+                        self.folding.display_map.space =
+                            self.hint_space(&display, wrap, snapshot.revision);
                         let wrapped = wrap.is_some();
                         let geometry = layout::Geometry {
                             text: &display,
@@ -2086,6 +2103,18 @@ impl EditorView {
                                 );
                             }
                         }
+                        // Ghost text at the caret, under it.
+                        self.follow_inline_hint(session, &snapshot);
+                        self.paint_inline_hint(
+                            ui,
+                            clip,
+                            origin,
+                            local_caret,
+                            &display,
+                            &metrics,
+                            snapshot.revision,
+                            focused,
+                        );
                         self.caret.paint(
                             ui,
                             clip,
@@ -2465,7 +2494,8 @@ impl EditorView {
                         || self.search.open
                         || self.is_composing()
                         || self.assistance.menu.is_some()
-                        || self.assistance.snippet.is_some(),
+                        || self.assistance.snippet.is_some()
+                        || self.inline_hint.is_some(),
                 },
             )
         });
@@ -2481,6 +2511,9 @@ impl EditorView {
         page: usize,
     ) -> Result<bool, EditorError> {
         if self.assistance_event(id, session, snapshot, event)? {
+            return Ok(true);
+        }
+        if self.inline_hint_event(id, session, snapshot, event, now)? {
             return Ok(true);
         }
         self.reconcile_folds(session, snapshot)?;

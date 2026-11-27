@@ -46,6 +46,8 @@ gradle = ["dep:bedtime-gradle", "terminal"]
 # Debugging: breakpoints, the Debug window; Rust through lldb-dap, Kotlin and
 # Java through JDWP.
 debug = ["dep:bedtime-debug", "gradle", "code"]
+# GitHub Copilot: suggestions in the editor, sign-in, Copilot Chat.
+copilot = ["dep:bedtime-copilot", "code", "terminal"]
 # The Git and History panels.
 git = ["dep:bedtime-git", "code", "file_explorer"]
 # Any file's bytes.
@@ -103,6 +105,7 @@ bedtime-frame-rate = { workspace = true, optional = true }
 bedtime-git = { workspace = true, optional = true }
 bedtime-gradle = { workspace = true, optional = true }
 bedtime-debug = { workspace = true, optional = true }
+bedtime-copilot = { workspace = true, optional = true }
 bedtime-hex = { workspace = true, optional = true }
 bedtime-http-client = { workspace = true, optional = true }
 bedtime-image = { workspace = true, optional = true }

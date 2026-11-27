@@ -18,6 +18,10 @@ pub(crate) struct FoldMap {
     gaps: Vec<Gap>,
     removed: usize,
     trimmed: f32,
+    /// Room opened below a visible row, in rows: a multi-line inline hint's
+    /// lines go there, pushing the text below down (IntelliJ's block inlay).
+    /// It's part of no row: that row keeps its height.
+    pub space: Option<(usize, f32)>,
 }
 struct Gap {
     rows: Range<usize>,
@@ -52,10 +56,20 @@ impl Folding {
 }
 
 impl FoldMap {
+    fn extra(&self) -> f32 {
+        self.space.map_or(0.0, |(_, rows)| rows)
+    }
     pub fn height(&self, rows: usize) -> f32 {
-        self.rows(rows) as f32 - self.trimmed
+        self.rows(rows) as f32 - self.trimmed + self.extra()
     }
     pub fn row_y(&self, row: usize) -> f32 {
+        self.folded_y(row)
+            + match self.space {
+                Some((after, rows)) if row > after => rows,
+                _ => 0.0,
+            }
+    }
+    fn folded_y(&self, row: usize) -> f32 {
         let index = self
             .gaps
             .partition_point(|g| g.rows.start - g.before <= row);
@@ -68,6 +82,21 @@ impl FoldMap {
             }
     }
     pub fn row_at(&self, y: f32) -> usize {
+        match self.space {
+            Some((after, rows)) => {
+                let below = self.folded_y(after + 1);
+                if y < below {
+                    self.folded_row_at(y)
+                } else if y < below + rows {
+                    after
+                } else {
+                    self.folded_row_at(y - rows)
+                }
+            }
+            None => self.folded_row_at(y),
+        }
+    }
+    fn folded_row_at(&self, y: f32) -> usize {
         let index = self
             .gaps
             .partition_point(|g| (g.rows.start - g.before) as f32 - g.trimmed_before - g.trim <= y);
@@ -81,7 +110,7 @@ impl FoldMap {
         .max(0.0) as usize
     }
     pub fn row_height(&self, row: usize) -> f32 {
-        self.row_y(row + 1) - self.row_y(row)
+        self.folded_y(row + 1) - self.folded_y(row)
     }
 
     pub fn rows(&self, total: usize) -> usize {

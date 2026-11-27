@@ -61,6 +61,9 @@ impl PluginGroup for BedPlugins {
             // The file tree, the editor, and the viewers.
             .add(bedtime::file_explorer::FileExplorerPlugin)
             .add(bedtime::code::CodePlugin)
+            // GitHub Copilot: ghost text in the editor, its status item
+            // and Copilot Chat.
+            .add(bedtime::copilot::CopilotPlugin)
             .add(bedtime::compose::ComposePreviewPlugin)
             .add(bedtime::hex::HexPlugin)
             .add(bedtime::image::ImagePlugin)

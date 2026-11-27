@@ -1,0 +1,17 @@
+[package]
+name = "bedtime-copilot"
+version.workspace = true
+edition = "2024"
+publish = false
+license.workspace = true
+description = "GitHub Copilot: suggestions as ghost text in the editor, sign-in, and Copilot Chat, through GitHub's Copilot language server"
+
+[dependencies]
+bedtime-code.workspace = true
+bedtime-terminal.workspace = true
+bedtime-ui = { workspace = true, features = ["markdown"] }
+bedtime-workbench = { workspace = true, features = ["persistence"] }
+bevy = { workspace = true, features = ["std"] }
+bevy_egui.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
