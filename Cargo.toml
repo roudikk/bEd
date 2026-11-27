@@ -87,6 +87,7 @@ members = [
     "bedtime/crates/bedtime-cat",
     "bedtime/crates/bedtime-frame-rate",
     "bedtime/crates/bedtime-gradle",
+    "bedtime/crates/bedtime-host",
 ]
 default-members = ["."]
 exclude = ["vendor/arboard", "vendor/egui", "vendor/rio-vt"]
@@ -137,6 +138,7 @@ bedtime-diagram = { path = "bedtime/crates/bedtime-diagram" }
 bedtime-cat = { path = "bedtime/crates/bedtime-cat" }
 bedtime-frame-rate = { path = "bedtime/crates/bedtime-frame-rate" }
 bedtime-gradle = { path = "bedtime/crates/bedtime-gradle" }
+bedtime-host = { path = "bedtime/crates/bedtime-host" }
 wgpu = "=30.0.2"
 bevy = { version = "=0.20.1", default-features = false }
 egui = "=0.36.2"

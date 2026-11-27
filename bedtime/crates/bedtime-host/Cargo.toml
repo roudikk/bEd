@@ -1,0 +1,15 @@
+[package]
+name = "bedtime-host"
+version.workspace = true
+edition = "2024"
+publish = false
+license.workspace = true
+description = "The computer a workbench app runs on: its platform, environment, JDK and Android SDK, and starting programs without a console window"
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_SystemInformation"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

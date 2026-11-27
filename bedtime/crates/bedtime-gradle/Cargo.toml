@@ -7,6 +7,7 @@ license.workspace = true
 description = "Run a Gradle (Kotlin Multiplatform) project's apps: desktop, Android, web and iOS targets, in terminal panels"
 
 [dependencies]
+bedtime-host.workspace = true
 bevy = { workspace = true, features = ["std"] }
 bedtime-ui.workspace = true
 bedtime-workbench = { workspace = true, features = ["persistence"] }

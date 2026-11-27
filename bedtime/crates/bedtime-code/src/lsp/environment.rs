@@ -88,71 +88,57 @@ pub fn find_program(program: &str, environment: &BTreeMap<String, String>) -> Op
         .find(|candidate| executable(candidate))
 }
 
-/// The Android SDK, where Gradle's Android plugin would look without a
-/// `local.properties`: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, then where
-/// Android Studio installs it.
-pub fn android_sdk(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let named = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
-        .into_iter()
-        .filter_map(|name| variable(environment, name))
-        .map(PathBuf::from);
-    let usual = home(environment).map(|home| {
-        let home = Path::new(home);
-        if cfg!(windows) {
-            variable(environment, "LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join("AppData/Local"))
-                .join("Android/Sdk")
-        } else if cfg!(target_os = "macos") {
-            home.join("Library/Android/sdk")
-        } else {
-            home.join("Android/Sdk")
-        }
-    });
-    named
-        .chain(usual)
-        .find(|sdk| sdk.join("platform-tools").is_dir())
+/// Where a language server's `program` is: on the PATH as `find_program`
+/// finds it, else where its standalone archive is usually unpacked. A
+/// kotlin-lsp archive's launcher script is passed over for the program it
+/// starts (`bin/intellij-server`), which the script says to use instead.
+pub fn find_server(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let found = find_program(program, environment);
+    if program != "kotlin-lsp" {
+        return found;
+    }
+    let server = |archive: &Path| {
+        candidates(&archive.join("bin/intellij-server")).find(|candidate| executable(candidate))
+    };
+    if let Some(found) = &found {
+        return found
+            .parent()
+            .and_then(server)
+            .or_else(|| Some(found.clone()));
+    }
+    let home = home(environment).map(PathBuf::from);
+    let local = variable(environment, "LOCALAPPDATA").map(PathBuf::from);
+    let mut usual: Vec<PathBuf> = Vec::new();
+    if let Some(home) = &home {
+        usual.extend([
+            home.join("kotlin-lsp"),
+            home.join(".kotlin-lsp"),
+            home.join(".local/share/kotlin-lsp"),
+            home.join("Tools/kotlin-lsp"),
+        ]);
+    }
+    if let Some(local) = &local {
+        usual.push(local.join("Programs/kotlin-lsp"));
+    }
+    usual.push(cache_directory().join("servers/kotlin-lsp/install"));
+    usual.push(PathBuf::from("/opt/kotlin-lsp"));
+    // A `Tools` folder at a drive's root (`D:\Tools\kotlin-lsp`).
+    if cfg!(windows) {
+        usual.extend(('C'..='Z').map(|drive| PathBuf::from(format!("{drive}:\\Tools\\kotlin-lsp"))));
+    }
+    usual.iter().find_map(|archive| server(archive))
 }
 
-/// A JDK for a Java or Kotlin server's build import: `JAVA_HOME`, else the
-/// one IntelliJ or Android Studio bundles, else the newest Gradle provisioned.
+/// The Android SDK the login shell's environment leads to (see
+/// [`bedtime_host::android_sdk`]).
+pub fn android_sdk(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    bedtime_host::android_sdk(None, &bedtime_host::Host::with_environment(environment), Path::is_file)
+}
+
+/// The JDK the login shell's environment leads to: the same one Gradle runs
+/// get (see [`bedtime_host::jdk`]).
 pub fn java_home(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let java =
-        |jdk: &Path| candidates(&jdk.join("bin/java")).any(|candidate| executable(&candidate));
-    if let Some(home) = variable(environment, "JAVA_HOME").map(PathBuf::from)
-        && java(&home)
-    {
-        return Some(home);
-    }
-    let mut found: Vec<PathBuf> = Vec::new();
-    if cfg!(windows) {
-        if let Some(local) = variable(environment, "LOCALAPPDATA") {
-            let local = Path::new(local);
-            found.push(local.join("Programs/IntelliJ IDEA/jbr"));
-            found.push(local.join("Programs/Android Studio/jbr"));
-        }
-        found.push(PathBuf::from(
-            r"C:\Program Files\Android\Android Studio\jbr",
-        ));
-    } else if cfg!(target_os = "macos") {
-        found.push(PathBuf::from(
-            "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
-        ));
-        found.push(PathBuf::from(
-            "/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home",
-        ));
-    }
-    if let Some(home) = home(environment) {
-        let mut provisioned: Vec<PathBuf> = std::fs::read_dir(Path::new(home).join(".gradle/jdks"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .collect();
-        provisioned.sort();
-        found.extend(provisioned.into_iter().rev());
-    }
-    found.into_iter().find(|jdk| java(jdk))
+    bedtime_host::jdk(&bedtime_host::Host::with_environment(environment))
 }
 
 /// Where bEd keeps what it can make again: the platform's cache folder
@@ -213,6 +199,8 @@ fn executable(path: &Path) -> bool {
         path.is_file()
     }
 }
+
+pub use bedtime_host::hide_console;
 
 #[cfg(test)]
 mod tests {

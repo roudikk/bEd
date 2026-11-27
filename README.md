@@ -38,7 +38,7 @@ bEd is a next-gen IDE built with [Bevy](https://bevy.org/). it brings code editi
   sudo apt install build-essential pkg-config libasound2-dev libudev-dev       libx11-dev libxkbcommon-dev libwayland-dev libxdo-dev       libgtk-3-dev libwebkit2gtk-4.1-dev       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev       gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
   ```
 
-for Kotlin, install [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) (`brew install JetBrains/utils/kotlin-lsp`, or unpack the standalone archive and put its launcher, `kotlin-lsp` or `bin/intellij-server`, on `PATH` or in the **Language Servers** panel). Kotlin servers and Compose previews find a JDK through `JAVA_HOME`, else the one IntelliJ IDEA or Android Studio bundles, and the Android SDK through `ANDROID_HOME` or Android Studio's default place.
+for Kotlin, install [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) (`brew install JetBrains/utils/kotlin-lsp`, or unpack the standalone archive into `~/kotlin-lsp` or a `Tools\kotlin-lsp` folder at a drive's root, where it's found by itself, or put its `bin/intellij-server` on `PATH` or in the **Language Servers** panel). Kotlin servers and Compose previews find a JDK through `JAVA_HOME`, else the one IntelliJ IDEA or Android Studio bundles, and the Android SDK through `ANDROID_HOME` or Android Studio's default place.
 
 language servers are separate tools installed on your os. install the ones you need and make their executables available on `PATH`, or set their paths in the **Language Servers** panel. git features use the installed `git` executable.
 

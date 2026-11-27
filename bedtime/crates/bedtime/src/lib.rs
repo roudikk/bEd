@@ -73,6 +73,8 @@ pub use bedtime_sqlite as sqlite;
 pub use bedtime_table as table;
 #[cfg(feature = "terminal")]
 pub use bedtime_terminal as terminal;
+/// The computer the app runs on: its JDK, Android SDK, programs without a console.
+pub use bedtime_host as host;
 #[cfg(feature = "video")]
 pub use bedtime_video as video;
 #[cfg(feature = "web")]

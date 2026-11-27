@@ -177,7 +177,15 @@ pub const KNOWN_SERVERS: &[KnownServer] = &[
     KnownServer {
         name: "kotlin-lsp",
         program: "kotlin-lsp",
-        arguments: &["--stdio", "--system-path=${cache}"],
+        // Its Gradle import logs every task's progress at INFO: over 100 MB
+        // a sync, rotating the log away in seconds (and the reason the next
+        // import started with it). Its warnings and errors still show.
+        arguments: &[
+            "--stdio",
+            "--system-path=${cache}",
+            "--log-category=#com.intellij.ls.server.importing.ImportExecutionKt:WARNING",
+            "--log-category=com.intellij.ls.server.importing.ImportExecutionKt:WARNING",
+        ],
         languages: &["kotlin"],
         home: "https://github.com/Kotlin/kotlin-lsp",
     },
@@ -406,7 +414,7 @@ pub(super) fn update_servers(world: &mut World) {
                 unknown
                     .into_iter()
                     .map(|program| {
-                        let found = environment::find_program(&program, environment);
+                        let found = environment::find_server(&program, environment);
                         (program, found)
                     })
                     .collect()

@@ -72,8 +72,7 @@ fn arguments(launch: &Launch) -> Vec<String> {
     {
         return launch.config.arguments.clone();
     }
-    let cache = server_cache(&launch.config.name, &launch.root);
-    let _ = std::fs::create_dir_all(&cache);
+    let cache = free_folder(server_cache(&launch.config.name, &launch.root));
     let cache = cache.to_string_lossy().into_owned();
     launch
         .config
@@ -81,6 +80,69 @@ fn arguments(launch: &Launch) -> Vec<String> {
         .iter()
         .map(|a| a.replace("${cache}", &cache))
         .collect()
+}
+
+/// More of the environment for JetBrains' kotlin-lsp: a heap for the size
+/// of the computer (its launcher's own is 2 GiB, which a large Gradle build
+/// fills, slowing every answer), through its launcher's user VM options file
+/// (`_VM_OPTIONS`, its `envVarBaseName` being empty). Not when one's set.
+fn jvm_environment(launch: &Launch) -> Vec<(String, String)> {
+    let jetbrains = launch.config.name == "kotlin-lsp"
+        || launch.config.arguments.iter().any(|a| a.starts_with("--system-path"));
+    if !jetbrains {
+        return Vec::new();
+    }
+    let mut environment = Vec::new();
+    // Its Gradle import runs on JAVA_HOME: the JDK the build asks for its
+    // daemon, or the build logic it compiles is for another Java than the
+    // build's own runs use (and they fail to load it, compiling it again).
+    if let Some(jdk) = bedtime_host::build_jdk(&launch.root, &bedtime_host::Host::current()) {
+        environment.push(("JAVA_HOME".to_owned(), jdk.to_string_lossy().into_owned()));
+    }
+    if launch.config.environment.contains_key("_VM_OPTIONS")
+        || std::env::var_os("_VM_OPTIONS").is_some()
+    {
+        return environment;
+    }
+    let heap = bedtime_host::language_server_heap(bedtime_host::physical_memory());
+    let file = server_cache(&launch.config.name, &launch.root).with_extension("vmoptions");
+    let text = format!("-Xmx{heap}m
+");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
+        && std::fs::write(&file, &text).is_err()
+    {
+        return environment;
+    }
+    environment.push(("_VM_OPTIONS".to_owned(), file.to_string_lossy().into_owned()));
+    environment
+}
+
+/// `folder`, or when another instance of the server has it (a second
+/// window on the same folder, or one still exiting) `folder-2`, `folder-3`…:
+/// kotlin-lsp refuses an instance folder whose `.app.lock` is held.
+fn free_folder(folder: std::path::PathBuf) -> std::path::PathBuf {
+    let free = |folder: &std::path::Path| {
+        let _ = std::fs::create_dir_all(folder);
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(folder.join(".app.lock"))
+        {
+            // Unlocked again when the file closes.
+            Ok(file) => file.try_lock().is_ok(),
+            Err(_) => false,
+        }
+    };
+    if free(&folder) {
+        return folder;
+    }
+    let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    (2..10)
+        .map(|n| folder.with_file_name(format!("{name}-{n}")))
+        .find(|candidate| free(candidate))
+        .unwrap_or(folder)
 }
 
 /// `<cache>/bed/servers/<server>/<root's name>-<hash of root>`.
@@ -172,6 +234,7 @@ impl Transport {
         let mut child = Command::new(program)
             .args(arguments(launch))
             .envs(&launch.config.environment)
+            .envs(jvm_environment(launch))
             .current_dir(&launch.root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -207,6 +270,7 @@ impl Transport {
     }
     pub fn send(&mut self, value: Value) -> Result<(), String> {
         let body = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        trace("->", &body);
         if body.len() > MAX_FRAME_BYTES {
             return Err("Encoded LSP message exceeds 16 MiB".into());
         }
@@ -458,23 +522,61 @@ fn pipe_reader(
         .map(|_| ())
 }
 
+/// Put `child` in a job that ends when bEd does, however bEd ends: a server
+/// left running would hold its instance folder (and its memory).
+#[cfg(windows)]
+fn ends_with_app(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // The job's handle stays open for bEd's life: Windows closes it when
+    // bEd exits, and that ends what's in it.
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: plain calls; the limits structure is plain data that
+        // outlives the call.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return 0;
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            );
+            job as usize
+        }
+    });
+    if job != 0 {
+        // SAFETY: the job handle is open for the process's life.
+        unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle()) };
+    }
+}
+
 #[cfg(windows)]
 impl Transport {
     pub fn start(launch: &Launch, mut wake: Wake) -> Result<Self, String> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         validate(launch)?;
         let program = resolve_program(launch);
-        let mut child = Command::new(program)
+        let mut child = super::environment::hide_console(&mut Command::new(program))
             .args(arguments(launch))
             .envs(&launch.config.environment)
+            .envs(jvm_environment(launch))
             .current_dir(&launch.root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("{}: {e}", launch.config.program))?;
+        ends_with_app(&child);
         let input: ChildStdin = child.stdin.take().unwrap();
         let output: ChildStdout = child.stdout.take().unwrap();
         let error: ChildStderr = child.stderr.take().unwrap();
@@ -520,6 +622,7 @@ impl Transport {
     }
     pub fn send(&mut self, value: Value) -> Result<(), String> {
         let body = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        trace("->", &body);
         if body.len() > MAX_FRAME_BYTES {
             return Err("Encoded LSP message exceeds 16 MiB".into());
         }
@@ -675,6 +778,7 @@ fn decode(bytes: &mut Vec<u8>) -> Result<Option<Value>, String> {
     if bytes.len() < end + 4 + length {
         return Ok(None);
     }
+    trace("<-", &bytes[end + 4..end + 4 + length]);
     let value: Value = serde_json::from_slice(&bytes[end + 4..end + 4 + length])
         .map_err(|e| format!("Invalid LSP JSON: {e}"))?;
     bytes.drain(..end + 4 + length);
@@ -687,6 +791,24 @@ fn decode(bytes: &mut Vec<u8>) -> Result<Option<Value>, String> {
         return Err("Invalid LSP envelope".into());
     }
     Ok(Some(value))
+}
+
+/// With `BED_LSP_TRACE` naming a file, every message to and from every
+/// language server is appended to it, one per line: for seeing what a server
+/// actually answers.
+fn trace(direction: &str, body: &[u8]) {
+    use std::sync::{Mutex, OnceLock};
+    static TRACE: OnceLock<Option<(Instant, Mutex<std::fs::File>)>> = OnceLock::new();
+    let file = TRACE.get_or_init(|| {
+        let path = std::env::var_os("BED_LSP_TRACE")?;
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+        file.ok().map(|file| (Instant::now(), Mutex::new(file)))
+    });
+    if let Some((start, file)) = file {
+        let mut file = file.lock().unwrap();
+        let at = start.elapsed().as_millis();
+        let _ = writeln!(file, "{at:>8} {direction} {}", String::from_utf8_lossy(body));
+    }
 }
 
 #[cfg(test)]

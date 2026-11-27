@@ -116,14 +116,8 @@ pub fn git_within(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // No console window flashing up for each Git command (the app has
-        // none of its own to share).
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    // No console window flashing up for each Git command.
+    bedtime_host::hide_console(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

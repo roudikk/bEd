@@ -22,6 +22,7 @@ workbench = [
 persistence = ["workbench", "bedtime-workbench/persistence", "bedtime-code/persistence"]
 
 [dependencies]
+bedtime-host.workspace = true
 serde = { workspace = true, features = ["derive"] }
 bevy = { workspace = true, features = ["std"], optional = true }
 bedtime-ui = { workspace = true, optional = true }

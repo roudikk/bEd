@@ -31,12 +31,7 @@ pub fn write_init_script(cache: &Path) -> Result<PathBuf, String> {
 /// windowed app: on Windows each console program would open one).
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    bedtime_host::hide_console(&mut command);
     command.stdin(Stdio::null());
     command
 }

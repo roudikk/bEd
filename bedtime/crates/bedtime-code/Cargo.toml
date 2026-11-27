@@ -12,6 +12,7 @@ default = ["persistence"]
 persistence = ["bedtime-workbench/persistence"]
 
 [dependencies]
+bedtime-host.workspace = true
 bedtime-document.workspace = true
 bedtime-file-explorer.workspace = true
 bedtime-filesystem.workspace = true
@@ -29,3 +30,6 @@ regex.workspace = true
 
 [dev-dependencies]
 bevy_egui.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_JobObjects"] }

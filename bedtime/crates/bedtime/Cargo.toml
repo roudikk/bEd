@@ -82,6 +82,7 @@ automation = ["bedtime-automation/enabled"]
 native = ["bedtime-ui/native", "bedtime-workbench?/native"]
 
 [dependencies]
+bedtime-host.workspace = true
 bedtime-ui.workspace = true
 bedtime-automation.workspace = true
 bedtime-code = { workspace = true, optional = true }
