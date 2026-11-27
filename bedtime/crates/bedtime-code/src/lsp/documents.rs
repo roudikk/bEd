@@ -336,11 +336,12 @@ pub fn query_is_current(world: &World, origin: &RequestOrigin, kind: QueryKind) 
         return false;
     };
     world.resource::<Queries>().latest.get(&(panel, kind)) == Some(origin)
-        && document_is_at(world, panel, origin)
+        && document_is_at(world, panel, origin, kind.outlives_edits())
 }
 
-/// `panel` still shows the document `origin` asked about, at its revision.
-fn document_is_at(world: &World, panel: Entity, origin: &RequestOrigin) -> bool {
+/// `panel` still shows the document `origin` asked about, at its revision
+/// (or any, `edited`).
+fn document_is_at(world: &World, panel: Entity, origin: &RequestOrigin, edited: bool) -> bool {
     let Some(document) = world.get::<DocumentReference>(panel).map(|r| r.document()) else {
         return false;
     };
@@ -350,7 +351,7 @@ fn document_is_at(world: &World, panel: Entity, origin: &RequestOrigin) -> bool 
         && world
             .bedtime()
             .inspect_document(document)
-            .is_ok_and(|info| info.revision == origin.revision && !info.has_drafts)
+            .is_ok_and(|info| (edited || info.revision == origin.revision) && !info.has_drafts)
 }
 
 /// The answers that arrived since last taken.
@@ -860,7 +861,9 @@ fn forget_stale_queries(world: &mut World) {
         queries
             .latest
             .iter()
-            .filter(|((panel, _), origin)| !document_is_at(world, *panel, origin))
+            .filter(|((panel, kind), origin)| {
+                !document_is_at(world, *panel, origin, kind.outlives_edits())
+            })
             .map(|(key, _)| *key)
             .collect()
     };

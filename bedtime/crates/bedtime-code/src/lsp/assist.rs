@@ -1,17 +1,22 @@
-//! Hover and completions in an editor: when to ask the language server, and
-//! showing its answers. Answers are taken in `Update`; asking, the menu and
-//! the hover popup happen as the editor draws (`draw`, after the text). An
-//! accepted completion is queued into the editor, which checks it is still
-//! current before applying it.
+//! Hover, completions and parameter info in an editor: when to ask the
+//! language server, and showing its answers. Answers are taken in `Update`;
+//! asking, the menu and the popups happen as the editor draws (`draw`, after
+//! the text). An accepted completion is queued into the editor, which checks
+//! it is still current before applying it.
+mod completions;
+pub use completions::{LocalCompletion, LocalCompletions};
+mod parameters;
+
 use super::{
-    Completions, DocumentServer, Hover, Intelligence, LanguageQuery, QueryAnswer, QueryKind,
-    RequestOrigin, cancel_query, completion_context, go_to_definition, language_activity,
-    query_is_current, request_query,
+    DocumentServer, Hover, Intelligence, LanguageQuery, QueryAnswer, QueryKind, RequestOrigin,
+    cancel_query,
+    go_to_definition, language_activity, query_is_current, request_query,
 };
 use crate::editor::{EditorOutput, EditorPanel, SymbolHit};
 use bedtime_ui::egui;
 use bedtime_workbench::{BedtimeWorldExt, DocumentReference, Notification};
 use bevy::prelude::*;
+use completions::CompletionSession;
 use std::time::Duration;
 
 #[derive(Component, Default)]
@@ -25,17 +30,11 @@ pub(crate) struct Assist {
     hover_epoch: u64,
     documentation: Option<super::documentation::Documentation>,
     completion: Option<CompletionSession>,
+    after_accept: Option<completions::AfterAccept>,
+    parameters: Option<parameters::Parameters>,
     error: Option<String>,
     completion_rect: Option<egui::Rect>,
     documentation_rect: Option<egui::Rect>,
-}
-
-struct CompletionSession {
-    origin: RequestOrigin,
-    byte: usize,
-    list: Option<Completions>,
-    resolving: Option<(RequestOrigin, usize, bool)>,
-    resolved: std::collections::HashSet<usize>,
 }
 
 /// Whether `panel`'s queries are the editor's own (its answers come here).
@@ -45,120 +44,44 @@ pub(crate) fn assists(world: &World, panel: Entity) -> bool {
 
 /// Take an answer to one of the editor's queries.
 pub(crate) fn accept(world: &mut World, reply: QueryAnswer) {
-    {
-        let Some(panel) = Entity::try_from_bits(reply.origin.panel) else {
-            return;
-        };
-        let Some(mut state) = world.get_mut::<Assist>(panel) else {
-            return;
-        };
-        if reply.result.is_ok() {
-            state.error = None;
-        }
-        match reply.result {
-            Ok(Intelligence::Hover(hover)) if state.hover_origin == Some(reply.origin) => {
-                state.hover = hover;
-            }
-            Ok(Intelligence::Completion(list)) => {
-                if let Some(session) = &mut state.completion
-                    && session.origin == reply.origin
-                {
-                    let choices = list.choices.clone();
-                    let revision = reply.origin.revision;
-                    session.list = Some(list);
-                    if let Some(mut editor) = world.get_mut::<EditorPanel>(panel) {
-                        editor.view.set_completions(revision, choices);
-                    }
-                }
-            }
-            Ok(Intelligence::Resolved(entry)) => {
-                let mut accept = None;
-                if let Some(session) = &mut state.completion
-                    && let Some((origin, index, accepting)) = session.resolving
-                    && origin == reply.origin
-                {
-                    if let Some(list) = &mut session.list
-                        && let Some(item) = list.items.get_mut(index)
-                    {
-                        *item = entry;
-                        if accepting {
-                            accept = Some(item.edit.clone());
-                        }
-                    }
-                    session.resolved.insert(index);
-                    session.resolving = None;
-                }
-                if let Some(edit) = accept {
-                    state.completion = None;
-                    if let Some(mut editor) = world.get_mut::<EditorPanel>(panel) {
-                        editor.view.queue_completion(reply.origin.revision, edit);
-                    }
-                }
-            }
-            Err(error) => {
-                // Optional hover/completion failures stay local to the interaction;
-                // they do not turn a healthy synchronized server into an error.
-                state.error = Some(error);
-                if reply.kind == QueryKind::Resolve
-                    && let Some(session) = &mut state.completion
-                    && session
-                        .resolving
-                        .is_some_and(|(origin, _, _)| origin == reply.origin)
-                {
-                    session.resolving = None;
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn clear_completion(world: &mut World, panel: Entity, state: &mut Assist) {
-    if state.completion.take().is_none() {
-        return;
-    }
-    cancel_query(world, panel, QueryKind::Completion);
-    cancel_query(world, panel, QueryKind::Resolve);
-    if let Some(mut editor) = world.get_mut::<EditorPanel>(panel) {
-        editor.view.clear_completions();
-    }
-}
-
-fn resolve(world: &mut World, panel: Entity, state: &mut Assist, index: usize, accepting: bool) {
-    let Some(session) = &mut state.completion else {
+    let Some(panel) = Entity::try_from_bits(reply.origin.panel) else {
         return;
     };
-    let Some(item) = session.list.as_ref().and_then(|l| l.items.get(index)) else {
+    let Some(mut state) = world.get_mut::<Assist>(panel) else {
         return;
     };
-    let supports = language_activity(world, panel).is_some_and(|a| a.supports_completion_resolve);
-    if session.resolved.contains(&index) || !supports {
-        if accepting {
-            let edit = item.edit.clone();
-            let revision = session.origin.revision;
-            clear_completion(world, panel, state);
-            if let Some(mut editor) = world.get_mut::<EditorPanel>(panel) {
-                editor.view.queue_completion(revision, edit);
+    if reply.result.is_ok() {
+        state.error = None;
+    }
+    match reply.result {
+        Ok(Intelligence::Hover(hover)) if state.hover_origin == Some(reply.origin) => {
+            state.hover = hover;
+        }
+        Ok(Intelligence::Completion(mut list)) => {
+            // Completions of bEd's own for this file (a Gradle script's
+            // catalog accessors), first.
+            drop(state);
+            let local = completions::local(world, panel, &list);
+            list.items.splice(0..0, local);
+            let Some(mut state) = world.get_mut::<Assist>(panel) else {
+                return;
+            };
+            completions::listed(&mut state, reply.origin, list)
+        }
+        Ok(Intelligence::Resolved(entry)) => {
+            completions::resolved(&mut state, reply.origin, Some(entry))
+        }
+        Ok(Intelligence::Signature(help)) => parameters::answered(&mut state, reply.origin, help),
+        Err(error) => {
+            // Optional hover/completion failures stay local to the interaction;
+            // they do not turn a healthy synchronized server into an error.
+            state.error = Some(error);
+            match reply.kind {
+                QueryKind::Signature => parameters::failed(&mut state, reply.origin),
+                kind => completions::failed(&mut state, reply.origin, kind),
             }
         }
-        return;
-    }
-    if let Some((_, selected, accept)) = &mut session.resolving
-        && *selected == index
-    {
-        *accept |= accepting;
-        return;
-    }
-    match request_query(
-        world,
-        panel,
-        LanguageQuery::Resolve {
-            byte: session.byte,
-            item: item.raw.clone(),
-        },
-    ) {
-        Ok(origin) => session.resolving = Some((origin, index, accepting)),
-        Err(error) => state.error = Some(error),
+        _ => {}
     }
 }
 
@@ -180,10 +103,25 @@ pub(crate) fn draw(
     let zoom = body(&style) / body(&ui.ctx().global_style());
     state.completion_rect = output.completion_rect;
     state.documentation_rect = None;
+    problem_tip(ui, world, panel, output, &style);
     let activity = language_activity(world, panel);
-    let eligible = activity.is_some() && !output.composing;
-    if let Some(byte) = output.definition_clicked {
-        clear_completion(world, panel, &mut state);
+    // Hovers of diagnostics need no server; asking one needs one (`capable`).
+    let eligible = !output.composing;
+    // Unless something else answers this click (a Gradle script's `libs.`).
+    let claimed = |world: &World, byte: usize| {
+        let file = world
+            .get::<DocumentReference>(panel)
+            .and_then(|reference| world.bedtime().document_file(reference.document()));
+        let text = completions::current_text(world, panel);
+        file.zip(text).is_some_and(|(file, text)| {
+            crate::editor::ClickClaims::claims(world, &file, Some((&text, byte)))
+        })
+    };
+    if let Some(byte) = output.definition_clicked
+        && super::server_of(world, panel).is_some()
+        && !claimed(world, byte)
+    {
+        completions::clear(world, panel, &mut state);
         if let Err(error) = go_to_definition(world, panel, byte) {
             world
                 .bedtime_mut()
@@ -191,82 +129,48 @@ pub(crate) fn draw(
         }
     }
     let focused = output.response.has_focus();
-    let moved = state
-        .completion
-        .as_ref()
-        .is_some_and(|s| s.origin.revision != output.revision || s.byte != output.selection.head());
-    let incomplete = state
-        .completion
-        .as_ref()
-        .and_then(|s| s.list.as_ref())
-        .is_some_and(|l| l.incomplete);
-    if moved || !eligible || !focused || output.completion_dismissed {
-        clear_completion(world, panel, &mut state);
-    }
-    if eligible && focused {
-        let trigger = output.typed.as_deref().and_then(|typed| {
-            activity
-                .as_ref()
-                .unwrap()
-                .completion_triggers
-                .iter()
-                .find(|t| typed.ends_with(t.as_str()))
-        });
-        let typed_identifier = output
-            .typed
-            .as_deref()
-            .is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_'));
-        let automatic =
-            output.selection.range().is_empty() && (typed_identifier || trigger.is_some());
-        if activity.as_ref().unwrap().supports_completion
-            && (output.completion_requested || output.completion_refresh || automatic)
-        {
-            clear_completion(world, panel, &mut state);
-            let byte = output.selection.head();
-            let context = completion_context(
-                trigger.map(String::as_str),
-                incomplete && !output.completion_requested,
-            );
-            match request_query(world, panel, LanguageQuery::Completion { byte, context }) {
-                Ok(origin) => {
-                    state.completion = Some(CompletionSession {
-                        origin,
-                        byte,
-                        list: None,
-                        resolving: None,
-                        resolved: Default::default(),
-                    })
-                }
-                Err(error) => {
-                    // Asked for (Ctrl-Space): say why not. Asked for you while typing:
-                    // just don't.
-                    if output.completion_requested {
-                        world
-                            .bedtime_mut()
-                            .notify(Notification::warning(format!("Completions: {error}")));
-                    }
-                    state.error = Some(error);
-                }
-            }
-        }
-        if let Some(index) = output.completion_accepted {
-            resolve(world, panel, &mut state, index, true);
-        } else if let Some(index) = world
-            .get::<EditorPanel>(panel)
-            .and_then(|e| e.view.selected_completion())
-        {
-            resolve(world, panel, &mut state, index, false);
-        }
-    }
+    let now = ui.input(|i| i.time);
+    // Escape closes the list first, then the parameter info.
+    let listing = state.completion.is_some();
+    completions::update(
+        ui,
+        world,
+        panel,
+        output,
+        &mut state,
+        activity.as_deref(),
+        // bEd's own completions need no server.
+        !output.composing && focused,
+        now,
+    );
+    parameters::update(
+        world,
+        panel,
+        output,
+        &mut state,
+        activity.as_deref(),
+        eligible && focused,
+        output.completion_dismissed && !listing,
+    );
     // A popup remains readable while the pointer crosses its small attachment gap.
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let inside_hover =
         pointer.is_some_and(|p| state.hover_rect.is_some_and(|r| r.expand(5.0).contains(p)));
+    // The server's diagnostics and a linter's (detekt's, a version
+    // catalog's), together.
+    let shown_diagnostics = |world: &World| {
+        let document = world.get::<DocumentReference>(panel)?.document().entity();
+        crate::lint::shown(
+            world
+                .get::<DocumentServer>(document)
+                .and_then(|server| server.diagnostics.clone()),
+            world.get::<crate::lint::LintDiagnostics>(document),
+        )
+    };
+    let all_diagnostics = shown_diagnostics(world);
     let diagnostic_hit = output.hovered_text.as_ref().filter(|hit| {
-        world
-            .get::<DocumentReference>(panel)
-            .and_then(|v| world.get::<DocumentServer>(v.document().entity()))
-            .and_then(|s| s.diagnostics.as_ref())
+        all_diagnostics
+            .as_ref()
             .is_some_and(|d| {
                 d.revision == output.revision && d.intersecting(hit.range.clone()).next().is_some()
             })
@@ -346,10 +250,8 @@ pub(crate) fn draw(
         && *revision == output.revision
         && eligible
     {
-        let diagnostics = world
-            .get::<DocumentReference>(panel)
-            .and_then(|v| world.get::<DocumentServer>(v.document().entity()))
-            .and_then(|s| s.diagnostics.as_ref())
+        let diagnostics = all_diagnostics
+            .as_ref()
             .filter(|d| d.revision == output.revision)
             .map(|d| {
                 d.intersecting(hit.range.clone())
@@ -364,6 +266,7 @@ pub(crate) fn draw(
             } else {
                 state.documentation = None;
             }
+            let mut go_to = None;
             let result = egui::Area::new(egui::Id::new(("lsp.hover", panel)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(hit.rect.left_bottom())
@@ -375,7 +278,7 @@ pub(crate) fn draw(
                         ui.set_width((ui.ctx().content_rect().width() - 40.0).min(460.0 * zoom));
                         super::documentation::scroll_area(ui, 480.0 * zoom).show(ui, |ui| {
                             if let Some(documentation) = &mut state.documentation {
-                                documentation.show(ui, context);
+                                go_to = documentation.show(ui, context);
                             }
                             for message in &diagnostics {
                                 ui.separator();
@@ -385,12 +288,22 @@ pub(crate) fn draw(
                     });
                 });
             state.hover_rect = Some(result.response.rect);
+            if let Some(name) = go_to {
+                state.hover = None;
+                state.documentation = None;
+                if let Err(error) = super::actions::go_to_type(world, panel, name) {
+                    world
+                        .bedtime_mut()
+                        .notify(bedtime_workbench::Notification::warning(format!("Go to Type: {error}")));
+                }
+            }
         }
     }
     if let Some(session) = &state.completion
         && let Some(index) = world
             .get::<EditorPanel>(panel)
             .and_then(|e| e.view.selected_completion())
+        && let Some(&index) = session.shown.get(index)
         && let Some(item) = session.list.as_ref().and_then(|list| list.items.get(index))
         && (!item.detail.is_empty() || !item.documentation.text.is_empty())
     {
@@ -433,7 +346,7 @@ pub(crate) fn draw(
                                     );
                                 }
                                 if let Some(documentation) = &mut state.documentation {
-                                    documentation.show(ui, context);
+                                    let _ = documentation.show(ui, context);
                                 }
                             });
                         });
@@ -445,10 +358,39 @@ pub(crate) fn draw(
     if state.hover_rect.is_none() && state.documentation_rect.is_none() {
         state.documentation = None;
     }
+    parameters::show(ui, panel, &state, output, &style);
     world.entity_mut(panel).insert(state);
 }
 // Constrain documentation to a region that excludes the suggestion list,
 // including narrow windows where it must go above or below the list.
+/// The problem F2 went to, its message under the caret while the caret
+/// stays there (IntelliJ's error tooltip).
+fn problem_tip(ui: &egui::Ui, world: &mut World, panel: Entity, output: &EditorOutput, style: &egui::Style) {
+    let Some(mut editor) = world.get_mut::<EditorPanel>(panel) else {
+        return;
+    };
+    let Some((byte, message)) = editor.view.problem_tip.clone() else {
+        return;
+    };
+    if output.selection.head() != byte || output.typed.is_some() {
+        editor.view.problem_tip = None;
+        return;
+    }
+    let caret = output.caret_rect;
+    egui::Area::new(egui::Id::new(("lsp.problem", panel)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(caret.left_bottom() + egui::vec2(0.0, 2.0))
+        .constrain_to(ui.ctx().content_rect().shrink(8.0))
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            ui.set_style(style.clone());
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(&message);
+            });
+        });
+}
+
 fn documentation_region(screen: egui::Rect, menu: egui::Rect) -> Option<egui::Rect> {
     let right = egui::Rect::from_min_max(egui::pos2(menu.right() + 8.0, screen.top()), screen.max);
     let left = egui::Rect::from_min_max(screen.min, egui::pos2(menu.left() - 8.0, screen.bottom()));

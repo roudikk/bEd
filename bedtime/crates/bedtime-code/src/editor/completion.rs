@@ -248,10 +248,14 @@ pub struct CompletionChoice {
     /// Short host-supplied category, such as `fn` or `type`.
     pub kind: std::sync::Arc<str>,
     pub label: std::sync::Arc<str>,
+    /// Shown dimmed right after the label: an overload's parameters, say.
     pub detail: std::sync::Arc<str>,
+    /// Shown dimmed at the right: its type, say.
+    pub description: std::sync::Arc<str>,
 }
+/// The suggestions shown. The host keeps it current as the typing goes on
+/// (filtering it, or asking again); the editor only moves the selection.
 pub(super) struct Menu {
-    revision: u64,
     choices: std::sync::Arc<[CompletionChoice]>,
     selected: usize,
     reveal: bool,
@@ -268,30 +272,43 @@ pub(crate) struct Assistance {
     pub(super) snippet: Option<Snippet>,
     pub popup_rect: Option<egui::Rect>,
     pub accepted: Option<usize>,
+    /// Accepted with Tab: replace the rest of the word too.
+    pub replaces: bool,
     pub requested: bool,
-    pub refresh: bool,
     pub dismissed: bool,
     pub typed: Option<String>,
+    /// The word the suggestions match: its letters are marked in each.
+    word: String,
 }
 /// Suggestions shown at once, when there's room for them.
 const COMPLETION_ROWS: usize = 16;
 
 impl EditorView {
-    pub fn set_completions(
-        &mut self,
-        revision: u64,
-        choices: impl Into<std::sync::Arc<[CompletionChoice]>>,
-    ) {
+    /// Show `choices`, the first selected (the best match).
+    pub fn set_completions(&mut self, choices: impl Into<std::sync::Arc<[CompletionChoice]>>) {
         let choices = choices.into();
         self.assistance.menu = (!choices.is_empty()).then_some(Menu {
-            revision,
             choices,
             selected: 0,
             reveal: true,
         });
     }
+    /// The word typed so far, which the suggestions shown match: its
+    /// letters are marked in each, as IntelliJ marks them.
+    pub fn set_completion_word(&mut self, word: &str) {
+        word.clone_into(&mut self.assistance.word);
+    }
     pub fn clear_completions(&mut self) {
         self.assistance.menu = None;
+    }
+    /// Select the shown suggestion at `index`.
+    pub fn select_completion(&mut self, index: usize) {
+        if let Some(menu) = &mut self.assistance.menu
+            && index < menu.choices.len()
+        {
+            menu.selected = index;
+            menu.reveal = true;
+        }
     }
     pub fn selected_completion(&self) -> Option<usize> {
         self.assistance.menu.as_ref().map(|m| m.selected)
@@ -307,18 +324,10 @@ impl EditorView {
         snapshot: &mut TextSnapshot,
     ) -> Result<(), EditorError> {
         self.assistance.accepted = None;
+        self.assistance.replaces = false;
         self.assistance.requested = false;
-        self.assistance.refresh = false;
         self.assistance.dismissed = false;
         self.assistance.typed = None;
-        if self
-            .assistance
-            .menu
-            .as_ref()
-            .is_some_and(|m| m.revision != snapshot.revision)
-        {
-            self.assistance.menu = None;
-        }
         if self
             .assistance
             .snippet
@@ -383,27 +392,33 @@ impl EditorView {
                 self.assistance.requested = true;
                 return Ok(true);
             }
-            if self
-                .assistance
-                .menu
-                .as_ref()
-                .is_some_and(|m| m.revision == snapshot.revision)
+            if let Some(menu) = self.assistance.menu.as_mut()
+                && !modifiers.ctrl
+                && !modifiers.alt
+                && !modifiers.command
             {
-                let menu = self.assistance.menu.as_mut().unwrap();
+                let last = menu.choices.len() - 1;
+                let page = COMPLETION_ROWS - 1;
+                let selected = match key {
+                    egui::Key::ArrowDown => Some((menu.selected + 1) % menu.choices.len()),
+                    egui::Key::ArrowUp => Some(menu.selected.checked_sub(1).unwrap_or(last)),
+                    egui::Key::PageDown => Some((menu.selected + page).min(last)),
+                    egui::Key::PageUp => Some(menu.selected.saturating_sub(page)),
+                    _ => None,
+                };
+                if let Some(selected) = selected
+                    && !modifiers.shift
+                {
+                    menu.selected = selected;
+                    menu.reveal = true;
+                    return Ok(true);
+                }
                 match key {
-                    egui::Key::ArrowDown => {
-                        menu.selected = (menu.selected + 1) % menu.choices.len();
-                        menu.reveal = true;
-                        return Ok(true);
-                    }
-                    egui::Key::ArrowUp => {
-                        menu.selected =
-                            (menu.selected + menu.choices.len() - 1) % menu.choices.len();
-                        menu.reveal = true;
-                        return Ok(true);
-                    }
-                    egui::Key::Enter | egui::Key::Tab => {
+                    // As IntelliJ: Enter inserts, Tab replaces the rest of
+                    // the word.
+                    egui::Key::Enter | egui::Key::Tab if !modifiers.shift => {
                         self.assistance.accepted = Some(menu.selected);
+                        self.assistance.replaces = *key == egui::Key::Tab;
                         self.assistance.menu = None;
                         return Ok(true);
                     }
@@ -411,9 +426,6 @@ impl EditorView {
                         self.assistance.menu = None;
                         self.assistance.dismissed = true;
                         return Ok(true);
-                    }
-                    egui::Key::Backspace | egui::Key::Delete => {
-                        self.assistance.refresh = true;
                     }
                     _ => {}
                 }
@@ -557,18 +569,10 @@ impl EditorView {
         ui: &mut egui::Ui,
         id: egui::Id,
         caret: egui::Rect,
-        revision: u64,
         focused: bool,
     ) {
         self.assistance.popup_rect = None;
-        if !focused
-            || self.is_composing()
-            || self
-                .assistance
-                .menu
-                .as_ref()
-                .is_some_and(|m| m.revision != revision)
-        {
+        if !focused || self.is_composing() {
             self.assistance.menu = None;
             return;
         }
@@ -614,8 +618,35 @@ impl EditorView {
                     ))
                     .show(ui, |ui| {
                         let font_size = size;
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let kind_width = font_size * 2.2;
+                        // Wide enough for the longest overload's parameters
+                        // (of the first hundred), as IntelliJ's list grows.
+                        let widest = menu
+                            .choices
+                            .iter()
+                            .take(100)
+                            .map(|choice| {
+                                let width = |text: &str| {
+                                    ui.fonts_mut(|fonts| {
+                                        fonts
+                                            .layout_no_wrap(
+                                                text.to_owned(),
+                                                font.clone(),
+                                                egui::Color32::WHITE,
+                                            )
+                                            .size()
+                                            .x
+                                    })
+                                };
+                                width(&format!("{}{}", choice.label, choice.detail))
+                                    + width(choice.description.trim())
+                                    + font_size * 2.0
+                            })
+                            .fold(0.0_f32, f32::max);
                         ui.set_width(
-                            (font_size * 26.0)
+                            (widest + kind_width)
+                                .clamp(font_size * 40.0, font_size * 90.0)
                                 .min(ui.ctx().content_rect().width() - 24.0)
                                 .max(1.0),
                         );
@@ -662,8 +693,6 @@ impl EditorView {
                                     0.0,
                                     fill,
                                 );
-                                let font = egui::TextStyle::Body.resolve(ui.style());
-                                let kind_width = font_size * 4.0;
                                 let kind_color = match choice.kind.as_ref() {
                                     "fn" | "ctor" | "event" => self.syntax_palette.function,
                                     "type" | "trait" | "mod" | "enum" | "struct" | "T" => {
@@ -677,42 +706,71 @@ impl EditorView {
                                     "file" | "dir" => self.syntax_palette.string,
                                     _ => accent,
                                 };
-                                ui.painter().text(
-                                    rect.left_top(),
-                                    egui::Align2::LEFT_TOP,
-                                    choice.kind.as_ref(),
-                                    font.clone(),
-                                    kind_color,
-                                );
+                                kind_badge(ui, rect, &choice.kind, kind_color, font_size);
                                 let mut job = egui::text::LayoutJob::default();
-                                job.append(
-                                    choice.label.as_ref(),
-                                    0.0,
-                                    egui::TextFormat {
-                                        font_id: font.clone(),
-                                        color: ui.visuals().text_color(),
-                                        ..Default::default()
-                                    },
-                                );
-                                if !choice.detail.trim().is_empty() {
-                                    job.append(
-                                        &format!("  {}", choice.detail),
-                                        0.0,
-                                        egui::TextFormat {
-                                            font_id: font,
-                                            color: ui.visuals().weak_text_color(),
-                                            ..Default::default()
-                                        },
-                                    );
+                                let plain = egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: ui.visuals().strong_text_color(),
+                                    ..Default::default()
+                                };
+                                let marked = egui::TextFormat {
+                                    color: accent,
+                                    underline: egui::Stroke::new(1.0, accent),
+                                    ..plain.clone()
+                                };
+                                let matched = matched_chars(&self.assistance.word, &choice.label);
+                                for (index, c) in choice.label.chars().enumerate() {
+                                    let format = if matched.contains(&index) {
+                                        marked.clone()
+                                    } else {
+                                        plain.clone()
+                                    };
+                                    job.append(c.encode_utf8(&mut [0; 4]), 0.0, format);
                                 }
-                                job.wrap.max_width = (rect.width() - kind_width).max(1.0);
+                                let weak = egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: ui.visuals().weak_text_color(),
+                                    ..Default::default()
+                                };
+                                if !choice.detail.trim().is_empty() {
+                                    job.append(&choice.detail, 0.0, weak.clone());
+                                }
+                                // Its type at the right, as long as it leaves
+                                // the name and parameters most of the row.
+                                let room = (rect.width() - kind_width).max(1.0);
+                                let description = (!choice.description.trim().is_empty())
+                                    .then(|| {
+                                        let mut job = egui::text::LayoutJob::single_section(
+                                            choice.description.trim().to_owned(),
+                                            weak.clone(),
+                                        );
+                                        job.wrap.max_width = room * 0.4;
+                                        job.wrap.max_rows = 1;
+                                        ui.fonts_mut(|fonts| fonts.layout_job(job))
+                                    });
+                                let gap = font_size;
+                                job.wrap.max_width = (room
+                                    - description.as_ref().map_or(0.0, |d| d.size().x + gap))
+                                    .max(1.0);
                                 job.wrap.max_rows = 1;
+                                // Cut in the parameters, not at their first space.
+                                job.wrap.break_anywhere = true;
                                 let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                                 ui.painter().galley(
                                     rect.left_top() + egui::vec2(kind_width, 0.0),
                                     galley,
                                     ui.visuals().text_color(),
                                 );
+                                if let Some(description) = description {
+                                    ui.painter().galley(
+                                        egui::pos2(
+                                            rect.right() - description.size().x,
+                                            rect.top(),
+                                        ),
+                                        description,
+                                        ui.visuals().weak_text_color(),
+                                    );
+                                }
                                 response.widget_info(|| {
                                     egui::WidgetInfo::selected(
                                         egui::WidgetType::SelectableLabel,
@@ -735,6 +793,109 @@ impl EditorView {
             ui.memory_mut(|m| m.request_focus(id));
         }
     }
+}
+
+/// A suggestion's kind as IntelliJ shows it: a letter on a round badge
+/// in the kind's colour (`f` a function, `C` a class...); a keyword's is
+/// left empty.
+fn kind_badge(ui: &egui::Ui, row: egui::Rect, kind: &str, ink: egui::Color32, size: f32) {
+    let letter = match kind {
+        "fn" => "f",
+        "ctor" => "c",
+        "field" => "f",
+        "var" => "v",
+        "type" | "struct" => "C",
+        "trait" => "I",
+        "mod" => "P",
+        "prop" => "p",
+        "unit" => "u",
+        "value" => "v",
+        "enum" => "E",
+        "snip" => "s",
+        "file" => "F",
+        "ref" => "r",
+        "dir" => "D",
+        "const" => "c",
+        "event" => "e",
+        "op" => "o",
+        "T" => "T",
+        _ => return,
+    };
+    let radius = size * 0.5;
+    let center = egui::pos2(row.left() + radius + size * 0.1, row.center().y);
+    let painter = ui.painter();
+    painter.circle_filled(center, radius, ink.gamma_multiply(0.28));
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.0, ink.gamma_multiply(0.8)));
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        letter,
+        egui::FontId::proportional(size * 0.72),
+        ink,
+    );
+}
+
+/// Which chars (by index) of `label` the typed `word` matched, as the list
+/// matches them: a prefix in any case, else the starts of its humps, else
+/// its letters in order.
+pub(crate) fn matched_chars(word: &str, label: &str) -> Vec<usize> {
+    let word: Vec<char> = word.chars().collect();
+    let label: Vec<char> = label.chars().collect();
+    let same = |a: char, b: char| a.to_lowercase().eq(b.to_lowercase());
+    if word.is_empty() {
+        return Vec::new();
+    }
+    if word.len() <= label.len() && word.iter().zip(&label).all(|(w, c)| same(*w, *c)) {
+        return (0..word.len()).collect();
+    }
+    fn humps(
+        word: &[char],
+        label: &[char],
+        w: usize,
+        c: usize,
+        found: &mut Vec<usize>,
+    ) -> bool {
+        if w == word.len() {
+            return true;
+        }
+        let same = |a: char, b: char| a.to_lowercase().eq(b.to_lowercase());
+        if c < label.len() && same(word[w], label[c]) {
+            found.push(c);
+            if humps(word, label, w + 1, c + 1, found) {
+                return true;
+            }
+            found.pop();
+        }
+        let starts = |i: usize| {
+            let lower_next = label.get(i + 1).is_some_and(|c| c.is_lowercase());
+            i > 0
+                && (label[i].is_uppercase() && (!label[i - 1].is_uppercase() || lower_next)
+                    || label[i - 1] == '_')
+        };
+        for i in c + 1..label.len() {
+            if starts(i) && same(word[w], label[i]) {
+                found.push(i);
+                if humps(word, label, w + 1, i + 1, found) {
+                    return true;
+                }
+                found.pop();
+            }
+        }
+        false
+    }
+    let mut found = Vec::new();
+    if humps(&word, &label, 0, 0, &mut found) {
+        return found;
+    }
+    let mut found = Vec::new();
+    let mut letters = label.iter().enumerate();
+    for w in &word {
+        match letters.find(|(_, c)| same(**c, *w)) {
+            Some((index, _)) => found.push(index),
+            None => return Vec::new(),
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -873,6 +1034,15 @@ mod tests {
         assert!(view.assistance.snippet.is_none());
     }
     #[test]
+    fn typed_letters_are_found_in_a_suggestion() {
+        assert_eq!(matched_chars("reme", "rememberLazyListState"), [0, 1, 2, 3]);
+        assert_eq!(matched_chars("rLLS", "rememberLazyListState"), [0, 8, 12, 16]);
+        assert_eq!(matched_chars("RLL", "rememberLazyListState"), [0, 8, 12]);
+        assert!(matched_chars("", "remember").is_empty());
+        assert!(matched_chars("xyz", "remember").is_empty());
+    }
+
+    #[test]
     fn completion_list_uses_the_room_it_has_after_a_short_list() {
         let ctx = egui::Context::default();
         let id = egui::Id::new("tall-menu");
@@ -885,15 +1055,16 @@ mod tests {
                     kind: "fn".into(),
                     label: format!("choice{i}").into(),
                     detail: "".into(),
+                    description: "".into(),
                 })
                 .collect::<Vec<_>>()
         };
         // A short list first: the popup's area remembers its small size.
-        view.set_completions(0, choices(2));
+        view.set_completions(choices(2));
         for _ in 0..3 {
             frame(&ctx, &mut view, &mut doc, id, vec![]);
         }
-        view.set_completions(0, choices(40));
+        view.set_completions(choices(40));
         let mut height = 0.0;
         for _ in 0..3 {
             frame(&ctx, &mut view, &mut doc, id, vec![]);
@@ -911,17 +1082,18 @@ mod tests {
         let mut view = EditorView::default();
         focus(&ctx, &mut view, &mut doc, id);
         view.set_completions(
-            0,
             vec![
                 CompletionChoice {
                     kind: "fn".into(),
                     label: "foo".into(),
                     detail: "".into(),
+                    description: "".into(),
                 },
                 CompletionChoice {
                     kind: "fn".into(),
                     label: "far".into(),
                     detail: "".into(),
+                    description: "".into(),
                 },
             ],
         );

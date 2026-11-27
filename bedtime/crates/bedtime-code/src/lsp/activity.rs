@@ -68,6 +68,11 @@ pub struct ServerActivity {
     pub supports_completion: bool,
     pub supports_completion_resolve: bool,
     pub completion_triggers: Vec<String>,
+    pub supports_signature_help: bool,
+    /// Typing one of these asks for parameter info; `signature_retriggers`
+    /// (`,` say) ask again while it's shown.
+    pub signature_triggers: Vec<String>,
+    pub signature_retriggers: Vec<String>,
     pub documents: usize,
     pub pending_requests: usize,
     pub progress: Vec<WorkProgress>,
@@ -90,6 +95,9 @@ impl Default for ServerActivity {
             supports_completion: false,
             supports_completion_resolve: false,
             completion_triggers: Vec::new(),
+            supports_signature_help: false,
+            signature_triggers: Vec::new(),
+            signature_retriggers: Vec::new(),
             documents: 0,
             pending_requests: 0,
             progress: Vec::new(),
@@ -208,10 +216,12 @@ impl Activity {
         let value = &params["value"];
         let percentage = match value.get("percentage") {
             None => None,
+            // A number, whole or not (kotlin-lsp's can be either).
             Some(v) => Some(
-                v.as_u64()
-                    .filter(|n| *n <= 100)
-                    .ok_or("Invalid progress percentage")? as u8,
+                v.as_f64()
+                    .filter(|n| (0.0..=100.0).contains(n))
+                    .ok_or("Invalid progress percentage")?
+                    .round() as u8,
             ),
         };
         let message = match value.get("message") {

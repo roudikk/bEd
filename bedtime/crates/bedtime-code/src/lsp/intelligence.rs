@@ -10,12 +10,22 @@ pub enum QueryKind {
     Hover,
     Completion,
     Resolve,
+    Signature,
+}
+impl QueryKind {
+    /// Whether its answer is still wanted after the text changes: a
+    /// completion list is filtered as you type, so it's answered about the
+    /// text it was asked about (`CompletionData::source`) rather than dropped.
+    pub fn outlives_edits(self) -> bool {
+        matches!(self, Self::Completion | Self::Resolve)
+    }
 }
 #[derive(Clone, Debug)]
 pub enum LanguageQuery {
     Hover { byte: usize },
     Completion { byte: usize, context: Value },
     Resolve { byte: usize, item: CompletionData },
+    Signature { byte: usize, context: Value },
 }
 impl LanguageQuery {
     pub fn kind(&self) -> QueryKind {
@@ -23,13 +33,15 @@ impl LanguageQuery {
             Self::Hover { .. } => QueryKind::Hover,
             Self::Completion { .. } => QueryKind::Completion,
             Self::Resolve { .. } => QueryKind::Resolve,
+            Self::Signature { .. } => QueryKind::Signature,
         }
     }
     pub fn byte(&self) -> usize {
         match self {
-            Self::Hover { byte } | Self::Completion { byte, .. } | Self::Resolve { byte, .. } => {
-                *byte
-            }
+            Self::Hover { byte }
+            | Self::Completion { byte, .. }
+            | Self::Resolve { byte, .. }
+            | Self::Signature { byte, .. } => *byte,
         }
     }
 }
@@ -47,29 +59,55 @@ pub struct Hover {
 pub struct CompletionData {
     pub(crate) value: Arc<Value>,
     pub(crate) bytes: usize,
+    /// The text it was offered for: its ranges are bytes in it, and resolving
+    /// it later is answered about it too.
+    pub(crate) source: TextBuffer,
 }
 #[derive(Clone, Debug)]
 pub struct CompletionEntry {
     pub label: String,
+    /// LSP's `CompletionItemKind`.
+    pub kind: u64,
     pub detail: String,
     pub documentation: Markup,
     pub filter: String,
     pub sort: String,
+    /// The edit Enter makes: it inserts, leaving the rest of the word.
     pub edit: CompletionEdit,
+    /// Where Tab's edit ends: it replaces the rest of the word.
+    pub replace_end: usize,
+    /// A command to run once the edit's made (kotlin-lsp inserts this way:
+    /// an empty edit, then a command whose edit the server sends back).
+    pub command: Option<Value>,
     /// Unmodified server data, retained for completionItem/resolve.
     pub raw: CompletionData,
 }
 #[derive(Clone, Debug)]
 pub struct Completions {
     pub incomplete: bool,
+    /// Where it was asked, in `source`.
+    pub byte: usize,
+    pub source: TextBuffer,
     pub items: Vec<CompletionEntry>,
-    pub choices: Arc<[CompletionChoice]>,
+}
+/// Parameter info: the signatures of the call the caret is in.
+#[derive(Clone, Debug, Default)]
+pub struct SignatureHelp {
+    pub signatures: Vec<Signature>,
+    pub active: usize,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Signature {
+    pub label: String,
+    /// The active parameter's bytes in `label`.
+    pub parameter: Option<Range<usize>>,
 }
 #[derive(Debug)]
 pub enum Intelligence {
     Hover(Option<Hover>),
     Completion(Completions),
     Resolved(CompletionEntry),
+    Signature(Option<SignatureHelp>),
 }
 
 fn text(value: &Value, limit: usize) -> Result<String, String> {
@@ -158,8 +196,9 @@ pub(crate) fn parse_completions(
     if value.is_null() {
         return Ok(Completions {
             incomplete: false,
+            byte,
+            source: source.clone(),
             items: vec![],
-            choices: Arc::from([]),
         });
     }
     let values = value
@@ -199,54 +238,124 @@ pub(crate) fn parse_completions(
         }
     }
     items.sort_by(|a, b| a.sort.cmp(&b.sort).then(a.label.cmp(&b.label)));
-    let choices = items
-        .iter()
-        .map(|i| CompletionChoice {
-            kind: match i.raw.value["kind"].as_u64().unwrap_or(0) {
-                2 | 3 => "fn",
-                4 => "ctor",
-                5 => "field",
-                6 => "var",
-                7 => "type",
-                8 => "trait",
-                9 => "mod",
-                10 => "prop",
-                11 => "unit",
-                12 => "value",
-                13 | 20 => "enum",
-                14 => "kw",
-                17 => "file",
-                18 => "ref",
-                19 => "dir",
-                21 => "const",
-                22 => "struct",
-                23 => "event",
-                24 => "op",
-                25 => "T",
-                _ => "·",
-            }
-            .into(),
-            label: i.label.as_str().into(),
-            detail: {
-                let detail = i.raw.value["labelDetails"]["detail"].as_str().unwrap_or("");
-                let description = i.raw.value["labelDetails"]["description"]
-                    .as_str()
-                    .unwrap_or("");
-                [detail, description]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-                    .into()
-            },
-        })
-        .collect::<Vec<_>>()
-        .into();
     Ok(Completions {
         incomplete: value["isIncomplete"] == true,
+        byte,
+        source: source.clone(),
         items,
-        choices,
     })
+}
+/// How an item is listed, as IntelliJ lists it: its name, then its
+/// parameters (each overload is its own row) and where it's from, then what
+/// it gives, at the right.
+pub(crate) fn choice(item: &CompletionEntry) -> CompletionChoice {
+    let details = &item.raw.value["labelDetails"];
+    let detail = details["detail"].as_str().unwrap_or("");
+    let description = details["description"].as_str().unwrap_or("");
+    // Without label details, the item's detail (a signature, say) goes at
+    // the right.
+    let description = if description.is_empty() && detail.is_empty() {
+        item.detail.lines().next().unwrap_or("")
+    } else {
+        description
+    };
+    CompletionChoice {
+        kind: kind_name(item.kind).into(),
+        label: item.label.as_str().into(),
+        detail: detail.into(),
+        description: description.into(),
+    }
+}
+fn kind_name(kind: u64) -> &'static str {
+    match kind {
+        2 | 3 => "fn",
+        4 => "ctor",
+        5 => "field",
+        6 => "var",
+        7 => "type",
+        8 => "trait",
+        9 => "mod",
+        10 => "prop",
+        11 => "unit",
+        12 => "value",
+        13 | 20 => "enum",
+        14 => "kw",
+        15 => "snip",
+        17 => "file",
+        18 => "ref",
+        19 => "dir",
+        21 => "const",
+        22 => "struct",
+        23 => "event",
+        24 => "op",
+        25 => "T",
+        _ => "·",
+    }
+}
+/// A `SignatureHelp` answer: none when there's no call here.
+pub(crate) fn parse_signature_help(
+    value: &Value,
+    encoding: Encoding,
+) -> Result<Option<SignatureHelp>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let signatures = value["signatures"]
+        .as_array()
+        .ok_or("Invalid signature help")?;
+    let active_signature = value["activeSignature"].as_u64().unwrap_or(0) as usize;
+    let active_parameter = value["activeParameter"].as_u64();
+    let mut out = Vec::new();
+    for signature in signatures.iter().take(32) {
+        let label = text(&signature["label"], 4096)?;
+        let index = signature["activeParameter"]
+            .as_u64()
+            .or(active_parameter)
+            .unwrap_or(0) as usize;
+        let parameter = signature["parameters"]
+            .as_array()
+            .and_then(|parameters| parameters.get(index))
+            .and_then(|parameter| parameter_range(&label, &parameter["label"], encoding));
+        out.push(Signature { label, parameter });
+    }
+    if out.is_empty() {
+        return Ok(None);
+    }
+    let active = active_signature.min(out.len() - 1);
+    Ok(Some(SignatureHelp {
+        signatures: out,
+        active,
+    }))
+}
+/// A parameter's bytes in its signature's label: given as offsets (in the
+/// position encoding) or as its text.
+fn parameter_range(label: &str, parameter: &Value, encoding: Encoding) -> Option<Range<usize>> {
+    match parameter {
+        Value::Array(offsets) => {
+            let byte = |at: usize| -> Option<usize> {
+                match encoding {
+                    Encoding::Utf8 => label.is_char_boundary(at).then_some(at),
+                    Encoding::Utf16 => {
+                        let mut units = 0;
+                        for (byte, ch) in label.char_indices() {
+                            if units >= at {
+                                return (units == at).then_some(byte);
+                            }
+                            units += ch.len_utf16();
+                        }
+                        (units == at).then_some(label.len())
+                    }
+                }
+            };
+            let start = byte(offsets.first()?.as_u64()? as usize)?;
+            let end = byte(offsets.get(1)?.as_u64()? as usize)?;
+            (start <= end).then_some(start..end)
+        }
+        Value::String(name) if !name.is_empty() => {
+            label.find(name.as_str()).map(|at| at..at + name.len())
+        }
+        _ => None,
+    }
 }
 fn identifier_start(source: &TextBuffer, byte: usize) -> Result<usize, String> {
     if !source.is_char_boundary(byte) {
@@ -276,6 +385,7 @@ pub(crate) fn parse_completion(
     let label = text(&value["label"], 4096)?;
     let start = identifier_start(source, byte)?;
     let mut range = start..byte;
+    let mut replace_end = byte;
     let new_text = if let Some(edit) = value.get("textEdit").filter(|v| !v.is_null()) {
         let raw_range = edit
             .get("range")
@@ -289,6 +399,7 @@ pub(crate) fn parse_completion(
             return Err("Completion replacement must be on the request line".into());
         }
         range = encoding.range(source, protocol)?;
+        replace_end = range.end;
         if let Some(insert) = edit.get("insert") {
             let insert = encoding.range(
                 source,
@@ -301,6 +412,7 @@ pub(crate) fn parse_completion(
             {
                 return Err("Invalid insert/replace completion ranges".into());
             }
+            range = insert;
         }
         if !(range.start <= byte && byte <= range.end) {
             return Err("Completion edit does not contain the request position".into());
@@ -342,6 +454,12 @@ pub(crate) fn parse_completion(
     // Validate overlapping ranges and snippet syntax before advertising the item.
     edit.prepare(source)?;
     Ok(CompletionEntry {
+        kind: value["kind"].as_u64().unwrap_or(0),
+        replace_end,
+        command: value
+            .get("command")
+            .filter(|command| command["command"].is_string())
+            .cloned(),
         detail: value
             .get("detail")
             .filter(|v| !v.is_null())
@@ -356,10 +474,22 @@ pub(crate) fn parse_completion(
         raw: CompletionData {
             value: Arc::new(value.clone()),
             bytes: value.to_string().len(),
+            source: source.clone(),
         },
     })
 }
 /// LSP completion contexts: invoked, trigger character, incomplete refresh.
+/// LSP signature help contexts: invoked, typed a trigger, or the text changed
+/// while it's shown.
+pub fn signature_context(trigger: Option<&str>, showing: bool) -> Value {
+    match trigger {
+        Some(trigger) => {
+            json!({"triggerKind":2,"triggerCharacter":trigger,"isRetrigger":showing})
+        }
+        None if showing => json!({"triggerKind":3,"isRetrigger":true}),
+        None => json!({"triggerKind":1,"isRetrigger":false}),
+    }
+}
 pub fn completion_context(trigger: Option<&str>, incomplete: bool) -> Value {
     if incomplete {
         json!({"triggerKind":3})
@@ -378,7 +508,9 @@ mod tests {
         let source = TextBuffer::from("🙂foo");
         let value = json!({"label":"food","textEdit":{"insert":{"start":{"line":0,"character":2},"end":{"line":0,"character":4}},"replace":{"start":{"line":0,"character":2},"end":{"line":0,"character":5}},"newText":"food"}});
         let item = parse_completion(&value, &source, 6, Encoding::Utf16).unwrap();
-        assert_eq!(item.edit.primary.range, 4..7);
+        // Enter inserts; Tab replaces to the end of the word.
+        assert_eq!(item.edit.primary.range, 4..6);
+        assert_eq!(item.replace_end, 7);
         let mut invalid = value.clone();
         invalid["additionalTextEdits"] = json!([{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":4}},"newText":"x"}]);
         assert!(parse_completion(&invalid, &source, 6, Encoding::Utf16).is_err());

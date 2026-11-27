@@ -1,12 +1,14 @@
 """Language servers: a Rust file in a Cargo project gets rust-analyzer. The
 status bar shows the server and the file's errors; Go to Definition opens the
-definition in another file; hovering a name shows its documentation; typing
-offers completions, and Enter accepts one. Needs rust-analyzer installed."""
+definition in another file, as does Ctrl+click on a use, while Ctrl+click on a
+declaration lists its usages; hovering a name shows its documentation; typing
+offers completions, and Enter accepts one (with its import); typing a call
+shows its parameters. Needs rust-analyzer installed."""
 import shutil
 import tempfile
 import time
 from pathlib import Path
-from bed import Bed
+from bed import MODIFIERS, Bed
 
 if not shutil.which("rust-analyzer") and not (Path.home() / ".cargo/bin/rust-analyzer").exists():
     print("skipped: rust-analyzer isn't installed")
@@ -54,6 +56,14 @@ def settled(bed, seconds=2.0):
     raise AssertionError("never: rust-analyzer settles")
 
 
+def ctrl_click(bed, at):
+    """Click at (x, y) with Ctrl (Cmd on a Mac) held."""
+    x, y = at
+    held = MODIFIERS["Primary"]
+    bed.input({"key_down": held}, {"move": {"x": x, "y": y}}, {"wait": 2},
+              {"press": "Left"}, {"release": "Left"}, {"key_up": held})
+
+
 def row(bed, name):
     return min(bed.find_all(name), key=lambda widget: widget["rect"][0])
 
@@ -63,9 +73,10 @@ with tempfile.TemporaryDirectory() as folder:
     (root / "Cargo.toml").write_text('[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n')
     (root / "src").mkdir()
     (root / "src" / "main.rs").write_text(MAIN)
-    (root / "src" / "other.rs").write_text("pub fn helper() {}\n")
+    (root / "src" / "other.rs").write_text("pub fn helper() {}\n\npub fn takes(count: u32, name: &str) {}\n")
 
-    with Bed(folder) as bed:
+    # Saving would have rust-analyzer build the project.
+    with Bed(folder, settings={"editor.autosave": False}) as bed:
         until(bed, lambda: bed.exists("src"), "the root is listed")
         bed.click(row(bed, "src"))
         until(bed, lambda: bed.exists("main.rs"), "src opens")
@@ -108,4 +119,42 @@ with tempfile.TemporaryDirectory() as folder:
         bed.key("Enter")
         until(bed, lambda: (editor(bed).get("value") or "").count("other::helper()") == 2,
               "the completion is inserted")
+
+        # Ctrl+click on a use of `helper` (line 4) goes to its definition.
+        x0, y0, x1, y1 = editor(bed)["rect"]
+        ctrl_click(bed, (x0 + 8 + 14 * cell, y0 + 6 + 3.5 * line))
+        until(bed, lambda: (editor(bed).get("value") or "").startswith("pub fn helper"),
+              "Ctrl+click on a use opens the definition", seconds=30)
+        # Ctrl+click on the declaration lists where it's used: twice now.
+        x0, y0, x1, y1 = editor(bed)["rect"]
+        ctrl_click(bed, (x0 + 8 + 9.5 * cell, y0 + 6 + 0.5 * line))
+        until(bed, lambda: bed.exists(contains="2 usages"), "Ctrl+click on a declaration lists its usages",
+              seconds=30)
+        bed.screenshot("language-servers-usages")
+        bed.key("Escape")
+
+        # Back in main.rs: a call's parameters show as it's typed.
+        bed.click(max(bed.find_all("main.rs"), key=lambda widget: widget["rect"][0]))
+        until(bed, lambda: editor(bed)["focused"], "main.rs is focused again")
+        x0, y0, x1, y1 = editor(bed)["rect"]
+        bed.click((x1 - 20, y0 + 6 + 3.5 * line))
+        bed.key("Enter")
+        bed.type("other::takes")
+        bed.type("(")
+        until(bed, lambda: bed.exists(contains="takes(count: u32"), "the parameters show after (", seconds=20)
+        bed.screenshot("language-servers-parameters")
+        bed.type("1, ")
+        assert bed.exists(contains="takes(count: u32"), "they stay as the arguments are typed"
+        bed.key("Escape")
+        until(bed, lambda: not bed.exists(contains="takes(count: u32"), "Escape closes them")
+
+        # A name from elsewhere comes with its import.
+        bed.key("End")
+        bed.key("Enter")
+        bed.type("HashMa")
+        until(bed, lambda: bed.exists("HashMap"), "HashMap is offered", seconds=20)
+        bed.key("Enter")
+        until(bed, lambda: "use std::collections::HashMap;" in (editor(bed).get("value") or ""),
+              "accepting it imports it", seconds=20)
+        bed.screenshot("language-servers-import")
         assert not bed.status()["errors"], bed.status()["errors"]

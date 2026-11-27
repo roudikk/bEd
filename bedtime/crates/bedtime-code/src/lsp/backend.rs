@@ -221,6 +221,7 @@ struct Capabilities {
     hover: bool,
     completion: bool,
     resolve: bool,
+    signature_help: bool,
     code_action: bool,
     code_action_resolve: bool,
     rename: bool,
@@ -253,6 +254,8 @@ enum Pending {
         kind: QueryKind,
         byte: usize,
         item: Option<Value>,
+        /// The text it's about: positions in the answer are in it.
+        source: TextBuffer,
     },
     Ask {
         origin: RequestOrigin,
@@ -334,7 +337,8 @@ impl ServerWorker {
                 "workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
                 "textDocument":{"synchronization":{"didSave":true,"dynamicRegistration":false},"definition":{"linkSupport":true},
                     "hover":{"contentFormat":["markdown","plaintext"]},
-                    "completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"],"insertReplaceSupport":true,"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}}},"publishDiagnostics":{"versionSupport":true},
+                    "completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"],"insertReplaceSupport":true,"labelDetailsSupport":true,"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}}},
+                    "signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["markdown","plaintext"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"publishDiagnostics":{"versionSupport":true},"diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},
                     "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}},"resolveSupport":{"properties":["edit"]},"dataSupport":true,"disabledSupport":true},
                     "rename":{"prepareSupport":false},"references":{},"formatting":{}}}
         }), Pending::Initialize)?;
@@ -550,6 +554,7 @@ impl Runtime {
                             QueryKind::Hover => self.capabilities.hover,
                             QueryKind::Completion => self.capabilities.completion,
                             QueryKind::Resolve => self.capabilities.resolve,
+                            QueryKind::Signature => self.capabilities.signature_help,
                         }
                     {
                         return Err(
@@ -572,6 +577,7 @@ impl Runtime {
                         .position(&doc.update.text, byte)?;
                     let mut params =
                         json!({"textDocument":{"uri":doc.update.uri.as_str()},"position":position});
+                    let mut source = doc.update.text.clone();
                     let (method, item) = match query {
                         LanguageQuery::Hover { .. } => ("textDocument/hover", None),
                         LanguageQuery::Completion { context, .. } => {
@@ -580,7 +586,13 @@ impl Runtime {
                         }
                         LanguageQuery::Resolve { item, .. } => {
                             params = (*item.value).clone();
+                            // Its ranges are in the text it was offered for.
+                            source = item.source.clone();
                             ("completionItem/resolve", Some((*item.value).clone()))
+                        }
+                        LanguageQuery::Signature { context, .. } => {
+                            params["context"] = context;
+                            ("textDocument/signatureHelp", None)
                         }
                     };
                     self.request(
@@ -591,6 +603,7 @@ impl Runtime {
                             kind,
                             byte,
                             item,
+                            source,
                         },
                     )
                 })();
@@ -901,8 +914,16 @@ impl Runtime {
             .requests
             .iter()
             .filter_map(|(id, r)| {
-                matches!(r.kind,Pending::Definition(origin) | Pending::LanguageQuery { origin, .. } if origin.document == document)
-                    .then_some(*id)
+                let cancelled = match &r.kind {
+                    Pending::Definition(origin) => origin.document == document,
+                    // Completions are answered about the text they asked
+                    // about, and filtered as the typing goes on.
+                    Pending::LanguageQuery { origin, kind, .. } => {
+                        origin.document == document && !kind.outlives_edits()
+                    }
+                    _ => false,
+                };
+                cancelled.then_some(*id)
             })
             .collect();
         for id in ids {
@@ -1055,6 +1076,22 @@ impl Runtime {
                 self.activity.value.supports_hover = self.capabilities.hover;
                 self.activity.value.supports_completion = self.capabilities.completion;
                 self.activity.value.supports_completion_resolve = self.capabilities.resolve;
+                self.activity.value.supports_signature_help = self.capabilities.signature_help;
+                let characters = |key: &str| -> Vec<String> {
+                    result["capabilities"]["signatureHelpProvider"][key]
+                        .as_array()
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .take(64)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                self.activity.value.signature_triggers = characters("triggerCharacters");
+                self.activity.value.signature_retriggers = characters("retriggerCharacters");
                 self.activity.value.completion_triggers =
                     result["capabilities"]["completionProvider"]["triggerCharacters"]
                         .as_array()
@@ -1148,24 +1185,28 @@ impl Runtime {
                 kind,
                 byte,
                 item,
+                source,
             } => {
                 let parsed = result.and_then(|value| {
                     let doc = self
                         .documents
                         .get(&origin.document)
                         .ok_or("LSP document is detached")?;
-                    if doc.update.revision != origin.revision {
+                    if doc.update.revision != origin.revision && !kind.outlives_edits() {
                         return Err("Language request is stale".into());
                     }
                     match kind {
                         QueryKind::Hover => Ok(Intelligence::Hover(parse_hover(
                             value,
-                            &doc.update.text,
+                            &source,
                             self.capabilities.encoding,
                         )?)),
+                        QueryKind::Signature => Ok(Intelligence::Signature(
+                            parse_signature_help(value, self.capabilities.encoding)?,
+                        )),
                         QueryKind::Completion => Ok(Intelligence::Completion(parse_completions(
                             value,
-                            &doc.update.text,
+                            &source,
                             byte,
                             self.capabilities.encoding,
                         )?)),
@@ -1177,7 +1218,7 @@ impl Runtime {
                             }
                             Ok(Intelligence::Resolved(parse_completion(
                                 &merged,
-                                &doc.update.text,
+                                &source,
                                 byte,
                                 self.capabilities.encoding,
                             )?))
@@ -1526,6 +1567,7 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
         resolve: c
             .get("completionProvider")
             .is_some_and(|v| v["resolveProvider"] == true),
+        signature_help: c.get("signatureHelpProvider").is_some_and(Value::is_object),
         code_action: c
             .get("codeActionProvider")
             .is_some_and(|v| v == true || v.is_object()),

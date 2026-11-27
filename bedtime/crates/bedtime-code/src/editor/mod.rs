@@ -278,10 +278,10 @@ pub struct EditorOutput {
     pub definition_clicked: Option<usize>,
     /// Ctrl-Space.
     pub completion_requested: bool,
-    /// The text before the caret changed under an open menu (Backspace).
-    pub completion_refresh: bool,
     /// The menu entry accepted (Enter, Tab, click).
     pub completion_accepted: Option<usize>,
+    /// It was accepted with Tab: it replaces the rest of the word.
+    pub completion_replaces: bool,
     pub completion_rect: Option<egui::Rect>,
     /// Escape closed the menu (or a snippet).
     pub completion_dismissed: bool,
@@ -2182,7 +2182,6 @@ impl EditorView {
             ui,
             id,
             caret_rect,
-            snapshot.revision,
             scroll.inner.has_focus(),
         );
         Ok(EditorOutput {
@@ -2192,8 +2191,8 @@ impl EditorView {
             hovered_text,
             definition_clicked,
             completion_requested: self.assistance.requested,
-            completion_refresh: self.assistance.refresh,
             completion_accepted: self.assistance.accepted,
+            completion_replaces: self.assistance.replaces,
             completion_rect: self.assistance.popup_rect,
             completion_dismissed: self.assistance.dismissed,
             typed: self.assistance.typed.take(),
@@ -2792,6 +2791,13 @@ fn word_boundary(text: &TextBuffer, from: usize, forward: bool) -> usize {
             edge
         }
     } else {
+        // Only indentation before the caret: to the end of the line above
+        // (the indentation and the line break), not into its last word, as
+        // IntelliJ does.
+        let row = text.line_of(from);
+        if row > 0 && text.leading_whitespace_end(row, from) >= from {
+            return text.line_range(row - 1).end;
+        }
         let edge = run_boundary(text, from, 0, false);
         if edge == 0 {
             0
