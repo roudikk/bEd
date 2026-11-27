@@ -129,7 +129,7 @@ impl ContextImpl {
 
     fn request_repaint_after(
         &mut self,
-        mut delay: Duration,
+        delay: Duration,
         viewport_id: ViewportId,
         cause: RepaintCause,
     ) {
@@ -146,10 +146,9 @@ impl ContextImpl {
             // Hovering a tooltip is a good example of a case where we want to repaint after a delay.
         }
 
-        if let Ok(predicted_frame_time) = Duration::try_from_secs_f32(viewport.input.predicted_dt) {
-            // Make it less likely we over-shoot the target:
-            delay = delay.saturating_sub(predicted_frame_time);
-        }
+        // bEd: no subtracting a predicted frame time (as egui 0.37, #8595).
+        // bevy_egui leaves it at 1/60 s, so every delayed repaint (the caret's
+        // blink) woke a frame early, then drew at vsync up to its deadline.
 
         viewport.repaint.causes.push(cause);
 
@@ -1939,6 +1938,23 @@ impl Context {
     #[must_use]
     pub fn has_requested_repaint_for(&self, viewport_id: &ViewportId) -> bool {
         self.read(|ctx| ctx.has_requested_repaint(viewport_id))
+    }
+
+    /// How soon the given viewport wants its next pass: `Duration::ZERO` for
+    /// at once, `Duration::MAX` for not until there's input. What
+    /// `FullOutput`'s `repaint_delay` says, for integrations that don't keep
+    /// it (bevy_egui turns any request into an immediate redraw).
+    #[must_use]
+    pub fn repaint_delay_for(&self, viewport_id: &ViewportId) -> Duration {
+        self.read(|ctx| {
+            ctx.viewports.get(viewport_id).map_or(Duration::MAX, |viewport| {
+                if 0 < viewport.repaint.outstanding {
+                    Duration::ZERO
+                } else {
+                    viewport.repaint.repaint_delay
+                }
+            })
+        })
     }
 
     /// Why are we repainting?

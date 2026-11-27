@@ -56,20 +56,14 @@ pub use bedtime_document::{
     TextBuffer,
 };
 
-#[path = "documents/autosave.rs"]
 mod autosave;
-#[path = "documents/siblings.rs"]
 mod siblings;
-#[path = "documents/store.rs"]
 mod store;
 #[cfg(feature = "persistence")]
-#[path = "documents/store_source.rs"]
 mod store_source;
 #[cfg(test)]
-#[path = "documents/tests.rs"]
 pub(crate) mod tests;
 #[cfg(feature = "persistence")]
-#[path = "documents/unsaved.rs"]
 pub(crate) mod unsaved;
 #[cfg(feature = "persistence")]
 pub use store_source::StoreSource;
@@ -491,14 +485,12 @@ impl BedtimeRef {
     }
 
     pub fn document_has_drafts(&self, id: DocumentId) -> bool {
+        // The document's own list of holders: cheap, where a query built
+        // per call cost every caller (dozens a frame) an archetype scan.
         let world = &self.world;
-        let Some(mut query) = world.try_query_filtered::<&DocumentReference, With<DocumentDraft>>()
-        else {
-            return false;
-        };
-        query
-            .iter(world)
-            .any(|reference| reference.document() == id)
+        world
+            .get::<DocumentReferences>(id.0)
+            .is_some_and(|holders| holders.0.iter().any(|holder| world.get::<DocumentDraft>(*holder).is_some()))
     }
 
     /// Whether a panel (or other holder) shows unsaved work: its document is

@@ -144,7 +144,15 @@ impl Plugin for EffectsPlugin {
                 .after(EguiPreUpdateSet::ProcessInput)
                 .before(UiSystems::Draw),
         )
-        .add_systems(Update, pace_frames.run_if(resource_changed::<Effects>));
+        .add_systems(
+            Update,
+            pace_frames.run_if(
+                |effects: Res<Effects>,
+                 pacing: Option<Res<bedtime::automation::ScriptPacing>>| {
+                    effects.is_changed() || pacing.is_some_and(|pacing| pacing.is_changed())
+                },
+            ),
+        );
         // Headless apps (tests) have no renderer.
         if app.get_sub_app(RenderApp).is_none() {
             return;
@@ -174,10 +182,17 @@ impl Plugin for EffectsPlugin {
 
 /// The effects animate on their own, so with them on bEd updates every frame;
 /// off, only on input and requested repaints. A script driving bEd counts
-/// frames and asks between inputs, so then too it updates every frame.
-fn pace_frames(effects: Res<Effects>, mut commands: Commands, mut scripted: Local<Option<bool>>) {
-    let scripted =
-        *scripted.get_or_insert_with(|| bedtime::automation::AutomationPlugin::from_env().active());
+/// frames and asks between inputs, so then too it updates every frame,
+/// until it asks to see bEd paced as for a person (`ScriptPacing`).
+fn pace_frames(
+    effects: Res<Effects>,
+    pacing: Option<Res<bedtime::automation::ScriptPacing>>,
+    mut commands: Commands,
+    mut scripted: Local<Option<bool>>,
+) {
+    let scripted = *scripted
+        .get_or_insert_with(|| bedtime::automation::AutomationPlugin::from_env().active())
+        && pacing.is_none_or(|pacing| pacing.continuous);
     commands.insert_resource(if effects.enabled || scripted {
         WinitSettings::game()
     } else {

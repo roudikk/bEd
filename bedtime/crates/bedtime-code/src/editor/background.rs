@@ -20,14 +20,23 @@ impl<T: Send + 'static> Job<T> {
         let flag = cancel.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        let run = move || {
             if let Some(value) = work(&flag)
                 && !flag.load(Ordering::Relaxed)
             {
                 let _ = sender.send(value);
             }
             ctx.request_repaint();
-        });
+        };
+        // Bevy's compute threads, already running: a job per keystroke (wrap,
+        // search, diff) used to start an OS thread each. A thread of its own
+        // only where there's no pool (tests).
+        match bevy::tasks::AsyncComputeTaskPool::try_get() {
+            Some(pool) => pool.spawn(async move { run() }).detach(),
+            None => {
+                std::thread::spawn(run);
+            }
+        }
         Self {
             cancel,
             receiver: Mutex::new(receiver),

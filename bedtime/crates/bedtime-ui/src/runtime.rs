@@ -292,15 +292,22 @@ pub(crate) fn draw(world: &mut World) {
             || ctx.any_popup_open()
             || ctx.memory(|m| m.top_modal_layer().is_some()),
     };
-    let meshes = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
-    let (vertices, indices) = meshes.iter().fold((0, 0), |(v, i), p| {
-        if let egui::epaint::Primitive::Mesh(m) = &p.primitive {
-            (v + m.vertices.len(), i + m.indices.len())
-        } else {
-            (v, i)
-        }
-    });
-    let frames = world.get::<UiDiagnostics>(surface).unwrap().frames + 1;
+    let previous = world.get::<UiDiagnostics>(surface).unwrap();
+    let frames = previous.frames + 1;
+    // bevy_egui tessellates the frame to draw it; doing it here too, only to
+    // count, is a whole second pass: only while something shows the counts.
+    let (vertices, indices) = if world.contains_resource::<crate::MeasureUiMesh>() {
+        let meshes = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
+        meshes.iter().fold((0, 0), |(v, i), p| {
+            if let egui::epaint::Primitive::Mesh(m) = &p.primitive {
+                (v + m.vertices.len(), i + m.indices.len())
+            } else {
+                (v, i)
+            }
+        })
+    } else {
+        (previous.vertices, previous.indices)
+    };
     let icons = runtime.icons.lock().unwrap();
     world.entity_mut(surface).insert((
         capture,

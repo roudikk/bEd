@@ -211,7 +211,7 @@ pub(crate) struct Transport {
     output: ChildStdout,
     error: ChildStderr,
     wake: UnixStream,
-    received: Vec<u8>,
+    received: Inbox,
     writes: VecDeque<Vec<u8>>,
     written: usize,
     queued: usize,
@@ -251,7 +251,7 @@ impl Transport {
             output,
             error,
             wake,
-            received: Vec::new(),
+            received: Inbox::default(),
             writes: VecDeque::new(),
             written: 0,
             queued: 0,
@@ -491,7 +491,7 @@ pub(crate) struct Transport {
     input: Option<std::sync::mpsc::Sender<Vec<u8>>>,
     /// Frames handed to the writer thread and not yet confirmed.
     in_flight: usize,
-    received: Vec<u8>,
+    received: Inbox,
     writes: VecDeque<Vec<u8>>,
     queued: usize,
     pub stderr: VecDeque<u8>,
@@ -613,7 +613,7 @@ impl Transport {
             signals,
             input: Some(input),
             in_flight: 0,
-            received: Vec::new(),
+            received: Inbox::default(),
             writes: VecDeque::new(),
             queued: 0,
             stderr: VecDeque::new(),
@@ -664,7 +664,7 @@ impl Transport {
     }
     pub fn pump(&mut self, timeout: Duration) -> Result<Vec<Value>, String> {
         let mut messages = Vec::new();
-        let decode_into = |received: &mut Vec<u8>, messages: &mut Vec<Value>| {
+        let decode_into = |received: &mut Inbox, messages: &mut Vec<Value>| {
             while messages.len() < 64 {
                 let Some(value) = decode(received)? else {
                     break;
@@ -732,7 +732,44 @@ impl Drop for Transport {
         let _ = self.child.wait();
     }
 }
-fn decode(bytes: &mut Vec<u8>) -> Result<Option<Value>, String> {
+/// Bytes read from the server and not yet decoded. Messages are taken from
+/// the front by moving an offset; the buffer is compacted once it's mostly
+/// taken, not after every message (a burst of thousands of small messages
+/// moved the whole buffer once per message).
+#[derive(Default)]
+struct Inbox {
+    bytes: Vec<u8>,
+    start: usize,
+}
+
+impl Inbox {
+    fn extend_from_slice(&mut self, more: &[u8]) {
+        if self.start > 0 && self.start * 2 >= self.bytes.len() {
+            self.bytes.drain(..self.start);
+            self.start = 0;
+        }
+        self.bytes.extend_from_slice(more);
+    }
+
+    fn len(&self) -> usize {
+        self.bytes.len() - self.start
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+impl From<Vec<u8>> for Inbox {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self { bytes, start: 0 }
+    }
+}
+
+fn decode(inbox: &mut Inbox) -> Result<Option<Value>, String> {
+    let bytes = &inbox.bytes[inbox.start..];
     let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") else {
         if bytes.len() > MAX_HEADER {
             return Err("LSP header exceeds 64 KiB".into());
@@ -781,7 +818,11 @@ fn decode(bytes: &mut Vec<u8>) -> Result<Option<Value>, String> {
     trace("<-", &bytes[end + 4..end + 4 + length]);
     let value: Value = serde_json::from_slice(&bytes[end + 4..end + 4 + length])
         .map_err(|e| format!("Invalid LSP JSON: {e}"))?;
-    bytes.drain(..end + 4 + length);
+    inbox.start += end + 4 + length;
+    if inbox.start == inbox.bytes.len() {
+        inbox.bytes.clear();
+        inbox.start = 0;
+    }
     let envelope = |v: &Value| v.is_object() && v["jsonrpc"] == "2.0";
     if !envelope(&value)
         && !value.as_array().is_some_and(|items| {
@@ -823,7 +864,7 @@ mod tests {
         ]
         .concat();
         for split in 0..frame.len() {
-            let mut bytes = frame[..split].to_vec();
+            let mut bytes = Inbox::from(frame[..split].to_vec());
             assert!(decode(&mut bytes).unwrap().is_none());
             bytes.extend_from_slice(&frame[split..]);
             assert_eq!(decode(&mut bytes).unwrap().unwrap()["method"], "x");
@@ -834,7 +875,7 @@ mod tests {
             "Content-Length: 16777217",
             "Content-Length: 1\r\nContent-Length: 1",
         ] {
-            assert!(decode(&mut format!("{header}\r\n\r\n").into_bytes()).is_err());
+            assert!(decode(&mut Inbox::from(format!("{header}\r\n\r\n").into_bytes())).is_err());
         }
     }
 }

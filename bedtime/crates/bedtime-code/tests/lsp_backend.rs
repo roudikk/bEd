@@ -86,7 +86,7 @@ impl Fixture {
                 ],
                 ..Default::default()
             },
-        })
+        }, Default::default())
         .unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
@@ -435,7 +435,7 @@ fn real_rust_analyzer_reports_saved_associated_item_errors() {
             environment: [("CARGO_NET_OFFLINE".into(), "true".into())].into(),
             ..Default::default()
         },
-    })
+    }, Default::default())
     .unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
@@ -526,7 +526,7 @@ fn real_rust_analyzer_definition_and_unsaved_diagnostics() {
     let (handle, worker) = ServerHandle::prepare(Launch {
         root: root.clone(),
         config,
-    })
+    }, Default::default())
     .unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();

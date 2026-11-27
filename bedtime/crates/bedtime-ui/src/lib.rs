@@ -82,16 +82,57 @@ fn install_waker(proxy: Option<Res<bevy::winit::EventLoopProxyWrapper>>, mut com
     }
 }
 
+/// How long after the last input the rainbow keeps moving, in seconds.
+const RAINBOW_ACTIVE: f64 = 2.0;
+
+/// The rainbow's own time: it runs only while the window is in use, so it
+/// picks up where it stopped. Advanced once a pass, however many inks ask;
+/// while running, the window is drawn again 20 times a second.
+fn rainbow_clock(ctx: &egui::Context) -> f32 {
+    #[derive(Clone, Copy, Default)]
+    struct Clock {
+        value: f64,
+        at: f64,
+        pass: u64,
+        input: f64,
+    }
+    let id = egui::Id::new("bedtime.rainbow_clock");
+    let pass = ctx.cumulative_pass_nr();
+    let (now, active) = ctx.input(|i| {
+        let active = i.focused && (!i.events.is_empty() || i.pointer.is_moving());
+        (i.time, active)
+    });
+    let mut clock = ctx.data(|data| data.get_temp::<Clock>(id)).unwrap_or(Clock {
+        at: now,
+        input: now,
+        ..Default::default()
+    });
+    if clock.pass != pass {
+        if active {
+            clock.input = now;
+        }
+        let running = now - clock.input < RAINBOW_ACTIVE;
+        if running {
+            clock.value += (now - clock.at).clamp(0.0, 0.1);
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        clock.at = now;
+        clock.pass = pass;
+        ctx.data_mut(|data| data.insert_temp(id, clock));
+    }
+    clock.value as f32
+}
+
 /// bEd's selected text/caret cycle: three sine waves, 120 degrees apart.
-/// Repaint only while a consumer is visible; reduced motion, or the rainbow
+/// It moves while someone's using the window (input in the last
+/// `RAINBOW_ACTIVE` seconds) and keeps its colour when they stop: an idle
+/// window isn't redrawn just to turn it. Reduced motion, or the rainbow
 /// turned off, uses the theme accent.
 pub fn rainbow_ink(ui: &egui::Ui, motion: MotionPolicy) -> egui::Color32 {
     if !motion.enabled || !motion.rainbow {
         return ui.visuals().selection.stroke.color;
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(16));
-    let t = ui.input(|i| i.time) as f32 * 2.0;
+    let t = rainbow_clock(ui.ctx()) * 2.0;
     theme::color([
         t.sin() * 0.5 + 0.5,
         (t + 2.0944).sin() * 0.5 + 0.5,
@@ -197,6 +238,12 @@ pub struct UiCapture {
     /// A popup or modal was active during this frame, including its closing key.
     pub modal: bool,
 }
+
+/// Present while something shows [`UiDiagnostics::vertices`] and `indices`:
+/// counting them tessellates the frame a second time, so it's only done
+/// when asked.
+#[derive(Resource, Default)]
+pub struct MeasureUiMesh;
 
 #[derive(Component, Default, Clone, Debug)]
 pub struct UiDiagnostics {
@@ -724,6 +771,19 @@ impl Plugin for UiPlugin {
         #[cfg(feature = "system-fonts")]
         app.add_systems(PreUpdate, fonts::installed::poll.before(UiSystems::Draw));
     }
+}
+
+/// Draw again now: something a frame's systems changed (a language server's
+/// answer, an edit queued for the editor) should show without waiting for
+/// input. The UI draws first in a frame, so without this it'd show at the
+/// next input or caret blink. (A bare `RequestRedraw` isn't enough: pacing
+/// drops it when egui itself wants its next frame later.)
+pub fn repaint_now(world: &mut World) {
+    let mut contexts = world.query::<&mut bevy_egui::EguiContext>();
+    for mut context in contexts.iter_mut(world) {
+        context.get_mut().request_repaint();
+    }
+    world.write_message(bevy::window::RequestRedraw);
 }
 
 /// Create a surface root renderer. Nested components are ordinary function calls.

@@ -18,6 +18,76 @@ use bevy::{
     render::pipelined_rendering::PipelinedRenderingPlugin,
 };
 
+/// Update next when egui asks to be drawn, not sooner.
+///
+/// bevy_egui turns any repaint request into an immediate redraw, so a caret
+/// blinking every 250 ms (or a terminal polling every 50 ms) had bEd
+/// drawing every frame, a CPU core's worth in a debug build. Here a request
+/// for later becomes winit waking then (`UpdateMode::Reactive`'s `wait`),
+/// and an immediate one stays immediate. While the app updates continuously
+/// (effects on, a script driving it) there's nothing to pace. Raw device
+/// events (the mouse moving over other windows) don't wake it either: the
+/// window's own events do.
+fn wake_when_egui_asks(
+    mut contexts: Query<&mut bevy_egui::EguiContext>,
+    mut redraws: ResMut<Messages<bevy::window::RequestRedraw>>,
+    winit: Option<ResMut<bevy::winit::WinitSettings>>,
+    mut paced: Local<Option<(bevy::winit::WinitSettings, bevy::winit::WinitSettings)>>,
+    mut log_causes: Local<Option<bool>>,
+) {
+    use bevy::winit::{UpdateMode, WinitSettings};
+    use std::time::Duration;
+    let Some(mut winit) = winit else {
+        return;
+    };
+    if winit.focused_mode == UpdateMode::Continuous {
+        return;
+    }
+    // The app's own settings, unless they're the ones written here last.
+    let base = match &*paced {
+        Some((base, written)) if same(written, &winit) => base.clone(),
+        _ => winit.clone(),
+    };
+    let delay = contexts
+        .iter_mut()
+        .map(|mut context| context.get_mut().repaint_delay_for(&egui::ViewportId::ROOT))
+        .min()
+        .unwrap_or(Duration::MAX);
+    if delay > Duration::ZERO {
+        // Nothing wants drawing at once: what bevy_egui asked for was later.
+        redraws.clear();
+    } else if *log_causes.get_or_insert_with(|| std::env::var_os("BED_REPAINT_CAUSES").is_some()) {
+        // What keeps it drawing: `BED_REPAINT_CAUSES=1`.
+        for mut context in &mut contexts {
+            let causes = context.get_mut().repaint_causes();
+            if !causes.is_empty() {
+                info!("repaint asked for by {causes:?}");
+            }
+        }
+    }
+    let wake = |mode: UpdateMode| match mode {
+        UpdateMode::Reactive { wait, .. } => UpdateMode::Reactive {
+            wait: wait.min(delay),
+            react_to_device_events: false,
+            react_to_user_events: true,
+            react_to_window_events: true,
+        },
+        continuous => continuous,
+    };
+    let written = WinitSettings {
+        focused_mode: wake(base.focused_mode),
+        unfocused_mode: wake(base.unfocused_mode),
+    };
+    if !same(&winit, &written) {
+        *winit = written.clone();
+    }
+    *paced = Some((base, written));
+}
+
+fn same(a: &bevy::winit::WinitSettings, b: &bevy::winit::WinitSettings) -> bool {
+    a.focused_mode == b.focused_mode && a.unfocused_mode == b.unfocused_mode
+}
+
 /// Bevy's plugins without pipelined rendering.
 ///
 /// Pipelined rendering (Bevy's default) draws a frame while the next update
@@ -51,7 +121,10 @@ pub struct LowLatencyPlugin;
 
 impl Plugin for LowLatencyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(bevy_framepace::FramepacePlugin);
+        app.add_plugins(bevy_framepace::FramepacePlugin).add_systems(
+            PostUpdate,
+            wake_when_egui_asks.after(bevy_egui::EguiPostUpdateSet::ProcessOutput),
+        );
     }
 
     /// After every plugin has built and finished, so every schedule exists,

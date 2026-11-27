@@ -39,6 +39,17 @@ impl CaretAnimation {
         let elapsed = now - self.interacted;
         elapsed < 0.7 || (elapsed % 1.0) < 0.5
     }
+
+    /// Seconds until [`Self::blink_on`] next changes: the only time an idle
+    /// caret needs a frame.
+    pub(crate) fn until_blink(&self, now: f64) -> f64 {
+        let elapsed = now - self.interacted;
+        if elapsed < 0.7 {
+            return 0.7 - elapsed;
+        }
+        let phase = elapsed % 1.0;
+        if phase < 0.5 { 0.5 - phase } else { 1.0 - phase }
+    }
     pub(crate) fn paint(
         &mut self,
         ui: &egui::Ui,
@@ -123,8 +134,27 @@ impl CaretAnimation {
         if active {
             ui.ctx().request_repaint();
         } else {
+            // A few ms late rather than early: an early frame finds nothing
+            // changed and asks again.
+            let wait = self.until_blink(now) + 0.004;
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(250));
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idle_caret_wakes_only_when_it_turns_on_or_off() {
+        let caret = CaretAnimation::default();
+        for now in [0.0, 0.3, 0.69, 0.71, 1.2, 1.49, 1.51, 7.95] {
+            let wait = caret.until_blink(now);
+            assert!(wait > 0.0 && wait <= 0.7, "{now}: {wait}");
+            assert_eq!(caret.blink_on(now), caret.blink_on(now + wait - 0.001), "{now}");
+            assert_ne!(caret.blink_on(now), caret.blink_on(now + wait + 0.001), "{now}");
         }
     }
 }

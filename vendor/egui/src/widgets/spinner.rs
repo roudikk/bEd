@@ -37,7 +37,11 @@ impl Spinner {
     /// Paint the spinner in the given rectangle.
     pub fn paint_at(&self, ui: &Ui, rect: Rect) {
         if ui.is_rect_visible(rect) {
-            ui.request_repaint(); // because it is animated
+            // Animated at 12.5 frames a second, IntelliJ's progress icon's
+            // pace, without redrawing the whole window every frame (bEd's
+            // patch).
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(80));
 
             let color = self
                 .color

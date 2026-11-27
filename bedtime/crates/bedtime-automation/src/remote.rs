@@ -64,7 +64,8 @@ pub(crate) fn install(app: &mut App, port: u16) {
             .with_method_main("bedtime.ui", ui)
             .with_method_main("bedtime.screenshot", screenshot)
             .with_method_main("bedtime.invoke", invoke)
-            .with_method_main("bedtime.exit", exit),
+            .with_method_main("bedtime.exit", exit)
+            .with_method_main("bedtime.pace", pace),
     );
     app.add_plugins(RemoteHttpPlugin::default().with_port(port))
         // Scripts wait for this to change when they switch workspace.
@@ -443,6 +444,11 @@ fn invoke(In(request): In<Option<Value>>, world: &mut World) -> BrpResult {
             context: InvocationContext::Focused,
             source: None,
         });
+    Ok(Value::Null)
+}
+
+fn pace(_: In<Option<Value>>, world: &mut World) -> BrpResult {
+    world.insert_resource(crate::ScriptPacing { continuous: false });
     Ok(Value::Null)
 }
 

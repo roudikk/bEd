@@ -96,6 +96,23 @@ required. Dialogs keep their existing Area motion.
 exponential approach (`1 - 2^(-7t)`, scaled to end at 1), matching
 bedtime-ui's `ease`. Durations (`Style::scroll_animation`) are unchanged.
 
+## Repaint delay
+
+`Context::repaint_delay_for` returns how soon a viewport wants its next pass,
+as `FullOutput::viewport_output[..].repaint_delay` does. bevy_egui drops that
+output and redraws at once for any request, so a 250 ms caret blink drew every
+frame; bEd's `bedtime-ui` reads the delay after the pass and has winit wake it
+then instead.
+
+`Spinner` asks to be drawn again in 80 ms (12.5 frames a second, IntelliJ's
+progress icon's pace) rather than at once: a language server's progress spinner had the whole window redrawn
+every frame for as long as it indexed.
+
+`Context::request_repaint_after` no longer subtracts the predicted frame time
+from the delay (egui 0.37's #8595): every delayed repaint woke a frame early,
+the remaining delay then rounded to zero, and bEd's waker drew an extra
+immediate frame for each caret blink or spinner step.
+
 ## Verification and upgrades
 
 Custom text canvases can call the additive `Context::register_text_input(id)`.

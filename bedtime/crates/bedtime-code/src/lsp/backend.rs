@@ -63,20 +63,50 @@ pub struct ServerHandle {
     status: Arc<Mutex<ServerStatus>>,
     activity: Arc<Mutex<Arc<ServerActivity>>>,
 }
+/// The worker's side of the results queue: each result wakes the app, so
+/// it's drawn now (not at the caret's next blink). A full queue waits for the
+/// app to take some rather than failing the server.
+pub(crate) struct Events {
+    sender: mpsc::SyncSender<Event>,
+    waker: bedtime_ui::UiWaker,
+}
+
+impl Events {
+    fn send(&self, event: Event) -> Result<(), String> {
+        let result = match self.sender.try_send(event) {
+            Ok(()) => Ok(()),
+            Err(mpsc::TrySendError::Full(event)) => {
+                self.waker.wake();
+                self.sender
+                    .send(event)
+                    .map_err(|_| "Language server result queue is closed".to_owned())
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                Err("Language server result queue is closed".to_owned())
+            }
+        };
+        self.waker.wake();
+        result
+    }
+}
+
 pub struct ServerWorker {
     launch: Launch,
     commands: mpsc::Receiver<Admitted>,
-    events: mpsc::SyncSender<Event>,
+    events: Events,
     wake: transport::Wake,
     status: Arc<Mutex<ServerStatus>>,
     activity: Arc<Mutex<Arc<ServerActivity>>>,
 }
 impl ServerHandle {
     /// Prepares channels only. The managed worker performs launch and all I/O.
-    pub fn prepare(launch: Launch) -> Result<(Self, ServerWorker), String> {
+    pub fn prepare(
+        launch: Launch,
+        waker: bedtime_ui::UiWaker,
+    ) -> Result<(Self, ServerWorker), String> {
         launch.config.validate()?;
         let (sender, commands) = mpsc::sync_channel(64);
-        let (events, receiver) = mpsc::sync_channel(64);
+        let (events, receiver) = mpsc::sync_channel(256);
         let (wake, worker_wake) = transport::wake_pair().map_err(|e| e.to_string())?;
         let status = Arc::new(Mutex::new(ServerStatus::Starting));
         let activity = Arc::new(Mutex::new(Arc::new(ServerActivity::default())));
@@ -93,7 +123,10 @@ impl ServerHandle {
             ServerWorker {
                 launch,
                 commands,
-                events,
+                events: Events {
+                    sender: events,
+                    waker,
+                },
                 wake: worker_wake,
                 status,
                 activity,
@@ -234,6 +267,8 @@ struct Runtime {
     shutdown_answered: bool,
     activity: crate::lsp::activity::Activity,
     stderr_revision: u64,
+    /// When the server's log was last copied out (`publish_activity`).
+    stderr_copied: Option<Instant>,
     observed_at: Instant,
 }
 impl ServerWorker {
@@ -268,6 +303,7 @@ impl ServerWorker {
             shutdown_answered: false,
             activity: Default::default(),
             stderr_revision: 0,
+            stderr_copied: None,
             observed_at: Instant::now(),
         };
         runtime.activity.value.process_id = Some(runtime.io.process_id());
@@ -361,7 +397,12 @@ impl Runtime {
             value.pending_requests = self.requests.len();
             self.activity.dirty = true;
         }
-        if self.stderr_revision != self.io.stderr_revision {
+        // Its log, copied at most once a second: a chatty server writes it
+        // constantly, and nobody reads it that often.
+        if self.stderr_revision != self.io.stderr_revision
+            && self.stderr_copied.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            self.stderr_copied = Some(Instant::now());
             value.stderr =
                 String::from_utf8_lossy(&self.io.stderr.iter().copied().collect::<Vec<_>>())
                     .into_owned()
@@ -407,15 +448,13 @@ impl Runtime {
         );
         Ok(())
     }
-    fn publish(events: &mpsc::SyncSender<Event>, event: Event) -> Result<(), String> {
-        events
-            .try_send(event)
-            .map_err(|_| "Language server result queue is full or closed".into())
+    fn publish(events: &Events, event: Event) -> Result<(), String> {
+        events.send(event)
     }
     fn command(
         &mut self,
         command: Command,
-        events: &mpsc::SyncSender<Event>,
+        events: &Events,
     ) -> Result<(), String> {
         match command {
             Command::Cancel { panel, kind } => {
@@ -717,7 +756,7 @@ impl Runtime {
     fn cancel_document(
         &mut self,
         document: DocumentKey,
-        events: &mpsc::SyncSender<Event>,
+        events: &Events,
     ) -> Result<(), String> {
         let ids: Vec<_> = self
             .requests
@@ -746,7 +785,7 @@ impl Runtime {
         &mut self,
         message: Value,
         launch: &Launch,
-        events: &mpsc::SyncSender<Event>,
+        events: &Events,
     ) -> Result<(), String> {
         if let Value::Array(messages) = message {
             for message in messages {
@@ -754,8 +793,10 @@ impl Runtime {
             }
             return Ok(());
         }
+        // Kept, not published on its own: a chatty server (kotlin-lsp sends
+        // thousands of import-log lines) would have the whole activity cloned
+        // for every one. Whatever a message changes marks it dirty itself.
         self.activity.value.last_activity = Some(Instant::now());
-        self.activity.dirty = true;
         if let Some(method) = message.get("method") {
             let method = method.as_str().ok_or("Invalid LSP method")?;
             if let Some(id) = message.get("id") {
@@ -1108,7 +1149,7 @@ impl Runtime {
     fn diagnostics(
         &mut self,
         params: &Value,
-        events: &mpsc::SyncSender<Event>,
+        events: &Events,
     ) -> Result<(), String> {
         let uri = FileUri::parse(params["uri"].as_str().ok_or("Diagnostic URI missing")?)?;
         let Some(doc) = self.documents.values().find(|doc| doc.update.uri == uri) else {
@@ -1179,7 +1220,7 @@ impl Runtime {
         }
         result
     }
-    fn expire(&mut self, events: &mpsc::SyncSender<Event>) -> Result<(), String> {
+    fn expire(&mut self, events: &Events) -> Result<(), String> {
         let ids: Vec<_> = self
             .requests
             .iter()
@@ -1228,7 +1269,7 @@ impl Runtime {
         }
         Ok(())
     }
-    fn shutdown(&mut self, launch: &Launch, events: &mpsc::SyncSender<Event>) {
+    fn shutdown(&mut self, launch: &Launch, events: &Events) {
         self.requests.clear();
         if self.ready
             && self

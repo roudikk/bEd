@@ -325,14 +325,45 @@ pub fn highlighted_with(
 /// ignoring case and the query's spaces, with a score: higher for matches at
 /// the start, after separators and in runs. `None` if it doesn't match.
 pub fn fuzzy(label: &str, query: &str) -> Option<(i32, Vec<usize>)> {
-    let query: Vec<char> = query
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if query.is_empty() {
-        return Some((0, Vec::new()));
+    FuzzyQuery::new(query).score(label)
+}
+
+/// A query made ready once, to match many labels against (a picker filters
+/// thousands each keystroke).
+pub struct FuzzyQuery(Vec<char>);
+
+impl FuzzyQuery {
+    pub fn new(query: &str) -> Self {
+        Self(
+            query
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect(),
+        )
     }
+
+    /// [`fuzzy`]'s score and matched character indices for `label`.
+    pub fn score(&self, label: &str) -> Option<(i32, Vec<usize>)> {
+        let query = &self.0;
+        if query.is_empty() {
+            return Some((0, Vec::new()));
+        }
+        // Most labels don't match: find out before allocating anything.
+        let mut wanted = 0;
+        for c in label.chars() {
+            if wanted < query.len() && c.to_lowercase().eq(std::iter::once(query[wanted])) {
+                wanted += 1;
+            }
+        }
+        if wanted < query.len() {
+            return None;
+        }
+        score_chars(label, query)
+    }
+}
+
+fn score_chars(label: &str, query: &[char]) -> Option<(i32, Vec<usize>)> {
     let chars: Vec<char> = label.chars().collect();
     let mut matched = Vec::with_capacity(query.len());
     let mut score = 0;

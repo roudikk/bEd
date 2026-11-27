@@ -89,25 +89,41 @@ fn poll(world: &mut World) {
     poll_menus(world);
 }
 
-// Global application menus survive an empty workbench. Panel-owned roots
-// contribute only in their panel context; competing roots are errors.
-fn requested_menu(world: &mut World) -> Result<MenuSnapshot, String> {
+/// The one menu bar selected for the native menu, if any; more than one, or
+/// one that isn't a `MenuBar`, is an error.
+fn selected_root(world: &mut World) -> Result<Option<Entity>, String> {
     let roots: Vec<_> = world
         .query_filtered::<Entity, With<NativeMenuBar>>()
         .iter(world)
         .collect();
     match roots.as_slice() {
-        [] => Ok(MenuSnapshot::default()),
-        [root] if world.get::<MenuBar>(*root).is_some() => world
-            .bedtime()
-            .menus()
-            .snapshot(*root, InvocationContext::Focused),
+        [] => Ok(None),
+        [root] if world.get::<MenuBar>(*root).is_some() => Ok(Some(*root)),
         [_] => Err("NativeMenuBar must select an abstract MenuBar".into()),
         _ => Err("Only one native menu bar can be selected".into()),
     }
 }
 
+// Global application menus survive an empty workbench. Panel-owned roots
+// contribute only in their panel context; competing roots are errors.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn requested_menu(world: &mut World) -> Result<MenuSnapshot, String> {
+    match selected_root(world)? {
+        None => Ok(MenuSnapshot::default()),
+        Some(root) => world
+            .bedtime()
+            .menus()
+            .snapshot(root, InvocationContext::Focused),
+    }
+}
+
 fn poll_menus(world: &mut World) {
+    // Nothing is installed here, so there's no menu to snapshot every frame
+    // (a millisecond and a half of it, in a debug build): only a wrong
+    // selection to report.
+    #[cfg(not(target_os = "macos"))]
+    let requested = selected_root(world).map(|_| MenuSnapshot::default());
+    #[cfg(target_os = "macos")]
     let requested = requested_menu(world);
     #[cfg(target_os = "macos")]
     {

@@ -10,6 +10,7 @@
 //! | `bedtime.screenshot` | `{"path": "..."}` | queued; listed in `status` once written |
 //! | `bedtime.invoke` | `{"command": "settings.show"}` | runs the command as if from its key |
 //! | `bedtime.exit` | | exits the app normally |
+//! | `bedtime.pace` | | from now on, updates as it would for a person (see [`ScriptPacing`]) |
 //!
 //! Scripts start the app with `BEDTIME_AUTOMATION_PORT` set. The app then
 //! opens its window unfocused (`AppPlugins` does; an app with its own window
@@ -28,6 +29,17 @@ pub use remote::Step;
 
 /// The environment variable a script sets to the port to listen on.
 pub const PORT_VARIABLE: &str = "BEDTIME_AUTOMATION_PORT";
+
+/// How an app driven by a script updates. A script counts frames and asks
+/// between inputs, so the app updates every frame (`continuous`) until the
+/// script asks for `bedtime.pace`: then it's paced as for a person, to
+/// measure what it costs left alone. It hears no more from the script
+/// unless something else wakes it, so that's a script's last request but
+/// for ending it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptPacing {
+    pub continuous: bool,
+}
 
 /// Listens for scripts when the `enabled` feature is on and the app was started
 /// with [`PORT_VARIABLE`] set; otherwise does nothing.

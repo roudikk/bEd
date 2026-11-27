@@ -462,9 +462,19 @@ fn retire_servers(world: &mut World) {
     }
 }
 
-/// Take what servers have sent: diagnostics, errors and definitions.
+/// Take what servers have sent: diagnostics, errors and definitions. The
+/// UI drew before this ran (it draws first in the frame): anything taken asks
+/// for another frame, so it shows now, not at the next input or caret blink.
 fn receive(world: &mut World) {
+    if take_answers(world) {
+        bedtime_ui::repaint_now(world);
+    }
+}
+
+/// Whether anything was taken (or is left for the next frame).
+fn take_answers(world: &mut World) -> bool {
     let started = std::time::Instant::now();
+    let mut taken = false;
     let servers: Vec<Entity> = world
         .query::<(Entity, &LanguageServer)>()
         .iter(world)
@@ -475,7 +485,7 @@ fn receive(world: &mut World) {
         // Bounded so a busy server can't stall a frame.
         for _ in 0..32 {
             if started.elapsed() > std::time::Duration::from_millis(2) {
-                return;
+                return true;
             }
             let Ok(event) = world
                 .get::<LanguageServer>(entity)
@@ -485,6 +495,7 @@ fn receive(world: &mut World) {
             else {
                 break;
             };
+            taken = true;
             match event {
                 super::Event::Diagnostics { document, report } => {
                     if let Some(mut connection) = connection_mut(world, document, entity) {
@@ -539,6 +550,7 @@ fn receive(world: &mut World) {
             }
         }
     }
+    taken
 }
 
 fn connection_mut(
@@ -778,7 +790,11 @@ fn server_for(world: &mut World, config: ServerConfig, root: PathBuf) -> Option<
         None => {}
     }
     let launch = Launch { config, root };
-    let (handle, worker) = ServerHandle::prepare(launch.clone()).ok()?;
+    let waker = world
+        .get_resource::<bedtime_ui::UiWaker>()
+        .cloned()
+        .unwrap_or_default();
+    let (handle, worker) = ServerHandle::prepare(launch.clone(), waker).ok()?;
     let entity = world.spawn_empty().id();
     let task = world.resource_mut::<ManagedWork>().spawn_task(
         Some(entity),

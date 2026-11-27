@@ -228,6 +228,25 @@ pub fn store() -> Arc<Mutex<TimingStore>> {
 /// `LogPlugin::custom_layer` entry point: records timings and exposes them as [`SystemTimings`].
 pub fn layer(app: &mut App) -> Option<BoxedLayer> {
     app.insert_resource(SystemTimings(store()));
+    // `BED_PROFILE_REPORT=1`: every 5 s, the mean frame and the slowest
+    // systems on stderr, for a script to read.
+    if std::env::var_os("BED_PROFILE_REPORT").is_some() {
+        let store = store();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let store = store.lock().unwrap_or_else(|p| p.into_inner());
+                let Some(frame) = store.average_frame() else {
+                    continue;
+                };
+                let mut report = format!("profile: frame {frame:.2?} over {} frames\n", store.frames.len());
+                for stat in store.slowest_systems(25) {
+                    report += &format!("profile:   {:>9.2?}  {}\n", stat.average, stat.name);
+                }
+                eprint!("{report}");
+            }
+        });
+    }
     Some(Box::new(TimingLayer::new()))
 }
 

@@ -37,7 +37,14 @@ settings! {
             key: "status.frame_rate",
             label: "Frame rate",
             description: "In the status bar: frames drawn in the last second. Hover it for frame times.",
-            apply: |world, show| world.resource_mut::<FrameStats>().shown = *show,
+            apply: |world, show| {
+                world.resource_mut::<FrameStats>().shown = *show;
+                if *show {
+                    world.init_resource::<bedtime_ui::MeasureUiMesh>();
+                } else {
+                    world.remove_resource::<bedtime_ui::MeasureUiMesh>();
+                }
+            },
         }
     }
 }

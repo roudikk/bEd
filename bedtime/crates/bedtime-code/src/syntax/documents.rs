@@ -19,6 +19,9 @@ pub struct SyntaxViewer;
 #[derive(Component)]
 pub struct DocumentSyntax {
     pub session: AnalysisSession,
+    /// The revision and title last handed to the session: until either
+    /// changes there is nothing to ask, only answers to take.
+    seen: Option<(u64, String)>,
 }
 
 impl DocumentSyntax {
@@ -55,12 +58,21 @@ pub(crate) fn update_syntax(world: &mut World) {
         ) else {
             continue;
         };
-        let Some(language) = document_language(world, id, &info.title) else {
-            continue;
-        };
         if info.status != DocumentStatus::Ready {
             continue;
         }
+        if let Some(mut syntax) = world.get_mut::<DocumentSyntax>(document)
+            && syntax
+                .seen
+                .as_ref()
+                .is_some_and(|(revision, title)| *revision == info.revision && *title == info.title)
+        {
+            syntax.session.poll();
+            continue;
+        }
+        let Some(language) = document_language(world, id, &info.title) else {
+            continue;
+        };
         if world.get::<DocumentSyntax>(document).is_none() {
             let (session, worker) = AnalysisSession::with_worker();
             let task = world.resource_mut::<ManagedWork>().spawn_task(
@@ -73,7 +85,7 @@ pub(crate) fn update_syntax(world: &mut World) {
             }
             world
                 .entity_mut(document)
-                .insert(DocumentSyntax { session });
+                .insert(DocumentSyntax { session, seen: None });
         }
         let workbench = world.bedtime();
         let text = workbench.read_document(handle).unwrap().clone();
@@ -97,6 +109,7 @@ pub(crate) fn update_syntax(world: &mut World) {
             .session
             .request(Arc::new(text), info.revision, language, base);
         syntax.session.poll();
+        syntax.seen = Some((info.revision, info.title));
     }
 }
 
