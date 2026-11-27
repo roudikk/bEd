@@ -43,6 +43,9 @@ font = ["dep:bedtime-font", "workbench", "filesystem"]
 frame_rate = ["dep:bedtime-frame-rate", "workbench"]
 # Running a Gradle (Kotlin Multiplatform) build's apps in terminals.
 gradle = ["dep:bedtime-gradle", "terminal"]
+# Debugging: breakpoints, the Debug window; Rust through lldb-dap, Kotlin and
+# Java through JDWP.
+debug = ["dep:bedtime-debug", "gradle", "code"]
 # The Git and History panels.
 git = ["dep:bedtime-git", "code", "file_explorer"]
 # Any file's bytes.
@@ -99,6 +102,7 @@ bedtime-font = { workspace = true, optional = true }
 bedtime-frame-rate = { workspace = true, optional = true }
 bedtime-git = { workspace = true, optional = true }
 bedtime-gradle = { workspace = true, optional = true }
+bedtime-debug = { workspace = true, optional = true }
 bedtime-hex = { workspace = true, optional = true }
 bedtime-http-client = { workspace = true, optional = true }
 bedtime-image = { workspace = true, optional = true }

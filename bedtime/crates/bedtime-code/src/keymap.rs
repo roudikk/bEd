@@ -50,6 +50,13 @@ const FORWARD: &[KeyChord] = if cfg!(target_os = "macos") {
     ]
 };
 
+/// Resume Program: F9, and on macOS IntelliJ's Cmd+Alt+R too.
+const RESUME: &[KeyChord] = if cfg!(target_os = "macos") {
+    &[keys(NONE, KeyCode::F9), keys(PRIMARY_ALT, KeyCode::KeyR)]
+} else {
+    &[keys(NONE, KeyCode::F9)]
+};
+
 /// VS Code's keys, where they can be had. Alt with a letter types a
 /// character on macOS, so Add Cursors to Line Ends is Cmd/Ctrl+Alt+I (not
 /// Shift+Alt+I) and Toggle Block Comment Cmd/Ctrl+Shift+/ (not Shift+Alt+A).
@@ -160,4 +167,15 @@ pub const VSCODE: &Keymap = &[
     // Back and Forward keys and the mouse's side buttons go there too.
     ("code.navigate_back", BACK),
     ("code.navigate_forward", FORWARD),
+    // The debugger, with IntelliJ's keys: Debug, breakpoints, then the
+    // stepping keys of a suspended program.
+    ("debug.debug", &[keys(SHIFT, KeyCode::F9)]),
+    ("debug.toggle_breakpoint", &[keys(PRIMARY, KeyCode::F8)]),
+    ("debug.view_breakpoints", &[keys(PRIMARY_SHIFT, KeyCode::F8)]),
+    ("debug.resume", RESUME),
+    ("debug.stop", &[keys(PRIMARY, KeyCode::F2)]),
+    ("debug.step_over", &[keys(NONE, KeyCode::F8)]),
+    ("debug.step_into", &[keys(NONE, KeyCode::F7)]),
+    ("debug.step_out", &[keys(SHIFT, KeyCode::F8)]),
+    ("debug.run_to_cursor", &[keys(ALT, KeyCode::F9)]),
 ];

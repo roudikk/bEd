@@ -613,6 +613,8 @@ fn draw(
     }
     if let Ok(output) = &shown {
         context_menu(world, panel, &output.response);
+        // The debugger's: breakpoints clicked, a popup, a value hovered.
+        crate::debugging::after_show(ui, world, context, panel, document, output);
     }
     // Hover, completions and Cmd/Ctrl-click, from the language server.
     if let Ok(output) = &shown

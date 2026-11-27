@@ -1,6 +1,7 @@
 //! Code editing for workbench apps: the editor (`editor`), tree-sitter
 //! analysis (`syntax`), the Structure panel (`structure`) and the TODOs panel
 //! (`todos`), installed by `CodePlugin`.
+pub mod debugging;
 pub mod editor;
 pub mod everywhere;
 pub mod history;

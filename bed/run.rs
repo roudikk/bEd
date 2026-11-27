@@ -145,6 +145,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
 
     ui.add_space(10.0);
     let mut chosen = None;
+    let mut debug = None;
     let mut picked = None;
     let mut stop = false;
     let mut refresh = false;
@@ -385,6 +386,11 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
         if let Some(id) = chosen {
             let result = gradle::run(world, &id);
             world.bedtime_mut().notify_failure("Couldn't run it", result);
+        }
+        if let Some(target) = debug {
+            gradle::select(world, &target.id);
+            let result = bedtime::debug::start(world, bedtime::debug::Target::Gradle(target));
+            world.bedtime_mut().notify_failure("Couldn't debug it", result);
         }
     });
 }

@@ -43,6 +43,8 @@ pub use bedtime_font as font;
 pub use bedtime_frame_rate as frame_rate;
 #[cfg(feature = "gradle")]
 pub use bedtime_gradle as gradle;
+#[cfg(feature = "debug")]
+pub use bedtime_debug as debug;
 #[cfg(feature = "git")]
 pub use bedtime_git as git;
 #[cfg(feature = "hex")]

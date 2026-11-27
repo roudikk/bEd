@@ -1,0 +1,19 @@
+[package]
+name = "bedtime-debug"
+version.workspace = true
+edition = "2024"
+publish = false
+license.workspace = true
+description = "Debug programs as IntelliJ does: breakpoints in the editor's gutter, a Debug window of threads, frames, variables and watches; Rust and native code through lldb-dap, Kotlin and Java through JDWP"
+
+[dependencies]
+bedtime-host.workspace = true
+bedtime-code.workspace = true
+bedtime-document.workspace = true
+bedtime-gradle.workspace = true
+bedtime-persistence.workspace = true
+bedtime-ui.workspace = true
+bedtime-workbench = { workspace = true, features = ["persistence"] }
+bevy = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

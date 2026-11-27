@@ -166,6 +166,9 @@ pub struct EditorView {
     syntax_identity: Option<(u64, u64)>,
     /// Marks in the gutter's own column (sorted by line), set by the host.
     pub marks: Vec<GutterMark>,
+    /// What a debugger shows (breakpoints, the line it's suspended at,
+    /// values), set by the host.
+    pub debug: crate::debugging::LineState,
     /// Where to scroll to when next drawn (`restore_scroll`).
     pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
@@ -302,6 +305,8 @@ pub struct EditorOutput {
     pub laid_out_bytes: usize,
     /// A gutter mark clicked this frame: its index in `EditorView::marks`.
     pub mark_clicked: Option<usize>,
+    /// The gutter's numbers clicked this frame: a breakpoint to toggle or edit.
+    pub breakpoint_clicked: Option<crate::debugging::GutterClick>,
 }
 
 /// A mark in the gutter's own column, at a line: what can run there (a green
@@ -886,6 +891,7 @@ impl EditorView {
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
         let mut mark_clicked = None;
+        let mut breakpoint_clicked = None;
         // Unnecessary (unused) code, at this revision: drawn faded.
         let faded: Vec<std::ops::Range<usize>> = self
             .drawn_diagnostics(snapshot.revision)
@@ -1664,6 +1670,16 @@ impl EditorView {
                                     self.syntax_palette.current_line,
                                 );
                             }
+                            crate::debugging::line_background(
+                                ui,
+                                &painter,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(clip.left(), y),
+                                    egui::pos2(clip.right(), y + row_height),
+                                ),
+                                segment.line,
+                                &self.debug,
+                            );
                             if let Some(peek) = &peek
                                 && segment.bytes.start < peek.end
                                 && segment.bytes.end >= peek.start
@@ -1821,6 +1837,18 @@ impl EditorView {
                                 line.galley.clone(),
                                 ui.visuals().text_color(),
                             );
+                            if !self.debug.inline.is_empty()
+                                && segment.bytes.end == display.line_range(segment.line).end
+                            {
+                                crate::debugging::inline_values(
+                                    ui,
+                                    &painter,
+                                    egui::pos2(origin.x + 8.0 + line.right(), y),
+                                    segment.line,
+                                    &self.debug,
+                                    &metrics.font,
+                                );
+                            }
                             if self.composition.is_none()
                                 && let Some(report) = self.drawn_diagnostics(snapshot.revision)
                             {
@@ -2300,6 +2328,7 @@ impl EditorView {
             rendered_lines,
             laid_out_bytes,
             mark_clicked,
+            breakpoint_clicked,
         })
     }
 

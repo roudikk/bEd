@@ -75,6 +75,8 @@ impl PluginGroup for BedPlugins {
             .add(terminal::TerminalsPlugin)
             .add(run::BedRunPlugin)
             .add(cargo::BedCargoPlugin)
+            // Debugging: breakpoints, the Debug window, Debug beside Run.
+            .add(bedtime::debug::DebugPlugin)
             .add(mascots::MascotsPlugin)
             .add(git::BedGitPlugin)
             .add(bedtime::http_client::HttpClientPlugin)
