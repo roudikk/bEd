@@ -859,6 +859,15 @@ impl Runtime {
             return Ok(());
         }
         let now = Instant::now();
+        // A completion on its way goes first: a server works on a file's
+        // problems and a list for it together slowly (kotlin-lsp a second
+        // each), and the list is what's waited on.
+        let completing = self.requests.values().any(|r| {
+            matches!(r.kind, Pending::LanguageQuery { kind: QueryKind::Completion, .. })
+        });
+        if completing {
+            return Ok(());
+        }
         let due: Vec<DocumentKey> = self
             .pulls
             .iter()

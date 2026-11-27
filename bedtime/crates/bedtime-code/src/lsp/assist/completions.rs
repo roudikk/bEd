@@ -25,8 +25,11 @@ const ACCEPT_PATIENCE: f64 = 1.5;
 const AFTER_ACCEPT_PATIENCE: f64 = 3.0;
 /// How long a request may take before it's asked again for the word as it
 /// is by then. A server can take far longer for one letter than for a
-/// word: kotlin-lsp answers `r` in 5 to 8 seconds, `remember` in under one.
-const REASK_AFTER: f64 = 0.25;
+/// word (kotlin-lsp answers `r` in 5 to 8 seconds, `remember` in under one),
+/// but most lists take it about a second: asking again sooner cancels
+/// every request while typing goes on, and no list ever comes. Meanwhile
+/// the list that's coming is filtered by what's typed since, as IntelliJ's.
+const REASK_AFTER: f64 = 2.5;
 
 pub(super) struct CompletionSession {
     /// Where the word being completed starts: the list is filtered by the
@@ -464,12 +467,14 @@ pub(super) fn update(
     let word = text.range_text(session.anchor..caret);
     // The server's list wasn't all of it: ask again for the word as it is
     // (one request at a time, so typing doesn't starve the answer; the last
-    // list is shown, filtered, meanwhile). A request that's taking its time
-    // over fewer letters than there are now is asked again with them.
+    // list is shown, filtered, meanwhile). A request that's taking far
+    // longer than most over fewer letters is asked again with them; one for
+    // more letters than there are now (deleted since) is asked again at once.
     let incomplete = session.list.as_ref().is_none_or(|list| list.incomplete);
     let waiting = session.pending.is_some();
     let slow = waiting && now - session.asked_at > REASK_AFTER && word.starts_with(&session.asked);
-    if incomplete && session.asked != word && (!waiting || slow) {
+    let gone_back = waiting && !word.starts_with(&session.asked);
+    if incomplete && session.asked != word && (!waiting || slow || gone_back) {
         let context = if session.list.is_some() {
             completion_context(None, true)
         } else {

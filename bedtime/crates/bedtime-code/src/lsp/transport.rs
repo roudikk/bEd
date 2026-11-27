@@ -106,7 +106,13 @@ fn jvm_environment(launch: &Launch) -> Vec<(String, String)> {
     }
     let heap = bedtime_host::language_server_heap(bedtime_host::physical_memory());
     let file = server_cache(&launch.config.name, &launch.root).with_extension("vmoptions");
+    // Its launcher runs it with Java assertions on (`-ea`) and two JIT
+    // threads: a completion list then takes 1.9 s on a large Kotlin
+    // Multiplatform build where it takes 0.2 s without (as IntelliJ runs).
+    let compilers = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).clamp(2, 8);
     let text = format!("-Xmx{heap}m
+-da
+-XX:CICompilerCount={compilers}
 ");
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
         && std::fs::write(&file, &text).is_err()
