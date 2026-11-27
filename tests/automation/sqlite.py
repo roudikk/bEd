@@ -100,7 +100,7 @@ WITH RECURSIVE count(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM count LIMIT 250
 INSERT INTO reading SELECT i, 'sensor ' || i, (i * 7919) % 2500 / 10.0, NULL, x'0102' FROM count;
 """
 
-with tempfile.TemporaryDirectory() as folder:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     for name in ("music.db", "music.backup"):
         with sqlite3.connect(root / name) as database:

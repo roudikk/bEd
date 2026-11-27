@@ -103,7 +103,7 @@ pub fn relative_resource(uri: &str) -> Result<PathBuf, String> {
     }
     let value = String::from_utf8(decoded).map_err(|_| "Resource URI is not UTF-8")?;
     let path = PathBuf::from(&value);
-    if value.is_empty() || value.contains([':', '\\', '\0']) || path.is_absolute() {
+    if value.is_empty() || value.contains([':', '\\', '\0']) || path.has_root() {
         return Err(
             "glTF resources must use relative local paths; URLs and absolute paths are unsupported"
                 .into(),

@@ -1071,6 +1071,8 @@ mod tests {
         assert!(!is_database(&text));
         let error = Database::open(&text).unwrap().schema().unwrap_err();
         assert_eq!(error, "File is not a database");
+        // Windows won't remove a file that's open.
+        drop(database);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -1088,6 +1090,8 @@ mod tests {
         assert_eq!(database.data_version().unwrap(), before);
         other.execute_batch("INSERT INTO t VALUES (2);").unwrap();
         assert_ne!(database.data_version().unwrap(), before);
+        // Windows won't remove a file that's open.
+        drop((database, other));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

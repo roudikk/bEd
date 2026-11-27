@@ -2549,7 +2549,9 @@ fn the_fixture_is_as_the_viewer_writes_it() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../tests/fixtures/diagram/sample.diagram"
     );
-    assert_eq!(encoded(&fixture()), std::fs::read_to_string(path).unwrap());
+    // A Windows checkout may have given the file CRLF line endings.
+    let written = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert_eq!(encoded(&fixture()), written);
 }
 
 #[test]

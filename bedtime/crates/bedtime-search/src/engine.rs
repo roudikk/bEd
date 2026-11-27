@@ -618,6 +618,10 @@ mod tests {
                 });
             // Found in any order.
             let mut files = files.into_inner().unwrap();
+            // As written here, whatever the platform's separator.
+            for (path, _) in &mut files {
+                *path = path.replace(std::path::MAIN_SEPARATOR, "/");
+            }
             files.sort();
             (files, summary)
         };

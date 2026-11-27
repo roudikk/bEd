@@ -65,7 +65,11 @@ fn the_world_and_persisted_resources_round_trip_through_their_stores() {
     first.world_mut().resource_mut::<Recent>().0 = vec!["/a".into()];
     save_now(&mut first);
     assert!(main.text("world").unwrap().contains("kept"));
-    assert_eq!(global.text("recent").unwrap(), "[\n    \"/a\",\n]\n");
+    // Windows lines end in CRLF.
+    assert_eq!(
+        global.text("recent").unwrap().replace("\r\n", "\n"),
+        "[\n    \"/a\",\n]\n"
+    );
     assert!(
         global.text("world").is_none(),
         "only one store holds the world"
