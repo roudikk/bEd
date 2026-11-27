@@ -226,6 +226,7 @@ struct Capabilities {
     code_action_resolve: bool,
     rename: bool,
     references: bool,
+    workspace_symbols: bool,
     formatting: bool,
     /// `textDocument/diagnostic`: the server's problems are asked for, not
     /// (or not only) sent. kotlin-lsp barely sends them unasked.
@@ -1305,6 +1306,9 @@ impl Runtime {
                         AskKind::References => {
                             Answer::References(parse_references(value, encoding)?)
                         }
+                        AskKind::Symbols => {
+                            Answer::Symbols(super::edits::parse_symbols(value, encoding)?)
+                        }
                         AskKind::Format => Answer::Edit(WorkspaceEdit {
                             files: vec![FileEdit {
                                 uri: uri.ok_or("LSP document is detached")?,
@@ -1337,6 +1341,7 @@ impl Runtime {
             AskKind::Rename => self.capabilities.rename,
             AskKind::References => self.capabilities.references,
             AskKind::Format => self.capabilities.formatting,
+            AskKind::Symbols => self.capabilities.workspace_symbols,
         };
         if !self.ready || !provided {
             return Err("This language server can't do that".into());
@@ -1387,6 +1392,7 @@ impl Runtime {
                 json!({"textDocument": document, "position": encoding.position(text, byte)?,
                     "context": {"includeDeclaration": true}}),
             ),
+            Ask::Symbols { query } => ("workspace/symbol", json!({"query": query})),
             Ask::Format { tab_size, spaces } => (
                 "textDocument/formatting",
                 json!({"textDocument": document,
@@ -1626,6 +1632,9 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
         rename: c
             .get("renameProvider")
             .is_some_and(|v| v == true || v.is_object()),
+        workspace_symbols: c
+            .get("workspaceSymbolProvider")
+            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false)),
         references: c
             .get("referencesProvider")
             .is_some_and(|v| v == true || v.is_object()),

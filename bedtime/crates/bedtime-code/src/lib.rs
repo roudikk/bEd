@@ -2,6 +2,7 @@
 //! analysis (`syntax`), the Structure panel (`structure`) and the TODOs panel
 //! (`todos`), installed by `CodePlugin`.
 pub mod editor;
+pub mod everywhere;
 pub mod keymap;
 pub mod lsp;
 pub mod structure;

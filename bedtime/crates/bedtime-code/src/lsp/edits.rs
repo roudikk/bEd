@@ -21,6 +21,8 @@ pub enum Ask {
     References { byte: usize },
     /// Format the whole document.
     Format { tab_size: u32, spaces: bool },
+    /// The workspace's symbols matching `query` (Search Everywhere).
+    Symbols { query: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,6 +33,7 @@ pub enum AskKind {
     Rename,
     References,
     Format,
+    Symbols,
 }
 
 impl Ask {
@@ -41,6 +44,7 @@ impl Ask {
             Self::Command(_) => AskKind::Command,
             Self::Rename { .. } => AskKind::Rename,
             Self::References { .. } => AskKind::References,
+            Self::Symbols { .. } => AskKind::Symbols,
             Self::Format { .. } => AskKind::Format,
         }
     }
@@ -52,6 +56,7 @@ pub enum Answer {
     CodeAction(CodeAction),
     Edit(WorkspaceEdit),
     References(Vec<Location>),
+    Symbols(Vec<WorkspaceSymbol>),
     /// A command ran (its edits, if any, come as `Event::ApplyEdit`).
     Done,
 }
@@ -204,6 +209,41 @@ pub(crate) fn parse_references(value: &Value, encoding: Encoding) -> Result<Vec<
             })
         })
         .collect()
+}
+
+/// A symbol of the workspace: its name, kind (LSP's `SymbolKind`), what
+/// it's in (a class, a package) and where.
+#[derive(Clone, Debug)]
+pub struct WorkspaceSymbol {
+    pub name: String,
+    pub kind: u64,
+    pub container: String,
+    pub location: Location,
+}
+
+/// The symbols in a `workspace/symbol` answer (with locations; a server's
+/// unresolved ones, without a range, are left out).
+pub(crate) fn parse_symbols(value: &Value, encoding: Encoding) -> Result<Vec<WorkspaceSymbol>, String> {
+    let Some(values) = value.as_array() else {
+        return Ok(Vec::new());
+    };
+    Ok(values
+        .iter()
+        .take(500)
+        .filter_map(|v| {
+            let location = &v["location"];
+            Some(WorkspaceSymbol {
+                name: v["name"].as_str()?.to_owned(),
+                kind: v["kind"].as_u64().unwrap_or(0),
+                container: v["containerName"].as_str().unwrap_or("").to_owned(),
+                location: Location {
+                    uri: super::protocol::location_uri(location["uri"].as_str()?).ok()?,
+                    range: serde_json::from_value(location["range"].clone()).ok()?,
+                    encoding,
+                },
+            })
+        })
+        .collect())
 }
 
 /// Whether two protocol ranges overlap (or touch).

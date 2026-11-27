@@ -230,6 +230,7 @@ impl Plugin for CodePlugin {
             .register_type::<crate::structure::StructurePanel>()
             .add_panel::<crate::structure::StructurePanel>()
             .add_plugins(crate::lsp::LanguageServersPlugin)
+            .add_plugins(crate::everywhere::install)
             .add_menu_item::<crate::structure::GoToSymbol>(Edit, "code")
             .add_menu_item::<ToggleWordWrap>(View, "editor")
             .add_menu_item::<crate::lsp::GoToDefinition>(Edit, "code")
