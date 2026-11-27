@@ -47,6 +47,14 @@ pub enum LinkTarget {
         /// Zero-based line and byte column, matching editor coordinates.
         position: Option<(i32, i32)>,
     },
+    /// A JVM stack frame's source, `at com.foo.Bar.baz(Bar.kt:42)`: a file
+    /// name only, found in the project (preferring one in `package`'s
+    /// folders), as IntelliJ's console does.
+    Source {
+        file: String,
+        package: Vec<String>,
+        position: Option<(i32, i32)>,
+    },
 }
 
 /// Only schemes with a defined opening action cross the host boundary. In
@@ -67,18 +75,33 @@ pub fn classify_link(target: &str) -> Option<LinkTarget> {
         return (!remainder.is_empty()).then(|| LinkTarget::External(target.into()));
     }
     if !scheme.eq_ignore_ascii_case("file") {
-        return classify_path(target);
+        return classify_frame(target).or_else(|| classify_path(target));
     }
-    let path_and_host = remainder.strip_prefix("//")?;
-    let (host, path) = path_and_host.split_once('/')?;
+    // `file:///path`, `file://host/path`, or Java's `file:/C:/path`.
+    let (host, path) = match remainder.strip_prefix("//") {
+        Some(path_and_host) => path_and_host.split_once('/')?,
+        None => ("", remainder.strip_prefix('/')?),
+    };
     let path = format!("/{path}");
     // A fragment identifies a location within a file; it is not part of its path.
-    let position = path
+    let mut position = path
         .split_once('#')
         .and_then(|(_, fragment)| parse_position(fragment.strip_prefix('L').unwrap_or(fragment)));
-    let path = decode_percent(path.split(['?', '#']).next()?)?;
+    let mut path = decode_percent(path.split(['?', '#']).next()?)?;
     if path.as_bytes().contains(&0) {
         return None;
+    }
+    // `/C:/Users/...`: a Windows drive, after the URI's root.
+    if is_drive(&path[1..]) {
+        path.remove(0);
+    }
+    // Kotlin's and Gradle's `file:///C:/A.kt:12:5`: the location follows the
+    // path, as it does a plain one.
+    if position.is_none()
+        && let Some((file, location)) = split_location(&path)
+    {
+        position = Some(location);
+        path = file.to_owned();
     }
     Some(LinkTarget::File {
         host: if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
@@ -89,6 +112,63 @@ pub fn classify_link(target: &str) -> Option<LinkTarget> {
         path: PathBuf::from(path),
         position,
     })
+}
+
+/// `C:\` or `C:/`: a Windows path's drive.
+fn is_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+/// A path's `:line` or `:line:col` suffix, split off.
+fn split_location(path: &str) -> Option<(&str, (i32, i32))> {
+    let start = if is_drive(path) { 2 } else { 0 };
+    let colon = start + path[start..].find(':')?;
+    Some((&path[..colon], parse_position(&path[colon + 1..])?))
+}
+
+/// A JVM stack frame, `com.foo.Bar.baz(Bar.kt:42)` (`at` before it is a
+/// word of its own): the source file it names, to be found in the project.
+fn classify_frame(target: &str) -> Option<LinkTarget> {
+    let (method, location) = target.strip_suffix(')')?.split_once('(')?;
+    let (file, line) = match location.split_once(':') {
+        Some((file, line)) => (file, Some(parse_position(line)?)),
+        None => (location, None),
+    };
+    let (_, extension) = file.rsplit_once('.')?;
+    if file.is_empty()
+        || extension.is_empty()
+        || !extension.chars().all(|c| c.is_ascii_alphanumeric())
+        || file.contains(['/', '\\', ' ', '(', ')'])
+    {
+        return None;
+    }
+    // `java.base/java.lang.Thread.run`: a module, then the class's package,
+    // the class and the method.
+    let qualified = method.rsplit('/').next()?;
+    let parts: Vec<&str> = qualified.split('.').collect();
+    if parts.len() < 2
+        || parts
+            .iter()
+            .any(|part| part.is_empty() || !part.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '<' | '>' | '-')))
+    {
+        return None;
+    }
+    Some(LinkTarget::Source {
+        file: file.into(),
+        package: parts[..parts.len() - 2].iter().map(|part| (*part).into()).collect(),
+        position: line,
+    })
+}
+
+/// Where in a stack frame's text its link is: the `Bar.kt:42` in its
+/// parentheses, as IntelliJ underlines it.
+fn frame_link_range(target: &str) -> Option<(usize, usize)> {
+    classify_frame(target)?;
+    Some((target.find('(')? + 1, target.len() - 1))
 }
 
 fn parse_position(text: &str) -> Option<(i32, i32)> {
@@ -107,26 +187,31 @@ fn parse_position(text: &str) -> Option<(i32, i32)> {
 }
 
 fn classify_path(target: &str) -> Option<LinkTarget> {
-    // A colon is allowed only in a numeric location suffix. This also keeps
-    // unsupported URI schemes from being interpreted as local paths.
-    let (path, position) = if let Some((path, location)) = target.split_once(':') {
-        (path, Some(parse_position(location)?))
+    // A colon is allowed only in a numeric location suffix (and a Windows
+    // drive, `C:\`). This also keeps unsupported URI schemes from being
+    // interpreted as local paths.
+    let drive = if is_drive(target) { 2 } else { 0 };
+    let (path, position) = if target[drive..].contains(':') {
+        let (path, location) = split_location(target)?;
+        (path, Some(location))
     } else {
         (target, None)
     };
+    // Windows separates with either slash (rustc prints `src\main.rs`).
+    let separators = ['/', '\\'];
     if path.is_empty()
-        || path.ends_with('/')
+        || path.ends_with(separators)
         || path
             .chars()
-            .any(|character| matches!(character, '?' | '#' | '*' | '=' | '|' | '\\'))
+            .any(|character| matches!(character, '?' | '#' | '*' | '=' | '|'))
         || path
-            .split('/')
+            .split(separators)
             .all(|part| part.is_empty() || matches!(part, "." | ".." | "~"))
     {
         return None;
     }
-    let name = path.rsplit('/').next()?;
-    if !path.contains('/')
+    let name = path.rsplit(separators).next()?;
+    if !path.contains(separators)
         && (!name
             .chars()
             .any(|character| character.is_alphabetic() || character == '_')
@@ -150,6 +235,110 @@ fn classify_path(target: &str) -> Option<LinkTarget> {
         path: PathBuf::from(path),
         position,
     })
+}
+
+/// The file a printed path names: as it is when absolute (`~` is home),
+/// else in the shell's directory, else in the project's, else the project
+/// file whose path ends with it (a tool may print paths from another
+/// folder of the build, as rustc does from a workspace member).
+pub fn resolve_file(
+    path: &std::path::Path,
+    directory: Option<&std::path::Path>,
+    root: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    let text = path.to_string_lossy();
+    let path = match text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
+        Some(rest) => std::env::home_dir()?.join(rest),
+        None => path.to_path_buf(),
+    };
+    let found = if path.is_absolute() {
+        Some(path.clone()).filter(|path| path.is_file())
+    } else {
+        [directory, root]
+            .into_iter()
+            .flatten()
+            .map(|folder| folder.join(&path))
+            .find(|candidate| candidate.is_file())
+            .or_else(|| {
+                let wanted: Vec<_> = normal_components(&path);
+                let mut found = None;
+                walk_project(root?, &mut |candidate| {
+                    let parts = normal_components(candidate);
+                    if parts.ends_with(&wanted) {
+                        found = Some(candidate.to_path_buf());
+                    }
+                    found.is_some()
+                });
+                found
+            })
+    };
+    // One spelling of a path (`C:\a\b.rs`, not `C:/a/./b.rs`), so it's the
+    // same document as when opened otherwise.
+    found.map(|path| path.components().collect())
+}
+
+/// A JVM stack frame's source file in the project at `root`: named `file`,
+/// in `package`'s folders if there is one (`com/foo/Bar.kt`), else the
+/// first one found.
+pub fn find_source(root: &std::path::Path, file: &str, package: &[String]) -> Option<PathBuf> {
+    let mut first = None;
+    let mut packaged = None;
+    walk_project(root, &mut |candidate| {
+        if candidate.file_name().is_some_and(|name| name == file) {
+            let folders = normal_components(candidate.parent().unwrap_or(candidate));
+            if folders.ends_with(package) {
+                packaged = Some(candidate.to_path_buf());
+            } else if first.is_none() {
+                first = Some(candidate.to_path_buf());
+            }
+        }
+        packaged.is_some()
+    });
+    packaged
+        .or(first)
+        .map(|path| path.components().collect())
+}
+
+fn normal_components(path: &std::path::Path) -> Vec<String> {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every file under `root`, but in hidden folders and build output, until
+/// `visit` says it's done (or a great many files have been seen).
+fn walk_project(root: &std::path::Path, visit: &mut dyn FnMut(&std::path::Path) -> bool) {
+    const SKIPPED: [&str; 5] = ["build", "target", "node_modules", "out", "bin"];
+    let mut folders = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            seen += 1;
+            if seen > 200_000 {
+                return;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if !name.starts_with('.') && !SKIPPED.contains(&name.as_ref()) {
+                    folders.push(entry.path());
+                }
+            } else if visit(&entry.path()) {
+                return;
+            }
+        }
+    }
 }
 
 fn decode_percent(text: &str) -> Option<String> {
@@ -259,7 +448,7 @@ fn recognize_plain(text: &str, mapping: &[CellBytes], links: &mut Vec<TerminalLi
         if quote.is_some() {
             at += character.len_utf8();
         }
-        let uri = ["https://", "http://", "mailto:", "file://"]
+        let uri = ["https://", "http://", "mailto:", "file:/"]
             .iter()
             .any(|scheme| {
                 text[at..]
@@ -288,9 +477,12 @@ fn recognize_plain(text: &str, mapping: &[CellBytes], links: &mut Vec<TerminalLi
             trim_punctuation(text, at, end)
         };
         let candidate = &text[at..end];
+        // A stack frame's link is its `Bar.kt:42`, not the method before it.
+        let (shown_start, shown_end) = frame_link_range(candidate)
+            .map_or((at, end), |(start, finish)| (at + start, at + finish));
         let cells = mapping
             .iter()
-            .filter(|cell| cell.start < end && at < cell.end)
+            .filter(|cell| cell.start < shown_end && shown_start < cell.end)
             .collect::<Vec<_>>();
         if classify_link(candidate).is_some() && !cells.iter().any(|cell| cell.explicit) {
             let mut spans = Vec::new();
@@ -517,6 +709,116 @@ mod tests {
             collect_links(&[row("src/long/", false), row("main.rs:12", false)]).len(),
             1
         );
+    }
+
+    fn targets(text: &str) -> Vec<String> {
+        collect_links(&[row(text, false)])
+            .into_iter()
+            .map(|link| link.target)
+            .collect()
+    }
+
+    fn file(path: &str, position: Option<(i32, i32)>) -> Option<LinkTarget> {
+        Some(LinkTarget::File {
+            host: None,
+            path: path.into(),
+            position,
+        })
+    }
+
+    #[test]
+    fn windows_paths_rustc_and_kotlin_diagnostics_are_links_with_locations() {
+        // rustc on Windows, PowerShell's errors, absolute paths either way.
+        assert_eq!(
+            targets(r"  --> src\main.rs:12:5 At C:\work\b.ps1:3 char:1 D:/x/y.kt:4"),
+            [r"src\main.rs:12:5", r"C:\work\b.ps1:3", "D:/x/y.kt:4"]
+        );
+        assert_eq!(classify_link(r"src\main.rs:12:5"), file(r"src\main.rs", Some((11, 4))));
+        assert_eq!(classify_link(r"C:\work\b.ps1:3"), file(r"C:\work\b.ps1", Some((2, 0))));
+        assert_eq!(classify_link(r"C:\work\b.ps1"), file(r"C:\work\b.ps1", None));
+        // Kotlin (Gradle): `e: file:///C:/.../A.kt:12:5 message`.
+        let line = "e: file:///C:/Users/me/My%20App/A.kt:12:5 Unresolved reference 'x'.";
+        assert_eq!(targets(line), ["file:///C:/Users/me/My%20App/A.kt:12:5"]);
+        assert_eq!(
+            classify_link("file:///C:/Users/me/My%20App/A.kt:12:5"),
+            file("C:/Users/me/My App/A.kt", Some((11, 4)))
+        );
+        // Java's own `file:/C:/...`, and a Unix one with its location.
+        assert_eq!(classify_link("file:/C:/a/B.java"), file("C:/a/B.java", None));
+        assert_eq!(classify_link("file:///tmp/a.kt:3"), file("/tmp/a.kt", Some((2, 0))));
+        for invalid in ["C:", r"C:\", "C:/x/y.kt:no", "e:"] {
+            assert!(classify_link(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn stack_frames_link_their_source_file_found_by_name() {
+        let line = "\tat com.foo.Bar$Inner.baz(Bar.kt:42) at java.base/java.lang.Thread.run(Thread.java:1583) (Native Method)";
+        let links = collect_links(&[row(line, false)]);
+        assert_eq!(links.len(), 2);
+        assert_eq!(
+            classify_link(&links[0].target),
+            Some(LinkTarget::Source {
+                file: "Bar.kt".into(),
+                package: vec!["com".into(), "foo".into()],
+                position: Some((41, 0)),
+            })
+        );
+        // Only `Bar.kt:42` is the link, as IntelliJ underlines it.
+        let start = line.find("Bar.kt").unwrap();
+        assert_eq!(
+            links[0].spans,
+            [LinkSpan { row: 0, col: start, end_col: start + "Bar.kt:42".len() }]
+        );
+        assert_eq!(
+            classify_link(&links[1].target),
+            Some(LinkTarget::Source {
+                file: "Thread.java".into(),
+                package: vec!["java".into(), "lang".into()],
+                position: Some((1582, 0)),
+            })
+        );
+        assert!(classify_link("foo(bar)").is_none());
+        assert!(classify_link("a.b(c d.kt:1)").is_none());
+    }
+
+    #[test]
+    fn printed_paths_and_frames_resolve_in_the_shell_folder_then_the_project() {
+        let root = std::env::temp_dir().join(format!("bed-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in [
+            "app/src/main.rs",
+            "lib/src/com/foo/Bar.kt",
+            "other/Bar.kt",
+            "build/gen/com/foo/Gen.kt",
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x\n").unwrap();
+        }
+        let canonical = |file: &str| -> PathBuf { root.join(file).components().collect() };
+        let app = root.join("app");
+        // In the shell's folder, in the project's, or ending a project path.
+        assert_eq!(
+            resolve_file("src/main.rs".as_ref(), Some(&app), Some(&root)),
+            Some(canonical("app/src/main.rs"))
+        );
+        assert_eq!(
+            resolve_file(r"app\src\main.rs".as_ref(), Some(&root.join("lib")), Some(&root)),
+            Some(canonical("app/src/main.rs"))
+        );
+        assert_eq!(
+            resolve_file("src/main.rs".as_ref(), Some(&root.join("lib")), Some(&root)),
+            Some(canonical("app/src/main.rs"))
+        );
+        assert_eq!(resolve_file("src/none.rs".as_ref(), None, Some(&root)), None);
+        // A frame's file: the one in its package's folder.
+        let package = ["com".to_owned(), "foo".to_owned()];
+        assert_eq!(find_source(&root, "Bar.kt", &package), Some(canonical("lib/src/com/foo/Bar.kt")));
+        assert!(find_source(&root, "Bar.kt", &[]).is_some());
+        // Not build output.
+        assert_eq!(find_source(&root, "Gen.kt", &package), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

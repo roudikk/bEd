@@ -161,6 +161,10 @@ pub enum TerminalCommand {
     ClearSelection,
     SelectAll,
     Focus(bool),
+    /// Clear Buffer (IntelliJ's): the scrollback and screen go, and the
+    /// shell is sent Ctrl+L to draw its prompt (and what's typed) again at
+    /// the top; what it scrolls away meanwhile goes too.
+    ClearBuffer,
     Stop,
 }
 
@@ -666,6 +670,9 @@ fn run_worker(
     let mut read_closed = false;
     let mut exited = false;
     let mut next_title_poll = Instant::now();
+    // Clear Buffer: until then, what scrolls into the history is cleared
+    // (the shell's redraw, after Ctrl+L, scrolls the old screen there).
+    let mut clear_history_until: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) && !cancelled() {
         if !exited
             && !child_exited
@@ -749,6 +756,17 @@ fn run_worker(
                         } => terminal.select_extend(col, row, rectangular, done),
                         TerminalCommand::ClearSelection => terminal.clear_selection(),
                         TerminalCommand::SelectAll => terminal.select_all(),
+                        TerminalCommand::ClearBuffer => {
+                            terminal.scroll_display(-(terminal.display_offset() as i32));
+                            terminal.clear_history();
+                            if !exited && !child_exited {
+                                enqueue_reply(&mut writes, &reply_budget, vec![0x0c])?;
+                                clear_history_until =
+                                    Some(Instant::now() + Duration::from_millis(500));
+                            } else {
+                                terminal.feed(b"[H[2J[3J");
+                            }
+                        }
                         TerminalCommand::Focus(focused)
                             if !exited && !child_exited && terminal.modes().focus_reporting =>
                         {
@@ -854,6 +872,14 @@ fn run_worker(
                 && !child_exited
             {
                 enqueue_reply(&mut writes, &reply_budget, bytes)?;
+            }
+        }
+        if let Some(until) = clear_history_until {
+            if terminal.history_size() > 0 {
+                terminal.clear_history();
+            }
+            if Instant::now() >= until {
+                clear_history_until = None;
             }
         }
         publish_requested(terminal, snapshot, snapshot_requested, wake);

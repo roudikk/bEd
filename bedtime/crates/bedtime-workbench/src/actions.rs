@@ -492,6 +492,13 @@ impl ActionsRef {
         resolve(&self.world, action, self.entity(context)).is_ok()
     }
 
+    /// Whether `chord` runs an action with `entity` focused: one handled on
+    /// it, or a global one (or several, in conflict). A panel that takes raw
+    /// keys (a terminal) leaves only these chords to the app.
+    pub fn claims_chord(&self, chord: KeyChord, entity: Option<Entity>) -> bool {
+        !matches!(chord_target(&self.world, chord, entity), Ok(None))
+    }
+
     /// The chord that runs `action` in `context`, for menu hints. Resolved for
     /// this platform.
     pub fn shortcut_for(&self, action: &ActionId, context: InvocationContext) -> Option<KeyChord> {

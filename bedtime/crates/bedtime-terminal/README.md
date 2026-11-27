@@ -72,8 +72,19 @@ working directory. `TERM_PROGRAM` defaults to `bed` unless explicitly overridden
   Reduced motion disables animation.
 - **Links.** With Cmd (Ctrl elsewhere) held, links in the output are
   underlined; a `path:line` shows that line. Cmd-click opens files in the app
-  (`open_path`, relative to the shell's directory, at the line and column)
-  and web and mail links in the system browser.
+  (`open_path`, at the line and column) and web and mail links in the system
+  browser, as IntelliJ's terminal and Run console do. Paths are absolute
+  (`/a/b.rs`, `C:\a\b.rs`, `~/b.rs`), or relative to the shell's directory,
+  else the project's, else end a project file's path; `:line` and
+  `:line:col` follow them, in `file:///` URIs too (Kotlin's
+  `e: file:///C:/.../A.kt:12:5`). A JVM stack frame,
+  `at com.foo.Bar.baz(Bar.kt:42)`, links its `Bar.kt:42`, found in the
+  project (in the package's folders, if there is one). A bare file name is a
+  link only when it's in the shell's directory.
+- **Clearing.** Ctrl+L goes to the shell (PSReadLine and bash clear their
+  screen, keeping what's typed, the old screen in the scrollback). Clear
+  Buffer (`terminal.clear_buffer`, Cmd/Ctrl+K, as IntelliJ's) clears the
+  scrollback too, and has the shell draw its prompt again.
 
 ## Local shell commands
 

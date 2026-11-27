@@ -463,3 +463,21 @@ fn requests_made_while_drawing_run_in_the_same_frame() {
     app.update();
     assert_eq!(calls(&mut app).len(), 1);
 }
+
+#[test]
+fn only_chords_that_run_something_on_an_entity_are_claimed_for_it() {
+    let mut app = app();
+    let plain = app.world_mut().spawn_empty().id();
+    let model = app
+        .world_mut()
+        .spawn(ActionHandler::<ToggleBackfaces>::new(Handler::new(toggle_in_panel)))
+        .id();
+    let zoom = KeyChord::primary(KeyCode::Equal);
+    let actions = app.world().bedtime().actions();
+    // Ctrl+F is only a model's: a terminal (say) keeps it.
+    assert!(!actions.claims_chord(CTRL_F, Some(plain)));
+    assert!(actions.claims_chord(CTRL_F, Some(model)));
+    // A global action's chord is claimed everywhere.
+    assert!(actions.claims_chord(zoom, Some(plain)));
+    assert!(actions.claims_chord(zoom, None));
+}

@@ -709,6 +709,14 @@ impl Terminal {
         }
     }
 
+    /// Forget the scrollback (as `CSI 3 J` does).
+    pub fn clear_history(&mut self) {
+        if self.history_size() > 0 {
+            self.term.clear_saved_history();
+            self.changed();
+        }
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<TerminalEvent> {
         let cursor = self.cursor();
         let filtered = self.text_only.as_mut().map(|filter| filter.filter(bytes));

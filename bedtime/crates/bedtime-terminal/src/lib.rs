@@ -22,6 +22,7 @@ use crate::{
 };
 use bedtime_ui::{Theme, UiContext, egui};
 use bedtime_workbench::BedtimeWorldExt as _;
+use bedtime_workbench::ActionAppExt as _;
 use bedtime_workbench::PanelsAppExt as _;
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -85,6 +86,31 @@ fn new_terminal_here(
     Ok(())
 }
 
+/// Clear Buffer, as IntelliJ's terminal has it (Cmd+K on macOS, Ctrl+K
+/// elsewhere): the scrollback and the screen are cleared, and the shell
+/// draws its prompt, with what's typed at it, at the top. Ctrl+L still goes
+/// to the shell, which clears its screen as it would in any terminal.
+pub struct ClearBuffer;
+
+impl bedtime_workbench::Action for ClearBuffer {
+    const KEY: &'static str = "terminal.clear_buffer";
+    const LABEL: &'static str = "Clear Buffer";
+    const DEFAULT_KEYS: &'static [bedtime_workbench::KeyChord] =
+        &[bedtime_workbench::KeyChord::primary(KeyCode::KeyK)];
+}
+
+fn clear_buffer(
+    world: &mut World,
+    invocation: bedtime_workbench::ActionInvocation,
+) -> bedtime_workbench::ActionResult {
+    let mut panel = invocation
+        .entity
+        .and_then(|panel| world.get_mut::<TerminalPanel>(panel))
+        .ok_or("No terminal is focused")?;
+    panel.clear_buffer = true;
+    Ok(())
+}
+
 /// Installs the terminal's ordinary Update system. Requires the
 /// application's Workbench and UI plugins; installs no windows or renderer.
 pub struct TerminalPlugin;
@@ -92,6 +118,7 @@ pub struct TerminalPlugin;
 impl Plugin for TerminalPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<TerminalPanel>()
+            .register_action::<ClearBuffer>()
             .add_panel_opened_by::<TerminalPanel>(bedtime_workbench::Handler::new(new_terminal))
             .init_resource::<shell::ShellCommands>()
             .add_systems(Startup, shell::initialize)
@@ -137,7 +164,10 @@ pub enum TerminalStatus {
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "persistence", reflect(Persist))]
 // New, with a terminal focused, is another terminal beside it.
-#[require(bedtime_workbench::ActionHandler<bedtime_workbench::New> = bedtime_workbench::ActionHandler::new(bedtime_workbench::Handler::new(new_terminal_here)))]
+#[require(
+    bedtime_workbench::ActionHandler<bedtime_workbench::New> = bedtime_workbench::ActionHandler::new(bedtime_workbench::Handler::new(new_terminal_here)),
+    bedtime_workbench::ActionHandler<ClearBuffer> = bedtime_workbench::ActionHandler::new(bedtime_workbench::Handler::new(clear_buffer)),
+)]
 pub struct TerminalPanel {
     #[reflect(ignore)]
     pub options: TerminalOptions,
@@ -173,6 +203,9 @@ pub struct TerminalPanel {
     /// Ctrl+C to send, applied next update (`interrupt`).
     #[reflect(ignore)]
     interrupt: bool,
+    /// Clear Buffer, applied next update.
+    #[reflect(ignore)]
+    clear_buffer: bool,
 }
 
 // A saturated backend pauses new process input while this bounded, ordered
@@ -232,6 +265,7 @@ impl Default for TerminalPanel {
             links: Vec::new(),
             title: None,
             interrupt: false,
+            clear_buffer: false,
         }
     }
 }
@@ -397,7 +431,10 @@ impl Panel for TerminalPanel {
         let prior_capture = world.get::<bedtime_ui::UiCapture>(context.surface);
         let allow_interaction = window_focused
             && ui.is_enabled()
-            && !prior_capture.is_some_and(|capture| capture.modal || capture.text)
+            // Not while a modal is up; a text field focused elsewhere (an
+            // editor) keeps its keys, but a click here (a Ctrl-click on a
+            // link, say) is this terminal's, as it is in IntelliJ.
+            && !prior_capture.is_some_and(|capture| capture.modal)
             && !ui.ctx().any_popup_open()
             && ui.ctx().memory(|m| m.top_modal_layer().is_none());
         let reserved = reserved_shortcuts(world, panel);
@@ -671,24 +708,38 @@ fn open_links(world: &mut World) {
                 .map(|link| (entity, link, directory.clone())),
         );
     }
+    let root = world.get_resource::<Root>().map(|root| root.0.clone());
     // Opened from the terminal: somewhere else than on it.
     for (panel, link, directory) in clicked {
-        let result = match link {
+        let found = match link {
             terminal_links::LinkTarget::External(url) => {
-                world.bedtime_mut().open_externally_from(&url, panel)
+                Err(world.bedtime_mut().open_externally_from(&url, panel))
             }
             terminal_links::LinkTarget::File {
                 host: Some(host), ..
-            } => Err(format!("That file is on another computer ({host})")),
+            } => Err(Err(format!("That file is on another computer ({host})"))),
             terminal_links::LinkTarget::File {
                 host: None,
                 path,
                 position,
-            } => {
-                let path = match directory {
-                    Some(directory) if path.is_relative() => directory.join(path),
-                    _ => path,
-                };
+            } => terminal_links::resolve_file(&path, directory.as_deref(), root.as_deref())
+                .map(|path| (path, position))
+                .ok_or_else(|| format!("{}: there's no such file", path.display()))
+                .map_err(Err),
+            terminal_links::LinkTarget::Source {
+                file,
+                package,
+                position,
+            } => root
+                .as_deref()
+                .and_then(|root| terminal_links::find_source(root, &file, &package))
+                .map(|path| (path, position))
+                .ok_or_else(|| format!("{file} isn't in the project"))
+                .map_err(Err),
+        };
+        let result = match found {
+            Err(result) => result,
+            Ok((path, position)) => {
                 let options = PathOptions {
                     line: position.map(|(line, column)| (line.max(0) as u32, column.max(0) as u32)),
                     place: Some(bedtime_workbench::Placement::From(panel)),
@@ -780,6 +831,12 @@ fn update_terminal(
         && matches!(state.status, TerminalStatus::Running)
     {
         send_inputs(state, vec![TerminalInput::Bytes(vec![0x03])]);
+    }
+    if std::mem::take(&mut state.clear_buffer) {
+        send_inputs(
+            state,
+            vec![TerminalInput::Command(TerminalCommand::ClearBuffer)],
+        );
     }
     if let Some(action) = state.action.take() {
         state.error = None;
@@ -956,15 +1013,23 @@ fn start_terminal(
     Ok(())
 }
 
-/// Every bound chord is left for the app's actions (resolved after drawing);
-/// the terminal owns its other raw control and navigation keys.
-fn reserved_shortcuts(world: &mut World, _panel: Entity) -> Vec<egui::KeyboardShortcut> {
+/// The chords that run an app action with the terminal focused (a global
+/// one, or the terminal's own) are left for it (resolved after drawing);
+/// the terminal owns its other raw control and navigation keys, so an
+/// editor's Ctrl+L (Select Line) doesn't take the shell's Ctrl+L.
+fn reserved_shortcuts(world: &mut World, panel: Entity) -> Vec<egui::KeyboardShortcut> {
     use bedtime_workbench::Modifiers;
     let Some(bindings) = world.get_resource::<Keybindings>() else {
         return Vec::new();
     };
-    bindings
+    let actions = world.bedtime().actions();
+    let mut chords: Vec<_> = bindings
         .chords()
+        .filter(|chord| actions.claims_chord(*chord, Some(panel)))
+        .collect();
+    chords.dedup();
+    chords
+        .into_iter()
         .filter_map(|chord| {
             let key = bevy_egui::helpers::bevy_to_egui_physical_key(&chord.key)?;
             let flags = chord.modifiers.resolved();

@@ -181,6 +181,8 @@ pub(crate) struct TerminalView {
     links: Option<(u64, Vec<crate::terminal_links::TerminalLink>)>,
     /// A file's line shown when hovering a link to it.
     preview: Option<(std::path::PathBuf, i32, Option<String>)>,
+    /// A link was opened on a press, so its click doesn't open it again.
+    link_pressed: bool,
     paint_key: Option<PaintKey>,
     atlas_probe: Option<Arc<egui::Galley>>,
     rows: HashMap<usize, PreparedRow>,
@@ -462,6 +464,7 @@ impl TerminalView {
                 && let Some(link) = self.link_at(snapshot, cell_at(*pos, inner.min, cell, snapshot))
             {
                 output.link = crate::terminal_links::classify_link(&link.target);
+                self.link_pressed = true;
                 response.request_focus();
                 consumed = true;
             }
@@ -701,6 +704,23 @@ impl TerminalView {
             if !consumed {
                 remaining.push(event);
             }
+        }
+        // A Ctrl-click whose press this canvas didn't see (the panel focused
+        // by that click, its press taken by the one focused before): egui
+        // still reports the click, and it opens the link all the same.
+        if response.clicked_by(PointerButton::Primary)
+            && !std::mem::take(&mut self.link_pressed)
+            && output.link.is_none()
+            && pointer_allowed
+            && ui.input(|input| input.modifiers.command)
+            && let Some(pos) = response.interact_pointer_pos()
+            && hit(ui, clip, pos)
+            && let Some(link) = self.link_at(snapshot, cell_at(pos, inner.min, cell, snapshot))
+        {
+            output.link = crate::terminal_links::classify_link(&link.target);
+        }
+        if !ui.input(|input| input.pointer.any_down()) {
+            self.link_pressed = false;
         }
         ui.input_mut(|input| {
             input.events = remaining;
@@ -1133,10 +1153,21 @@ impl TerminalView {
             self.links = Some((snapshot.revision, collect_links(&rows)));
         }
         let (_, links) = self.links.as_ref()?;
+        let directory = self.directory.as_deref();
         links
             .iter()
             .find(|link| link.contains(point.row, point.col))
-            .filter(|link| crate::terminal_links::classify_link(&link.target).is_some())
+            .filter(|link| match crate::terminal_links::classify_link(&link.target) {
+                // A bare name (`e.g.`, `Thread.run`) is a link only when the
+                // file's there, as IntelliJ links only files that exist.
+                Some(crate::terminal_links::LinkTarget::File {
+                    host: None, path, ..
+                }) if !link.explicit && path.components().count() == 1 && path.is_relative() => {
+                    directory.is_none_or(|directory| directory.join(&path).is_file())
+                }
+                Some(_) => true,
+                None => false,
+            })
             .cloned()
     }
 
