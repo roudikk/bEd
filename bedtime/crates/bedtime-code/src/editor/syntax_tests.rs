@@ -109,7 +109,7 @@ fn navigation_and_find_unfold_targets_and_reveal_only_keeps_caret() {
     assert_eq!(view.selection().range(), at..at + 3);
 }
 #[test]
-fn edits_before_a_fold_map_it_and_edits_inside_expand_it_without_history_entries() {
+fn edits_before_a_fold_map_it_and_edits_inside_keep_it_without_history_entries() {
     let mut doc = MemoryTextSession::new(CODE);
     let mut view = EditorView::default();
     view.set_syntax(Some(observation(&doc)));
@@ -143,10 +143,26 @@ fn edits_before_a_fold_map_it_and_edits_inside_expand_it_without_history_entries
     )
     .unwrap();
     frame(&ctx, &mut view, &mut doc, id, vec![]);
-    assert!(view.collapsed_regions().is_empty());
+    // Inside what it hides (as an import a completion adds): still folded,
+    // over the longer text.
+    assert_eq!(view.collapsed_regions().len(), 1);
+    assert_eq!(view.collapsed_regions()[0].start, start);
     assert_eq!(doc.snapshot().unwrap().revision, 2);
+    // On its first line, what shows: it opens.
+    let header = view.collapsed_regions()[0].start;
+    doc.edit(
+        2,
+        TextEdit {
+            range: header..header,
+            replacement: " ".into(),
+        },
+    )
+    .unwrap();
+    frame(&ctx, &mut view, &mut doc, id, vec![]);
+    assert!(view.collapsed_regions().is_empty());
     doc.history(HistoryAction::Undo).unwrap();
-    assert_eq!(doc.snapshot().unwrap().revision, 3);
+    doc.history(HistoryAction::Undo).unwrap();
+    assert_eq!(doc.snapshot().unwrap().revision, 5);
 }
 #[test]
 fn wrapping_folding_theme_and_composition_preserve_geometry_and_canonical_text() {

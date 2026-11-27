@@ -150,8 +150,20 @@ impl Folding {
             if let Some(changes) = changes {
                 for change in changes {
                     self.collapsed.retain_mut(|fold| {
-                        // Any edit touching the declaration expands it. Exact
-                        // identity cannot be inferred from byte lengths alone.
+                        // Wholly within what it hides (an import a completion
+                        // adds): it stays folded, as IntelliJ's do, rather than
+                        // opening dozens of lines above the caret.
+                        let header_end = {
+                            let text = &snapshot.text;
+                            let start = fold.start.min(text.len());
+                            text.line_range(text.line_of(start)).end
+                        };
+                        if change.range.start > header_end && change.range.end <= fold.end {
+                            fold.end = change.map_position(fold.end);
+                            return true;
+                        }
+                        // Any other edit touching the declaration expands it.
+                        // Exact identity cannot be inferred from byte lengths.
                         if change.range.start <= fold.end && change.range.end >= fold.start {
                             return false;
                         }
