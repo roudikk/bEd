@@ -10,9 +10,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
+#[cfg(target_os = "macos")]
+use std::sync::{Arc, atomic::Ordering};
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::atomic::AtomicU64,
 };
 
 pub struct DirectoryEvent {
@@ -144,6 +147,106 @@ impl DirectoryWatcher {
                 }
             }
             Ok(batch)
+        }
+    }
+}
+
+/// A count of changes anywhere under a folder that can change what Git says
+/// about it: a recursive watch, past build output and Git's own internals
+/// other than its index, HEAD and refs. Readers ask again only when the count
+/// moves, instead of running `git status` every few seconds.
+pub struct TreeChanges {
+    count: Arc<AtomicU64>,
+    #[cfg(not(target_os = "macos"))]
+    _native: NativeWatcher,
+}
+
+/// Folders whose changes never matter to Git's status (build output and
+/// tools' caches; Git ignores them in practice).
+const UNWATCHED: &[&str] = &[
+    "build", ".gradle", "target", ".kotlin", "node_modules", ".idea", ".fleet",
+];
+
+/// Whether a change at `relative` (to the watched folder) counts.
+pub fn tree_change_counts(relative: &Path) -> bool {
+    let parts: Vec<_> = relative.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let Some((last, folders)) = parts.split_last() else {
+        return true;
+    };
+    if folders.first().is_some_and(|first| first == ".git") || (folders.is_empty() && last == ".git") {
+        // The index, HEAD and refs say what's staged and committed.
+        let inside: Vec<&str> = parts.iter().skip(1).map(|p| p.as_ref()).collect();
+        return matches!(inside.as_slice(), ["index"] | ["HEAD"] | ["packed-refs"])
+            || inside.first() == Some(&"refs");
+    }
+    !folders.iter().any(|folder| UNWATCHED.contains(&folder.as_ref()))
+}
+
+impl TreeChanges {
+    #[cfg(not(target_os = "macos"))]
+    pub fn new(root: &Path) -> io::Result<Self> {
+        let count = Arc::new(AtomicU64::new(0));
+        let counter = count.clone();
+        let watched = root.to_owned();
+        let mut native = notify::recommended_watcher(move |event: notify::Result<Event>| {
+            let counts = match &event {
+                // An overflow or error: something may have changed.
+                Err(_) => true,
+                Ok(event) => {
+                    !matches!(event.kind, EventKind::Access(_))
+                        && (event.paths.is_empty()
+                            || event.paths.iter().any(|path| {
+                                path.strip_prefix(&watched).map_or(true, tree_change_counts)
+                            }))
+                }
+            };
+            if counts {
+                counter.fetch_add(1, Ordering::Release);
+            }
+        })
+        .map_err(io::Error::other)?;
+        native
+            .watch(root, RecursiveMode::Recursive)
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            count,
+            _native: native,
+        })
+    }
+
+    /// Not offered here (macOS has its own watcher): readers keep polling.
+    #[cfg(target_os = "macos")]
+    pub fn new(_root: &Path) -> io::Result<Self> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "no recursive watch"))
+    }
+
+    /// Changes seen so far.
+    pub fn count(&self) -> u64 {
+        self.count.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+mod tree_change_tests {
+    use super::*;
+
+    #[test]
+    fn build_output_and_git_internals_do_not_count() {
+        for (path, counts) in [
+            ("src/main.rs", true),
+            ("README.md", true),
+            ("app/build/classes/A.class", false),
+            ("target/debug/bed.exe", false),
+            (".gradle/8.10/fileHashes/fileHashes.lock", false),
+            ("feature/album/impl/build.gradle.kts", true),
+            (".git/index", true),
+            (".git/HEAD", true),
+            (".git/refs/heads/main", true),
+            (".git/objects/ab/cdef", false),
+            (".git/logs/HEAD", false),
+            (".git/index.lock", false),
+        ] {
+            assert_eq!(tree_change_counts(Path::new(path)), counts, "{path}");
         }
     }
 }

@@ -86,6 +86,8 @@ pub struct GitSession {
     epoch: u64,
     refresh: bool,
     last_scan: Instant,
+    /// The work tree's change count at the last scan (`WorkTreeChanges`).
+    seen_changes: Option<u64>,
     pending: Option<Pending>,
     confirmation: Option<Operation>,
     draft: String,
@@ -124,6 +126,7 @@ impl GitSession {
             epoch: 0,
             refresh: true,
             last_scan: Instant::now(),
+            seen_changes: None,
             pending: None,
             confirmation: None,
             draft: String::new(),
@@ -805,11 +808,21 @@ fn update(world: &mut World) {
             {
                 session.fail(error);
             }
+            // Scanned again when something under the work tree changed (with
+            // a slow backstop); where it can't be watched, every few seconds.
             let interval = Duration::from_secs(if visible { 2 } else { 10 });
+            let changes = world
+                .get_resource::<bedtime_workbench::tree_changes::WorkTreeChanges>()
+                .map(|changes| {
+                    let due = changes.should_refresh(session.seen_changes, Some(session.last_scan), interval);
+                    (changes.count(), due)
+                });
+            let due = changes.map_or(session.last_scan.elapsed() >= interval, |(_, due)| due);
             if session.pending.is_none()
                 && session.scan.is_none()
-                && (session.refresh || (has_panels && session.last_scan.elapsed() >= interval))
+                && (session.refresh || (has_panels && due))
             {
+                session.seen_changes = changes.and_then(|(count, _)| count);
                 let root = session.root.clone();
                 let options = session.options;
                 let collapsed = session.collapsed.clone();

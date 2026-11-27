@@ -31,6 +31,8 @@ pub mod settings;
 #[cfg(feature = "ui")]
 pub mod status;
 #[cfg(feature = "documents")]
+#[cfg(feature = "files")]
+pub mod tree_changes;
 mod untitled;
 pub mod work;
 #[cfg(feature = "workspaces")]
@@ -272,6 +274,8 @@ pub struct DocumentFilesPlugin;
 #[cfg(feature = "files")]
 impl Plugin for DocumentFilesPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<tree_changes::WorkTreeChanges>()
+            .add_systems(PreUpdate, tree_changes::follow_root);
         if !app.world().contains_resource::<FileDrops>() {
             app.insert_resource(FileDrops(opening::dropped_files));
         }
