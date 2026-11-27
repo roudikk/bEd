@@ -363,22 +363,21 @@ fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, r
 /// `ui`: for a panel that requires `EditorPanel` and draws it in its own
 /// drawing (a diff panel).
 pub fn draw_editor(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
-    if let Err(error) = draw(ui, world, context, panel) {
-        world
-            .bedtime_mut()
-            .notify(Notification::warning(error.to_string()));
-    }
+    // Beside its code, what another plugin shows there (Compose previews).
+    super::aside::draw_with_aside(ui, world, context, panel, |ui, world| {
+        if let Err(error) = draw(ui, world, context, panel) {
+            world
+                .bedtime_mut()
+                .notify(Notification::warning(error.to_string()));
+        }
+    });
 }
 
 impl Panel for EditorPanel {
     const LABEL: &'static str = "Editor";
 
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
-        if let Err(error) = draw(ui, world, context, panel) {
-            world
-                .bedtime_mut()
-                .notify(Notification::warning(error.to_string()));
-        }
+        draw_editor(ui, world, context, panel);
     }
 }
 

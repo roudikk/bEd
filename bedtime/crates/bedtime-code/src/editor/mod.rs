@@ -45,6 +45,8 @@ mod text {
 }
 pub use document::*;
 pub use text::{BufferEdit, TextBuffer};
+mod aside;
+pub use aside::{ASIDE_SWITCH_WIDTH, AsideMode, EditorAside};
 mod panel;
 use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;

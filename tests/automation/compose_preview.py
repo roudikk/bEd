@@ -1,7 +1,7 @@
 """Kotlin and Compose, on a real Kotlin Multiplatform project (set
 BED_KMP_PROJECT; skipped without one): a commonMain file's @Preview
-functions, multipreviews included, render in the Compose Preview panel and
-take clicks; Find References shows the usages popup, across modules; Go to
+functions, multipreviews included, render beside the code in the editor
+itself (Code, Split and Design at its top right, as IntelliJ's); Find References shows the usages popup, across modules; Go to
 Definition reaches another module's commonMain, and a library's source.
 
 Needs a JDK (JAVA_HOME, or IntelliJ's or Android Studio's) and kotlin-lsp
@@ -61,13 +61,16 @@ with Bed(PROJECT, settings=settings, timeout=60) as bed:
     bed.drop_files([str(FILE)], at=(x1 + 300, (y0 + y1) / 2))
     until(bed, lambda: any(w["role"] == "TextInput" for w in bed.widgets()), "ProfileContent.kt opens")
 
-    # Previews: found from source (MFPreviewScreen is two frames), built
-    # with Gradle, rendered.
-    bed.invoke("compose.show_preview")
+    # Previews: found from source (MFPreviewScreen is two frames), shown
+    # beside the code by themselves, built with Gradle, rendered.
+    until(bed, lambda: bed.exists("Split"), "the editor offers Code, Split and Design", 120)
     until(bed, lambda: bed.exists("ProfileContentPreview · Phone"), "the previews are listed", 120)
-    until(bed, lambda: bed.exists("ProfileContentPreview · Laptop", visible=False), "multipreview frames are listed")
-    # Built and rendered: a frame settled (shown at 1.5 s, entrances done).
-    until(bed, lambda: bed.exists("1.5s"), "a preview renders", 900)
+    # Multipreview frames too (frames out of view aren't drawn: count them).
+    def frames():
+        counts = [t for t in ((w.get("label") or w.get("value") or "") for w in bed.widgets()) if t.endswith(" previews")]
+        return counts and int(counts[0].split()[0]) >= 2
+    until(bed, frames, "multipreview frames are listed")
+    until(bed, lambda: not bed.exists("Building…") and not bed.exists("Rendering…"), "the previews render", 900)
     assert not bed.exists("The previews couldn't be shown"), [w.get("label") for w in bed.widgets() if w.get("label")]
     bed.wait(120)
     bed.screenshot("compose-preview")

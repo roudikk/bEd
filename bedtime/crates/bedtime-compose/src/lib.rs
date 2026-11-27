@@ -1,5 +1,7 @@
 //! Compose previews: the `@Preview` functions of the Kotlin file being
-//! edited, rendered live in a panel beside it.
+//! edited, rendered beside its code in the editor itself, as IntelliJ's
+//! split editor (Code, Split and Design at its top right; `surface` draws
+//! them).
 //!
 //! The previews are found in the source (`discovery`), as Android Studio
 //! does, multipreview annotations included. The file's Gradle module is
@@ -10,7 +12,7 @@
 //! interactive, as IntelliJ's interactive mode: then it runs live, and
 //! clicks, drags and scrolling reach it as a finger's would; Play runs its
 //! animations. Saving a Kotlin file in the build rebuilds it and renders
-//! again. The panel opens by itself beside a file with previews.
+//! again. Every editor of a Kotlin file with previews has them.
 //!
 //! What runs is the module's JVM (desktop) target: a Kotlin Multiplatform
 //! module needs `jvm()` among its targets. Android-only previews (layoutlib)
@@ -18,6 +20,7 @@
 pub mod discovery;
 pub mod host;
 pub mod project;
+mod surface;
 
 use bedtime_ui::{UiContext, egui};
 use bedtime_workbench::persistence::ReflectPersist;
@@ -25,6 +28,7 @@ use bedtime_workbench::{
     BedtimeWorldExt, DocumentReference, DocumentSaveFinished, Handler, ManagedTask, ManagedWork,
     Notification, Panel, PanelsAppExt as _, Placement,
 };
+use bedtime_code::{AsideMode, EditorAside};
 use bevy::{ecs::message::MessageCursor, prelude::*};
 use discovery::{FilePreviews, Multipreviews, PreviewConfig};
 use host::{Host, Reply};
@@ -56,127 +60,101 @@ impl Plugin for ComposePreviewPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<ComposePreviewPanel>()
             .init_resource::<Sessions>()
-            .init_resource::<LastKotlinFile>()
+            .init_resource::<PreviewFiles>()
             .init_resource::<MultipreviewIndex>()
-            .init_resource::<AutoOpen>()
             .add_panel_opened_by::<ComposePreviewPanel>(Handler::new(|world, invocation| {
                 let editor = invocation
                     .entity
                     .filter(|&panel| world.get::<bedtime_code::EditorPanel>(panel).is_some())
-                    .or_else(|| focused_editor(world).map(|(panel, _)| panel));
-                open_beside(world, editor, true).map(|_| ())
+                    .or_else(|| focused_editor(world).map(|(panel, _)| panel))
+                    .ok_or("Show Preview needs a Kotlin editor")?;
+                match world.get_mut::<EditorAside>(editor) {
+                    Some(mut aside) => {
+                        if aside.mode == AsideMode::Code {
+                            aside.mode = AsideMode::Split;
+                        }
+                        Ok(())
+                    }
+                    None => Err("This file has no @Preview functions".into()),
+                }
             }))
             .add_systems(Update, update);
     }
 }
 
-/// Open a preview panel beside `editor`, as IntelliJ's split editor: the
-/// editor's own area split, the previews on the right.
-fn open_beside(world: &mut World, editor: Option<Entity>, focus: bool) -> Result<Entity, String> {
-    let area = editor
-        .and_then(|panel| world.get::<bedtime_ui::layouts::InArea>(panel).map(|a| a.0))
-        .and_then(|area| world.bedtime_mut().layouts_mut().split_in_two(area));
-    let placement = match (area, editor) {
-        (Some(area), _) => Placement::In(area),
-        (None, Some(editor)) => Placement::From(editor),
-        (None, None) => Placement::Focused,
-    };
-    let place = bedtime_ui::layouts::Place::at(placement).focus(focus);
-    let panel = world.spawn((ComposePreviewPanel::default(), place)).id();
-    world.flush();
-    world
-        .get_entity(panel)
-        .map(|_| panel)
-        .map_err(|_| "The panel couldn't be placed".to_owned())
-}
-
-/// Previews open by themselves beside a Kotlin file that has some, as
-/// IntelliJ shows its split editor, until a panel opened so is closed: then
-/// only `compose.show_preview` opens one.
+/// Which Kotlin files have previews, found once per file (and again when
+/// it's saved): finding a file's module touches the disk.
 #[derive(Resource, Default)]
-struct AutoOpen {
-    /// Files already looked at for previews.
-    checked: std::collections::HashSet<PathBuf>,
-    /// The file being looked at and its module, while its build's index
-    /// comes: finding a module touches the disk, too slow each frame.
-    pending: Option<(PathBuf, Module)>,
-    opened: Option<Entity>,
-    declined: bool,
+struct PreviewFiles {
+    has: HashMap<PathBuf, bool>,
+    modules: HashMap<PathBuf, Option<Module>>,
 }
 
-/// Open previews beside the focused editor if its file has some and none
-/// are shown.
-fn auto_open(world: &mut World, any_panel: bool) {
-    let auto = world.resource::<AutoOpen>();
-    if auto.declined {
-        return;
+/// Whether `file` has previews; `None` until its build's multipreview
+/// annotations are known.
+fn has_previews(world: &mut World, file: &Path) -> Option<bool> {
+    if let Some(&has) = world.resource::<PreviewFiles>().has.get(file) {
+        return Some(has);
     }
-    if let Some(opened) = auto.opened
-        && world.get::<ComposePreviewPanel>(opened).is_none()
-    {
-        let mut auto = world.resource_mut::<AutoOpen>();
-        auto.opened = None;
-        auto.declined = true;
-        return;
-    }
-    if any_panel {
-        return;
-    }
-    let Some((editor, file)) = focused_editor(world) else {
-        return;
-    };
-    if world.resource::<AutoOpen>().checked.contains(&file) {
-        return;
-    }
-    let pending = world.resource::<AutoOpen>().pending.clone();
-    let module = match pending {
-        Some((pending, module)) if pending == file => module,
-        _ => {
-            let Some(module) = Module::of(&file) else {
-                world.resource_mut::<AutoOpen>().checked.insert(file);
-                return;
-            };
-            world.resource_mut::<AutoOpen>().pending = Some((file.clone(), module.clone()));
+    let module = match world.resource::<PreviewFiles>().modules.get(file) {
+        Some(module) => module.clone(),
+        None => {
+            let module = Module::of(file);
+            world
+                .resource_mut::<PreviewFiles>()
+                .modules
+                .insert(file.to_owned(), module.clone());
             module
         }
     };
-    // Multipreview annotations count too: wait for the build's.
-    index_build(world, &module.root);
-    let Some(index) = world.resource::<MultipreviewIndex>().get(&module.root) else {
-        return;
+    let has = match module {
+        None => false,
+        Some(module) => {
+            index_build(world, &module.root);
+            let index = world.resource::<MultipreviewIndex>().get(&module.root)?;
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            !discovery::previews(&text, &name, index).previews.is_empty()
+        }
     };
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let has_previews = !discovery::previews(&text, &name, index).previews.is_empty();
-    world.resource_mut::<AutoOpen>().checked.insert(file);
-    if has_previews && let Ok(panel) = open_beside(world, Some(editor), false) {
-        world.resource_mut::<AutoOpen>().opened = Some(panel);
-    }
+    world
+        .resource_mut::<PreviewFiles>()
+        .has
+        .insert(file.to_owned(), has);
+    Some(has)
 }
 
-/// The Compose Preview panel: the previews of the focused Kotlin editor's
-/// file, or of the file it's pinned to.
+/// Draws an editor's previews: its `EditorAside`.
+fn draw_aside(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, editor: Entity) {
+    let mut sessions = std::mem::take(&mut world.resource_mut::<Sessions>().0);
+    let mut actions = Actions::default();
+    match sessions.get_mut(&editor) {
+        Some(session) => surface::draw_surface(ui, context, session, &mut actions),
+        None => {
+            ui.centered_and_justified(|ui| ui.spinner());
+        }
+    }
+    world.resource_mut::<Sessions>().0 = sessions;
+    apply(world, editor, actions);
+}
+
+/// Where previews used to show: a panel of their own. Kept so layouts saved
+/// with one still load; it closes, the previews being in the editor now.
 #[bedtime_ui::panel]
 #[derive(Reflect, Default)]
 #[reflect(Component, Default, Persist)]
 pub struct ComposePreviewPanel {
-    /// Keep showing this file whatever's focused.
     #[reflect(default)]
     pub pinned: Option<String>,
-    /// Points a dp is shown at; 0 fits the frames to the panel.
     #[reflect(default)]
     pub zoom: f32,
 }
 
+/// Each editor's previews, by its panel.
 #[derive(Resource, Default)]
 struct Sessions(HashMap<Entity, Session>);
 
-/// The Kotlin file last focused in an editor: what a panel follows while
-/// something else (the panel itself) has the focus.
-#[derive(Resource, Default)]
-struct LastKotlinFile(Option<PathBuf>);
-
-/// One panel's previews and the host rendering them.
+/// One editor's previews and the host rendering them.
 #[derive(Default)]
 struct Session {
     file: Option<PathBuf>,
@@ -205,6 +183,12 @@ struct Session {
     status: Status,
     /// The multipreview index the previews were found with.
     index_version: u64,
+    /// Points a dp is drawn at; `None` fits the frames to the width.
+    zoom: Option<f32>,
+    /// How far the canvas is panned, in points.
+    pan: egui::Vec2,
+    /// Frames in rows, rather than one column.
+    grid: bool,
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -283,30 +267,6 @@ fn focused_editor(world: &World) -> Option<(Entity, PathBuf)> {
 
 fn update(world: &mut World, mut saves: Local<MessageCursor<DocumentSaveFinished>>) {
     let now = Instant::now();
-    if let Some((_, file)) = focused_editor(world) {
-        let mut last = world.resource_mut::<LastKotlinFile>();
-        if last.0.as_ref() != Some(&file) {
-            last.0 = Some(file);
-        }
-    }
-    let panels: Vec<(Entity, Option<String>)> = world
-        .query::<(Entity, &ComposePreviewPanel)>()
-        .iter(world)
-        .map(|(entity, panel)| (entity, panel.pinned.clone()))
-        .collect();
-    // Panels gone: their hosts stop.
-    world
-        .resource_mut::<Sessions>()
-        .0
-        .retain(|entity, _| panels.iter().any(|(panel, _)| panel == entity));
-    // The multipreview index fills in the background, panel or not.
-    if panels.is_empty() {
-        update_index(world, &[]);
-    }
-    auto_open(world, !panels.is_empty());
-    if panels.is_empty() {
-        return;
-    }
     let saved: Vec<PathBuf> = saves
         .read(world.resource::<Messages<DocumentSaveFinished>>())
         .filter(|saved| saved.result.is_ok())
@@ -315,13 +275,69 @@ fn update(world: &mut World, mut saves: Local<MessageCursor<DocumentSaveFinished
         .into_iter()
         .filter_map(|document| world.bedtime().document_file(document))
         .collect();
-    let focused = world.resource::<LastKotlinFile>().0.clone();
     update_index(world, &saved);
+    {
+        let mut files = world.resource_mut::<PreviewFiles>();
+        for file in &saved {
+            files.has.remove(file);
+            if file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().contains(".gradle"))
+            {
+                files.modules.clear();
+                files.has.clear();
+            }
+        }
+    }
+    // Panels from before previews were in the editor close.
+    let old: Vec<Entity> = world
+        .query_filtered::<Entity, With<ComposePreviewPanel>>()
+        .iter(world)
+        .collect();
+    for panel in old {
+        let _ = world.bedtime_mut().layouts_mut().close_panel(panel);
+    }
+    // Kotlin editors: those whose file has previews show them.
+    let editors: Vec<(Entity, PathBuf, Option<AsideMode>)> = world
+        .query::<(Entity, &bedtime_code::EditorPanel, &DocumentReference, Option<&EditorAside>)>()
+        .iter(world)
+        .map(|(entity, _, document, aside)| (entity, document.document(), aside.map(|a| a.mode)))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|(entity, document, mode)| {
+            let file = world.bedtime().document_file(document)?;
+            file.extension().is_some_and(|e| e == "kt").then_some((entity, file, mode))
+        })
+        .collect();
+    let mut showing = Vec::new();
+    for (editor, file, mode) in editors {
+        match (has_previews(world, &file), mode) {
+            (Some(true), None) => {
+                world
+                    .entity_mut(editor)
+                    .insert(EditorAside::new("Design", draw_aside));
+                showing.push((editor, file, AsideMode::Split));
+            }
+            (Some(false), Some(_)) => {
+                world.entity_mut(editor).remove::<EditorAside>();
+            }
+            (_, Some(mode)) => showing.push((editor, file, mode)),
+            _ => {}
+        }
+    }
+    // Editors gone, or without previews now: their hosts stop.
+    world
+        .resource_mut::<Sessions>()
+        .0
+        .retain(|editor, _| showing.iter().any(|(shown, _, _)| shown == editor));
     let mut sessions = std::mem::take(&mut world.resource_mut::<Sessions>().0);
-    for (panel, pinned) in panels {
-        let target = pinned.map(PathBuf::from).or_else(|| focused.clone());
-        let session = sessions.entry(panel).or_default();
-        if let Err(error) = step(world, session, target, &saved, now) {
+    for (editor, file, mode) in showing {
+        let session = sessions.entry(editor).or_default();
+        // Code alone: nothing to render meanwhile.
+        if mode == AsideMode::Code {
+            continue;
+        }
+        if let Err(error) = step(world, session, Some(file), &saved, now) {
             session.status = Status::Failed(error);
             session.host = None;
         }
@@ -766,43 +782,23 @@ fn short_trace(trace: &str) -> String {
 impl Panel for ComposePreviewPanel {
     const LABEL: &'static str = "Compose Preview";
 
-    fn draw(ui: &mut egui::Ui, world: &mut World, _context: &UiContext<'_>, panel: Entity) {
-        let (pinned, zoom) = world
-            .get::<ComposePreviewPanel>(panel)
-            .map(|p| (p.pinned.clone(), p.zoom))
-            .unwrap_or_default();
-        let mut sessions = std::mem::take(&mut world.resource_mut::<Sessions>().0);
-        let mut actions = Actions::default();
-        if let Some(session) = sessions.get_mut(&panel) {
-            draw_session(ui, session, pinned.is_some(), zoom, &mut actions);
-        } else {
-            ui.weak("Open a Kotlin file with @Preview functions.");
-        }
-        world.resource_mut::<Sessions>().0 = sessions;
-        apply(world, panel, actions);
+    fn draw(ui: &mut egui::Ui, _world: &mut World, _context: &UiContext<'_>, _panel: Entity) {
+        ui.weak("Previews show beside the code now: Split, at the editor's top right.");
     }
 }
 
-/// What the panel's controls asked for, done after drawing.
+/// What the previews' controls asked for, done after drawing.
 #[derive(Default)]
 struct Actions {
-    pin: Option<Option<String>>,
-    zoom: Option<f32>,
     rebuild: bool,
     open_line: Option<(PathBuf, usize)>,
+    /// Dragging a frame not in use pans the canvas.
+    pan: Option<egui::Vec2>,
 }
 
-fn apply(world: &mut World, panel: Entity, actions: Actions) {
-    if let Some(mut component) = world.get_mut::<ComposePreviewPanel>(panel) {
-        if let Some(pin) = actions.pin {
-            component.pinned = pin;
-        }
-        if let Some(zoom) = actions.zoom {
-            component.zoom = zoom;
-        }
-    }
+fn apply(world: &mut World, editor: Entity, actions: Actions) {
     if actions.rebuild
-        && let Some(session) = world.resource_mut::<Sessions>().0.get_mut(&panel)
+        && let Some(session) = world.resource_mut::<Sessions>().0.get_mut(&editor)
     {
         session.rebuild_at = Some(Instant::now());
         session.built = None;
@@ -811,290 +807,13 @@ fn apply(world: &mut World, panel: Entity, actions: Actions) {
     if let Some((file, line)) = actions.open_line {
         let options = bedtime_workbench::PathOptions {
             line: Some((line as u32, 0)),
-            place: Some(Placement::From(panel)),
+            place: Some(Placement::From(editor)),
             ..default()
         };
         if let Err(error) = world.bedtime_mut().open_path(&file, options) {
             world.bedtime_mut().notify(Notification::warning(error));
         }
     }
-}
-
-fn draw_session(
-    ui: &mut egui::Ui,
-    session: &mut Session,
-    pinned: bool,
-    zoom: f32,
-    actions: &mut Actions,
-) {
-    let now = Instant::now();
-    egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let name = session
-                .file
-                .as_ref()
-                .and_then(|f| f.file_name())
-                .map_or_else(
-                    || "No file".to_owned(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-            ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
-            match &session.status {
-                Status::Building => {
-                    ui.spinner();
-                    ui.weak("Building…");
-                }
-                Status::Rendering
-                    if session
-                        .previews
-                        .iter()
-                        .any(|s| !s.opened && s.error.is_none()) =>
-                {
-                    ui.spinner();
-                }
-                _ => {}
-            }
-            if session.stale && session.status != Status::Building {
-                ui.label(egui::RichText::new("Out of date").color(ui.visuals().warn_fg_color))
-                    .on_hover_text("Code elsewhere in the build changed: Rebuild to see it");
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(pinned, "Pin")
-                .on_hover_text("Keep showing this file's previews")
-                .clicked()
-            {
-                actions.pin = Some(if pinned {
-                    None
-                } else {
-                    session
-                        .file
-                        .as_ref()
-                        .map(|f| f.to_string_lossy().into_owned())
-                });
-            }
-            if ui
-                .button("Rebuild")
-                .on_hover_text("Build the module and render again")
-                .clicked()
-            {
-                actions.rebuild = true;
-            }
-            let mut shown_zoom = if zoom <= 0.0 { 0.0 } else { zoom };
-            let slider = ui.add(
-                egui::Slider::new(&mut shown_zoom, 0.0..=2.0)
-                    .show_value(false)
-                    .custom_formatter(|v, _| {
-                        if v <= 0.0 {
-                            "Fit".into()
-                        } else {
-                            format!("{:.0}%", v * 100.0)
-                        }
-                    }),
-            );
-            if slider.changed() {
-                actions.zoom = Some(shown_zoom);
-            }
-            slider.on_hover_text("Zoom (left: fit to the panel)");
-        });
-        if let Status::Failed(error) = &session.status {
-            ui.add_space(6.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "The previews couldn't be shown",
-                );
-                ui.add(egui::Label::new(egui::RichText::new(error).monospace()).selectable(true));
-            });
-        }
-        if session.found.previews.is_empty() {
-            ui.add_space(6.0);
-            ui.weak("No @Preview functions in this file.");
-            return;
-        }
-        ui.add_space(6.0);
-        let available = ui.available_width();
-        // One column: each frame fits the panel's width (or is shown at the
-        // zoom, scrolled to sideways).
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // Android previews are layoutlib's stills: nothing to play.
-                let still = session
-                    .built
-                    .as_ref()
-                    .is_some_and(|(_, classpath, _)| classpath.android.is_some());
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(12.0, 16.0);
-                    for shown in &mut session.previews {
-                        draw_preview(
-                            ui,
-                            shown,
-                            zoom,
-                            available,
-                            now,
-                            still,
-                            session.file.as_deref(),
-                            actions,
-                        );
-                    }
-                });
-            });
-    });
-}
-
-fn draw_preview(
-    ui: &mut egui::Ui,
-    shown: &mut Shown,
-    zoom: f32,
-    available: f32,
-    now: Instant,
-    still: bool,
-    file: Option<&Path>,
-    actions: &mut Actions,
-) {
-    if let Some(image) = shown.image.take() {
-        match &mut shown.texture {
-            Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
-            None => {
-                shown.texture = Some(ui.ctx().load_texture(
-                    format!("compose-preview-{}", shown.id),
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ))
-            }
-        }
-    }
-    // The frame's size in dp: its content's, when it hugs it.
-    let content_dp = if shown.content[0] > 0 {
-        egui::vec2(
-            shown.content[0] as f32 / shown.density,
-            shown.content[1] as f32 / shown.density,
-        )
-    } else {
-        let (w, h) = shown.config.size.unwrap_or((200.0, 120.0));
-        egui::vec2(w, h)
-    };
-    let frame_dp = shown
-        .config
-        .size
-        .map_or(content_dp, |(w, h)| egui::vec2(w, h));
-    let scale = if zoom > 0.0 {
-        zoom
-    } else {
-        ((available - 24.0) / frame_dp.x).clamp(0.05, 1.0)
-    };
-    let width = (frame_dp.x * scale).max(160.0);
-    ui.vertical(|ui| {
-        ui.set_width(width);
-        {
-            let title = ui.add(
-                egui::Label::new(egui::RichText::new(&shown.title).strong())
-                    .truncate()
-                    .sense(egui::Sense::click()),
-            );
-            if title.on_hover_text("Go to the function").clicked()
-                && let Some(file) = file
-            {
-                actions.open_line = Some((file.to_owned(), shown.line));
-            }
-            if !still {
-                ui.horizontal(|ui| {
-                    let interactive = if shown.interactive {
-                        "Stop interactive"
-                    } else {
-                        "Interactive"
-                    };
-                    if ui
-                        .selectable_label(shown.interactive, interactive)
-                        .on_hover_text(
-                            "Use it: clicks, drags and scrolling reach it, and it runs live",
-                        )
-                        .clicked()
-                    {
-                        shown.interactive = !shown.interactive;
-                        shown.pressed = false;
-                    }
-                    let play = if shown.playing { "Pause" } else { "Play" };
-                    if ui
-                        .small_button(play)
-                        .on_hover_text("Run its animations")
-                        .clicked()
-                    {
-                        shown.playing = !shown.playing;
-                    }
-                    if ui
-                        .small_button("Restart")
-                        .on_hover_text("From the start")
-                        .clicked()
-                    {
-                        shown.opened = false;
-                        shown.waiting = false;
-                        shown.time = Duration::ZERO;
-                        shown.frames = 0;
-                        shown.error = None;
-                    }
-                    ui.weak(format!("{:.1}s", shown.time.as_secs_f32()));
-                });
-            }
-            let size = content_dp * scale;
-            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-            if let Some(background) = shown.config.background {
-                let [a, r, g, b] = background.to_be_bytes();
-                ui.painter().rect_filled(
-                    rect,
-                    0.0,
-                    egui::Color32::from_rgba_unmultiplied(r, g, b, a),
-                );
-            }
-            match &shown.texture {
-                Some(texture) => {
-                    // The content's part of the frame.
-                    let full = texture.size_vec2();
-                    let uv = egui::Rect::from_min_max(
-                        egui::Pos2::ZERO,
-                        egui::pos2(
-                            (shown.content[0] as f32 / full.x).min(1.0),
-                            (shown.content[1] as f32 / full.y).min(1.0),
-                        ),
-                    );
-                    ui.painter()
-                        .image(texture.id(), rect, uv, egui::Color32::WHITE);
-                }
-                None => {
-                    ui.painter()
-                        .rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
-                    if shown.error.is_none() {
-                        ui.put(rect, egui::Spinner::new());
-                    }
-                }
-            }
-            ui.painter().rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-                egui::StrokeKind::Outside,
-            );
-            if shown.interactive {
-                pointer(ui, shown, &response, rect, scale, now);
-            } else if shown.opened && !still {
-                response.on_hover_text("A still frame: Interactive to use it");
-            }
-            if let Some(error) = &shown.error {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(error)
-                            .monospace()
-                            .small()
-                            .color(ui.visuals().error_fg_color),
-                    )
-                    .selectable(true)
-                    .wrap(),
-                );
-            }
-        }
-    });
 }
 
 /// Clicks, drags and the wheel over a preview, as a finger's: they play it
