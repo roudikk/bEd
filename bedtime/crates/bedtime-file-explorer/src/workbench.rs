@@ -2,11 +2,11 @@
 //! the footer under them. Drawing only reads; what the user asks for comes
 //! back as intents, applied after.
 use crate::{
-    ExplorerView, FileExplorer, FileExplorerDefaults, Folders, Row, Showing, TreeFilter, ViewMode,
+    ExplorerView, FileExplorer, FileExplorerDefaults, FolderRole, Folders, Row, Showing, TreeFilter, ViewMode,
     refresh_columns, refresh_rows,
 };
 use bedtime_filesystem::{EntryKind, operations::Operation};
-use bedtime_ui::{BuiltinIcon, UiContext, egui, theme::color, tree};
+use bedtime_ui::{BuiltinIcon, UiContext, egui, file_icon, theme::color, tree};
 use bedtime_workbench::{
     BedtimeWorldExt, Notification, Panel, PanelPresentation, PathOptions, ViewerId,
 };
@@ -254,6 +254,7 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: En
         }
     }
     view.showing = Some(showing);
+    view.git = world.resource::<crate::vcs::GitStates>().snapshot();
     match showing {
         Showing::Tree => {
             if let Some(tree) = world.get::<FileExplorer>(panel) {
@@ -615,15 +616,29 @@ fn below(ui: &mut egui::Ui, floor: Option<f32>, draw: impl FnOnce(&mut egui::Ui)
 fn tree_row<'a>(context: &UiContext<'_>, row: &'a Row, view: &ExplorerView) -> tree::Row<'a> {
     let palette = &context.theme.palette;
     let icon = match row.kind {
+        EntryKind::Directory if row.role == FolderRole::Module => module_icon(&row.path),
+        EntryKind::Directory if row.role == FolderRole::Package => BuiltinIcon::Package,
         EntryKind::Directory if row.expanded => BuiltinIcon::FolderOpen,
         EntryKind::Directory => BuiltinIcon::Folder,
         EntryKind::Symlink => BuiltinIcon::Extension,
         _ => file_icon(&row.path),
     };
+    let mut icon_ink = match row.kind {
+        EntryKind::Directory => bedtime_ui::tint(palette, folder_tint(row.role, icon)),
+        _ => bedtime_ui::icon_tint(icon)
+            .map(|rgb| bedtime_ui::tint(palette, rgb))
+            .unwrap_or(palette.muted),
+    };
+    if row.hidden || row.ignored {
+        icon_ink[3] = 0.55;
+    }
+    let git = crate::vcs::state_of(&view.git, &row.path);
     let ink = if row.error.is_some() {
         palette.error
     } else if row.hidden || row.ignored {
         palette.muted
+    } else if let Some(state) = git {
+        bedtime_ui::tint(palette, state.rgb())
     } else {
         palette.text
     };
@@ -634,7 +649,28 @@ fn tree_row<'a>(context: &UiContext<'_>, row: &'a Row, view: &ExplorerView) -> t
         expanded: (row.kind == EntryKind::Directory).then_some(row.expanded),
         selected: view.selected.as_ref() == Some(&row.path),
         ink: color(ink),
-        icon_ink: palette.text,
+        icon_ink,
+    }
+}
+
+/// A folder's colour, by what it is to its build (as IntelliJ colours
+/// them): source roots blue, test roots green, resources amber, what the
+/// build makes orange, packages and plain folders a quieter blue-grey; a
+/// module by its kind (`icon`).
+fn folder_tint(role: FolderRole, icon: BuiltinIcon) -> [u8; 3] {
+    match role {
+        FolderRole::Sources => [0x4E, 0x9B, 0xF0],
+        FolderRole::Tests => [0x5F, 0xB8, 0x65],
+        FolderRole::Resources => [0xD9, 0xA9, 0x45],
+        FolderRole::Generated => [0xC8, 0x7D, 0x4E],
+        FolderRole::Package => [0x9C, 0xA8, 0xBE],
+        FolderRole::Module => match icon {
+            BuiltinIcon::Android => [0x3D, 0xDC, 0x84],
+            BuiltinIcon::Puzzle => [0xB0, 0x8C, 0xF0],
+            BuiltinIcon::Layers => [0x56, 0xB6, 0xC2],
+            _ => [0x5A, 0xA7, 0xF2],
+        },
+        FolderRole::Plain => [0x8F, 0xA7, 0xCC],
     }
 }
 
@@ -756,6 +792,11 @@ pub fn file_kind(path: &Path) -> String {
     let of = |kind: &str| format!("{extension} {kind}");
     match file_icon(path) {
         BuiltinIcon::Rust => "Rust source".into(),
+        BuiltinIcon::Kotlin if extension == "KTS" => "Kotlin script".into(),
+        BuiltinIcon::Kotlin => "Kotlin source".into(),
+        BuiltinIcon::Java => "Java source".into(),
+        BuiltinIcon::Gradle => "Gradle build file".into(),
+        BuiltinIcon::Yaml => "YAML".into(),
         BuiltinIcon::Python => "Python source".into(),
         BuiltinIcon::Javascript => "JavaScript".into(),
         BuiltinIcon::Typescript => "TypeScript".into(),
@@ -1518,39 +1559,44 @@ pub(crate) fn open_factory(path: PathBuf) -> bedtime_workbench::PanelFactory {
 
 pub use bedtime_workbench::open_files_factory;
 
-/// The icon for a file, by its extension. Does no I/O.
-pub fn file_icon(path: &Path) -> BuiltinIcon {
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "rs" => BuiltinIcon::Rust,
-        "py" => BuiltinIcon::Python,
-        "js" | "mjs" => BuiltinIcon::Javascript,
-        "ts" => BuiltinIcon::Typescript,
-        "json" => BuiltinIcon::Json,
-        "toml" | "ini" | "ron" => BuiltinIcon::Config,
-        "md" => BuiltinIcon::Markdown,
-        "png" | "apng" | "jpg" | "jpeg" | "jfif" | "svg" | "webp" | "gif" | "bmp" | "ico"
-        | "tif" | "tiff" | "tga" | "qoi" | "dds" | "hdr" | "exr" | "pnm" | "ppm" | "pgm"
-        | "pbm" => BuiltinIcon::Image,
-        "mp3" | "wav" | "wave" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "aif" | "aiff"
-        | "caf" => BuiltinIcon::Audio,
-        "mp4" | "m4v" | "mov" | "qt" | "3gp" | "mkv" | "webm" | "avi" => BuiltinIcon::Video,
-        "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => BuiltinIcon::Font,
-        "csv" | "tsv" | "tab" => BuiltinIcon::Spreadsheet,
-        "gltf" | "glb" | "stl" | "obj" | "fbx" => BuiltinIcon::Box,
-        "sh" => BuiltinIcon::Bash,
-        "txt" => BuiltinIcon::Text,
-        _ => BuiltinIcon::Default,
+/// A build module's icon, by what its name and place say it is: an app for
+/// a platform, a server, a feature, a platform (shared) layer, or a module.
+pub fn module_icon(path: &Path) -> BuiltinIcon {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    // Its own folder and the two above it (`feature/album/impl`).
+    let within = |words: &[&str]| {
+        path.components().rev().take(3).any(|c| {
+            let c = c.as_os_str().to_string_lossy().to_lowercase();
+            words.iter().any(|word| c == *word)
+        })
+    };
+    let named = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    if named(&["android"]) {
+        BuiltinIcon::Android
+    } else if named(&["ios", "apple"]) {
+        BuiltinIcon::Smartphone
+    } else if named(&["desktop", "jvmapp"]) {
+        BuiltinIcon::Monitor
+    } else if named(&["web", "wasm", "browser"]) {
+        BuiltinIcon::Globe
+    } else if named(&["server", "backend", "api-server"]) || within(&["server", "backend"]) {
+        BuiltinIcon::Server
+    } else if within(&["feature", "features"]) {
+        BuiltinIcon::Puzzle
+    } else if within(&["platform", "core", "shared", "common", "library", "libs"]) {
+        BuiltinIcon::Layers
+    } else {
+        BuiltinIcon::Box
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder_role_by_path;
 
     fn row(path: &str, kind: EntryKind) -> Row {
         Row {
@@ -1563,7 +1609,24 @@ mod tests {
             expanded: false,
             loading: false,
             error: None,
+            role: FolderRole::Plain,
         }
+    }
+
+    #[test]
+    fn folders_are_told_apart_by_what_they_are_to_the_build() {
+        let role = |path: &str| folder_role_by_path(Path::new(path), || true);
+        assert_eq!(role("p/app/src/commonMain/kotlin"), FolderRole::Sources);
+        assert_eq!(role("p/app/src/androidUnitTest/kotlin"), FolderRole::Tests);
+        assert_eq!(role("p/app/src/main/res"), FolderRole::Resources);
+        assert_eq!(role("p/app/src/commonMain/composeResources"), FolderRole::Resources);
+        assert_eq!(role("p/app/src/main/kotlin/com/example"), FolderRole::Package);
+        assert_eq!(role("p/app/build"), FolderRole::Generated);
+        assert_eq!(role("p/app/src/commonMain"), FolderRole::Plain);
+        assert_eq!(role("p/crate/src"), FolderRole::Sources);
+        assert_eq!(role("p/crate/tests"), FolderRole::Tests);
+        assert_eq!(folder_role_by_path(Path::new("p/web/src"), || false), FolderRole::Plain);
+        assert_eq!(role("p/docs"), FolderRole::Plain);
     }
 
     #[test]

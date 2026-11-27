@@ -13,6 +13,7 @@ persistence = ["bedtime-workbench/persistence"]
 
 [dependencies]
 bedtime-filesystem.workspace = true
+bedtime-host.workspace = true
 bedtime-ui.workspace = true
 bedtime-workbench = { workspace = true, features = ["files"] }
 bevy = { workspace = true, features = ["std"] }

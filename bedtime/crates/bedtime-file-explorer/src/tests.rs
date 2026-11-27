@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::{Intent, apply};
+use crate::workbench::{Intent, apply};
 use bedtime_document::TextBuffer;
 use bedtime_workbench::BedtimeWorldExt as _;
 use bedtime_workbench::{
@@ -149,6 +149,7 @@ fn hidden_and_ignored_files_show_dimmed_until_hidden() {
     let project = Project::new("ignored");
     std::fs::create_dir_all(project.0.join(".git")).unwrap();
     std::fs::create_dir_all(project.0.join("target/debug")).unwrap();
+    std::fs::create_dir_all(project.0.join("target/release")).unwrap();
     std::fs::write(project.0.join(".gitignore"), "target/\n*.log\n").unwrap();
     std::fs::write(project.0.join("build.log"), "").unwrap();
     std::fs::write(project.0.join("Docs/.secret"), "").unwrap();
@@ -422,4 +423,41 @@ fn the_mode_is_set_per_explorer() {
         app.world().get::<FileExplorer>(explorer).unwrap().mode,
         ViewMode::Columns
     );
+}
+
+#[test]
+fn folders_holding_only_a_folder_show_as_one_row() {
+    let project = Project::new("compact");
+    let package = project.0.join("src/kotlin/com/example/app");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("Main.kt"), "").unwrap();
+    std::fs::create_dir_all(project.0.join("Docs/a/b")).unwrap();
+    let (mut app, tree) = app(&project);
+    for folder in ["src", "src/kotlin"] {
+        apply(
+            app.world_mut(),
+            tree,
+            &project.0,
+            Intent::Toggle(project.0.join(folder)),
+        );
+    }
+    // Packages join with dots; other folders with slashes.
+    eventually(&mut app, tree, |rows| {
+        rows.iter().any(|row| row == "      com.example.app")
+            && rows.iter().any(|row| row == "  Docs/a/b")
+    });
+    // Opening the row opens its last folder.
+    apply(
+        app.world_mut(),
+        tree,
+        &project.0,
+        Intent::Toggle(package.clone()),
+    );
+    let rows = eventually(&mut app, tree, |rows| {
+        rows.iter().any(|row| row == "        Main.kt")
+    });
+    assert!(rows.contains(&"      com.example.app".to_owned()), "{rows:?}");
+    let view = app.world().get::<ExplorerView>(tree).unwrap();
+    let row = view.rows().iter().find(|row| row.name == "com.example.app").unwrap();
+    assert_eq!(row.path, package);
 }

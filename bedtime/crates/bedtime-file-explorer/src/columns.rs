@@ -2,7 +2,7 @@
 //! selection, each listing its folder's entries, the folder that's open in
 //! the next column marked. Everything comes from the selection, so it
 //! follows whatever selects (the tree, the footer, a finished operation).
-use crate::view::{
+use crate::workbench::{
     Intent, Shown, TreeDrag, describe, details, draw_naming, drop_into, editing_keys, filter_menu,
     folder_menu, menu, open_factory, type_to_select,
 };

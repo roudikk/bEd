@@ -19,13 +19,16 @@ use std::{
 mod columns;
 mod motion;
 mod ops;
-mod view;
+mod workbench;
+pub mod vcs;
 pub use bedtime_filesystem::operations::Operation;
 pub use ops::{FileOperations, copy_files, paste_files, run_file_operation};
-pub use view::{
+pub use workbench::{
     ToggleHiddenFiles, ToggleIgnoredFiles, ViewFilesAsColumns, ViewFilesAsTree,
-    ViewFilesAutomatically, file_icon, file_kind, open_files_factory,
+    ViewFilesAutomatically, file_kind, open_files_factory,
 };
+/// Moved to `bedtime_ui`, where the icons are.
+pub use bedtime_ui::file_icon;
 
 #[cfg(test)]
 mod tests;
@@ -41,11 +44,13 @@ impl Plugin for FileExplorerPlugin {
         app.register_type::<FileExplorer>()
             .init_resource::<FileExplorerDefaults>()
             .init_resource::<Folders>()
-            .init_resource::<view::Intents>()
+            .init_resource::<workbench::Intents>()
+            .init_resource::<vcs::GitStates>()
+            .add_systems(Update, vcs::update)
             .init_resource::<FileOperations>()
             .add_systems(
                 Update,
-                (view::apply_intents, ops::finish_operations, update_folders)
+                (workbench::apply_intents, ops::finish_operations, update_folders)
                     .chain()
                     .in_set(FileExplorerSystems),
             )
@@ -65,7 +70,7 @@ impl Plugin for FileExplorerPlugin {
                 .register_setting::<ShowIgnoredFiles>();
         }
         bedtime_workbench::PanelsAppExt::add_panel::<FileExplorer>(app);
-        view::install_actions(app);
+        workbench::install_actions(app);
     }
 }
 
@@ -243,6 +248,8 @@ impl TreeFilter {
 #[derive(Component, Default)]
 pub struct ExplorerView {
     rows: Arc<[Row]>,
+    /// The files' Git states, as drawn.
+    pub(crate) git: Arc<std::collections::HashMap<String, vcs::GitState>>,
     /// What `rows` was worked out from: root, tree generation, folders
     /// revision, what shows.
     rows_from: Option<(PathBuf, u64, u64, TreeFilter)>,
@@ -260,7 +267,7 @@ pub struct ExplorerView {
     typed: String,
     typed_at: f64,
     /// A name being typed (new file or folder, rename).
-    naming: Option<view::Naming>,
+    naming: Option<workbench::Naming>,
     /// Rows moving as folders open and close.
     motions: motion::Motions,
     /// The entry whose tooltip shows, and its metadata.
@@ -313,9 +320,119 @@ pub struct Row {
     /// For an open folder: still being read, or why it couldn't be.
     pub loading: bool,
     pub error: Option<String>,
+    /// What a folder is to its build (a module, a source root, a package);
+    /// `Plain` for files.
+    pub role: FolderRole,
 }
 
-/// A folder's entry.
+/// What a folder is to the build it's in, as IntelliJ tells them apart: by
+/// colour, and a package by its icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FolderRole {
+    #[default]
+    Plain,
+    /// A build's module: it has a Gradle build script.
+    Module,
+    /// Where a source set's code is (`src/main/kotlin`, a crate's `src`).
+    Sources,
+    /// Where tests are (`src/test/kotlin`, a crate's `tests`).
+    Tests,
+    /// A source set's resources (`src/main/resources`, Android's `res`).
+    Resources,
+    /// A folder inside a source root: a package.
+    Package,
+    /// What the build makes or keeps for itself (`build`, `.gradle`,
+    /// `target`).
+    Generated,
+}
+
+/// What `folder` (`kind`, as listed) is to its build. Looks only at what's
+/// been listed already.
+fn folder_role(folders: &Folders, folder: &Path, kind: EntryKind) -> FolderRole {
+    if kind != EntryKind::Directory {
+        return FolderRole::Plain;
+    }
+    let lists = |folder: &Path, names: &[&str]| {
+        folders.entries(folder).is_some_and(|entries| {
+            entries.iter().any(|entry| names.contains(&entry.name.as_str()))
+        })
+    };
+    if lists(folder, &["build.gradle.kts", "build.gradle"]) {
+        return FolderRole::Module;
+    }
+    // An Xcode app (`iosApp`), and a build's group of modules at its top
+    // (`feature`, `platform`): shown as what they hold.
+    let xcode = folders.entries(folder).is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry.name.ends_with(".xcodeproj") || entry.name.ends_with(".xcworkspace"))
+    });
+    let name = folder
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let group = matches!(
+        name.as_str(),
+        "feature" | "features" | "platform" | "core" | "shared" | "common" | "libs" | "library" | "libraries" | "modules"
+    ) && folder
+        .parent()
+        .is_some_and(|parent| lists(parent, &["settings.gradle.kts", "settings.gradle"]));
+    if xcode || group {
+        return FolderRole::Module;
+    }
+    let crate_folder = || folder.parent().is_some_and(|parent| lists(parent, &["Cargo.toml"]));
+    folder_role_by_path(folder, crate_folder)
+}
+
+/// [`folder_role`] from the path alone, but for whether it's in a Rust
+/// crate's folder (`crate_folder`, asked only when that matters).
+pub(crate) fn folder_role_by_path(folder: &Path, crate_folder: impl Fn() -> bool) -> FolderRole {
+    let name_of = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let name = name_of(folder);
+    if matches!(
+        name.as_str(),
+        "build" | "out" | "target" | ".gradle" | ".kotlin" | ".idea" | ".cxx" | "node_modules"
+            | ".git"
+    ) {
+        return FolderRole::Generated;
+    }
+    // `src/<set>/<this>`, where a source set is `main`, `test`,
+    // `commonMain`, `androidUnitTest`...
+    let set = folder.parent();
+    let in_source_set = set
+        .and_then(Path::parent)
+        .is_some_and(|src| name_of(src) == "src");
+    let testing = set.is_some_and(|set| name_of(set).to_ascii_lowercase().contains("test"));
+    if in_source_set {
+        match name.as_str() {
+            "kotlin" | "java" | "scala" | "groovy" | "swift" | "aidl" => {
+                return if testing { FolderRole::Tests } else { FolderRole::Sources };
+            }
+            "resources" | "res" | "composeResources" | "assets" => return FolderRole::Resources,
+            _ => {}
+        }
+    }
+    // Inside a JVM source root: a package.
+    let in_source_root = folder.ancestors().skip(1).any(|ancestor| {
+        matches!(name_of(ancestor).as_str(), "kotlin" | "java" | "scala" | "groovy")
+            && ancestor
+                .parent()
+                .and_then(Path::parent)
+                .is_some_and(|src| name_of(src) == "src")
+    });
+    if in_source_root {
+        return FolderRole::Package;
+    }
+    match name.as_str() {
+        "src" if crate_folder() => FolderRole::Sources,
+        "tests" | "benches" if crate_folder() => FolderRole::Tests,
+        _ => FolderRole::Plain,
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub path: PathBuf,
@@ -453,7 +570,10 @@ fn update_folders(world: &mut World) {
                     Some(view) if view.showing == Some(Showing::Columns) => {
                         column_folders(&root, view.selected.as_deref(), listed)
                     }
-                    _ => tree.expanded_folders(&root).collect(),
+                    _ => {
+                        let filter = tree.filter(world.resource::<FileExplorerDefaults>());
+                        compacted(tree.expanded_folders(&root).collect(), listed, filter)
+                    }
                 })
                 .collect();
             wanted.sort();
@@ -675,6 +795,69 @@ pub fn rows(root: &Path, tree: &FileExplorer, folders: &Folders, filter: TreeFil
     rows
 }
 
+/// `open` and the folders read to show them compacted: each open folder's
+/// folders, to learn which hold just one folder, and the folders down such
+/// chains (`com` in `com/example/app`).
+fn compacted(open: Vec<PathBuf>, folders: &Folders, filter: TreeFilter) -> Vec<PathBuf> {
+    let mut wanted = open.clone();
+    let mut chains: Vec<PathBuf> = Vec::new();
+    for folder in &open {
+        for entry in visible(folders, folder, filter) {
+            if entry.kind == EntryKind::Directory {
+                chains.push(entry.path.clone());
+            }
+        }
+    }
+    while let Some(folder) = chains.pop() {
+        if wanted.len() >= MAX_FOLDERS {
+            break;
+        }
+        if let Some(only) = only_folder(folders, &folder, filter) {
+            chains.push(only.path.clone());
+        }
+        wanted.push(folder);
+    }
+    wanted
+}
+
+/// `folder`'s entries `filter` lets through.
+fn visible<'a>(
+    folders: &'a Folders,
+    folder: &Path,
+    filter: TreeFilter,
+) -> impl Iterator<Item = &'a Entry> {
+    folders
+        .entries(folder)
+        .unwrap_or_default()
+        .iter()
+        .filter(move |entry| (filter.hidden || !entry.hidden) && (filter.ignored || !entry.ignored))
+}
+
+/// The folder `folder` holds, when it holds nothing else: the two show as
+/// one row, as IntelliJ compacts middle packages.
+fn only_folder<'a>(folders: &'a Folders, folder: &Path, filter: TreeFilter) -> Option<&'a Entry> {
+    let mut entries = visible(folders, folder, filter);
+    let only = entries.next()?;
+    (entries.next().is_none() && only.kind == EntryKind::Directory).then_some(only)
+}
+
+/// How a compacted row joins its folders' names: with dots for packages
+/// (folders inside a source folder, `com.example.app`), else with slashes.
+fn joiner(root: &Path, folder: &Path) -> &'static str {
+    let package = folder
+        .parent()
+        .and_then(|parent| parent.strip_prefix(root).ok())
+        .is_some_and(|relative| {
+            relative.components().any(|c| {
+                matches!(
+                    c.as_os_str().to_str(),
+                    Some("kotlin" | "java" | "scala" | "groovy")
+                )
+            })
+        });
+    if package { "." } else { "/" }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push(
     rows: &mut Vec<Row>,
@@ -688,6 +871,31 @@ fn push(
     folders: &Folders,
     filter: TreeFilter,
 ) {
+    // A folder holding only a folder shows as one row with it, down the
+    // chain: the row is the last folder's. Its role is the first's
+    // (`composeResources/drawable` is resources), else the last's
+    // (`main/kotlin` is sources).
+    let first_role = if depth > 0 {
+        folder_role(folders, path, kind)
+    } else {
+        FolderRole::Plain
+    };
+    let mut path = path.to_owned();
+    let mut name = name;
+    let (mut hidden, mut ignored) = (hidden, ignored);
+    if kind == EntryKind::Directory && depth > 0 {
+        let join = joiner(root, &path);
+        // A source folder (`kotlin`) stays apart from its packages.
+        while let Some(only) = only_folder(folders, &path, filter)
+            .filter(|only| joiner(root, &only.path) == join)
+        {
+            name = format!("{name}{join}{}", only.name);
+            path = only.path.clone();
+            hidden |= only.hidden;
+            ignored |= only.ignored;
+        }
+    }
+    let path = path.as_path();
     let open = kind == EntryKind::Directory
         && path
             .strip_prefix(root)
@@ -705,6 +913,10 @@ fn push(
         error: open
             .then(|| folders.error(path).map(str::to_owned))
             .flatten(),
+        role: match first_role {
+            FolderRole::Plain if depth > 0 => folder_role(folders, path, kind),
+            role => role,
+        },
     });
     for entry in entries.into_iter().flatten() {
         let hidden = hidden || entry.hidden;
@@ -782,6 +994,7 @@ pub fn columns(
                     expanded: chain.get(index + 1) == Some(&entry.path),
                     loading: false,
                     error: None,
+                    role: folder_role(folders, &entry.path, entry.kind),
                 })
             })
             .collect();
