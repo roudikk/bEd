@@ -10,13 +10,23 @@ use bevy::{prelude::*, window::PrimaryWindow};
 /// bEd's own keys for actions that have none (VS Code's, where it has them).
 const KEYS: &bedtime::workbench::Keymap = {
     use bedtime::workbench::{KeyChord, Modifiers};
-    &[(
-        "workbench.command_palette",
-        &[
-            KeyChord::new(Modifiers::PRIMARY.union(Modifiers::SHIFT), KeyCode::KeyP),
-            KeyChord::new(Modifiers::NONE, KeyCode::F1),
-        ],
-    )]
+    &[
+        (
+            "workbench.command_palette",
+            &[
+                KeyChord::new(Modifiers::PRIMARY.union(Modifiers::SHIFT), KeyCode::KeyP),
+                KeyChord::new(Modifiers::NONE, KeyCode::F1),
+            ],
+        ),
+        // The detekt plugin's AutoCorrect, beside Reformat Code (Ctrl+Alt+L).
+        (
+            "gradle.detekt_auto_correct",
+            &[KeyChord::new(
+                Modifiers::PRIMARY.union(Modifiers::ALT),
+                KeyCode::Semicolon,
+            )],
+        ),
+    ]
 };
 
 /// Add it after the plugins whose status items and actions it arranges.

@@ -130,6 +130,8 @@ pub enum TargetKind {
     Web,
     /// A JVM program's `run` (the `application` plugin: a server, a tool).
     Jvm,
+    /// Tests the editor's gutter ran: a test task, given `--tests filter`.
+    Test { filter: String },
 }
 
 impl TargetKind {
@@ -142,6 +144,7 @@ impl TargetKind {
             TargetKind::Ios { .. } => 3,
             TargetKind::Web => 4,
             TargetKind::Jvm => 5,
+            TargetKind::Test { .. } => 6,
         }
     }
 }

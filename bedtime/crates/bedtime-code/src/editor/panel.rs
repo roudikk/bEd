@@ -232,6 +232,8 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::lsp::LanguageServersPlugin)
             .add_plugins(crate::history::install)
             .add_plugins(crate::everywhere::install)
+            .add_message::<SymbolClicked>()
+            .init_resource::<ClickClaims>()
             .add_menu_item::<crate::structure::GoToSymbol>(Edit, "code")
             .add_menu_item::<ToggleWordWrap>(View, "editor")
             .add_menu_item::<crate::lsp::GoToDefinition>(Edit, "code")
@@ -277,6 +279,32 @@ pub struct EditorPanel {
     focused: bool,
     #[reflect(ignore)]
     drawn: u64,
+/// Files whose Cmd/Ctrl-clicks something other than a language server
+/// answers (`SymbolClicked`): a version catalog's, say.
+#[derive(Resource, Default)]
+pub struct ClickClaims(
+    pub Vec<fn(&std::path::Path, Option<(&TextBuffer, usize)>) -> bool>,
+);
+
+impl ClickClaims {
+    /// Whether a click on `at` (a text and byte) in `file` is claimed; with
+    /// no `at`, whether any click in the file may be.
+    pub fn claims(world: &World, file: &std::path::Path, at: Option<(&TextBuffer, usize)>) -> bool {
+        world
+            .get_resource::<ClickClaims>()
+            .is_some_and(|claims| claims.0.iter().any(|claims| claims(file, at)))
+    }
+}
+
+/// Cmd/Ctrl-click on `byte` of `file`, shown in `panel`, in a file claimed
+/// by `ClickClaims`.
+#[derive(Message, Clone, Debug)]
+pub struct SymbolClicked {
+    pub panel: Entity,
+    pub file: std::path::PathBuf,
+    pub byte: usize,
+}
+
 }
 
 /// Draw the editor of `panel` (which has an `EditorPanel` and a document) in
@@ -446,12 +474,21 @@ fn draw(
         None => editor.view.set_syntax(None),
     }
     editor.view.syntax_palette = syntax::SyntaxPalette::from_theme(context.theme);
-    editor.view.language_tools = crate::lsp::server_of(world, panel).is_some();
-    editor.view.set_diagnostics(
+    gutter_marks(world, &mut editor, document, info.revision);
+    let file = world.bedtime().document_file(document);
+    editor.view.debug = crate::debugging::line_state(world, file.as_deref());
+    let server = crate::lsp::server_of(world, panel).is_some();
+    let claimed = || {
+        let file = world.bedtime().document_file(document);
+        file.is_some_and(|file| ClickClaims::claims(world, &file, None))
+    };
+    editor.view.language_tools = server || claimed();
+    editor.view.set_diagnostics(crate::lint::shown(
         world
             .get::<crate::lsp::DocumentServer>(document.entity())
             .and_then(|server| server.diagnostics.clone()),
-    );
+        world.get::<crate::lint::LintDiagnostics>(document.entity()),
+    ));
     // Keyboard focus follows the panel's: the text takes it when the panel
     // becomes focused, and gives it up when another panel is.
     let focused = world
@@ -494,6 +531,18 @@ fn draw(
         None => {}
     }
     let shown = editor.view.show(ui, id, &mut session, context.motion);
+    // Cmd/Ctrl-click without a language server, in a file something else
+    // claims (a version catalog's): theirs to answer.
+    if let Ok(output) = &shown
+        && let Some(byte) = output.definition_clicked
+        && let Some(file) = session.world.bedtime().document_file(document)
+        && (crate::lsp::server_of(session.world, panel).is_none()
+            || session.snapshot().is_ok_and(|snapshot| {
+                ClickClaims::claims(session.world, &file, Some((&snapshot.text, byte)))
+            }))
+    {
+        session.world.write_message(SymbolClicked { panel, file, byte });
+    }
     world.entity_mut(panel).insert(editor);
     if let Ok(output) = &shown
         && let Some(request) = output.diff_request.clone()
@@ -508,7 +557,23 @@ fn draw(
         && crate::lsp::server_of(world, panel).is_some()
     {
         crate::lsp::assist::draw(ui, world, context, panel, output);
-        crate::lsp::actions::draw(ui, world, panel, output);
+        crate::lsp::actions::draw(ui, world, context, panel, output);
+    } else if let Ok(output) = &shown
+        && world
+            .get_resource::<crate::lsp::LocalCompletions>()
+            .is_some_and(|local| !local.0.is_empty())
+    {
+        // No server (yet): completions of bEd's own, and a usages popup for
+        // files something else answers clicks in.
+        crate::lsp::assist::draw(ui, world, context, panel, output);
+        crate::lsp::actions::draw(ui, world, context, panel, output);
+    } else if let Ok(output) = &shown
+        && world
+            .get::<EditorPanel>(panel)
+            .is_some_and(|editor| editor.view.language_tools)
+    {
+        // A file something else answers clicks in: its usages popup.
+        crate::lsp::actions::draw(ui, world, context, panel, output);
     }
     // Over the panel: the text's response can reach past it (scrolled).
     let area = ui.max_rect().intersect(ui.clip_rect());

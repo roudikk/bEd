@@ -18,6 +18,10 @@
 //! Actions: Run… (a picker), Run Again, Stop, Refresh Run Targets and Start
 //! Android Emulator. An app draws its own Run button from `RunTargets`, as
 //! bEd's titlebar does.
+pub mod catalog;
+pub mod detekt;
+pub mod devices;
+pub mod testing;
 pub mod discovery;
 pub mod launch;
 mod picker;
@@ -87,9 +91,14 @@ pub struct GradlePlugin;
 
 impl Plugin for GradlePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<RunTargets>()
+        app.add_plugins(detekt::DetektPlugin)
+            .init_resource::<RunTargets>()
             .init_resource::<RunMemory>()
             .init_resource::<RunPicker>()
+            .init_resource::<AndroidDevices>()
+            .init_resource::<testing::TestRuns>()
+            .add_plugins(catalog::install)
+            .add_systems(Update, (testing::run_requests, testing::collect_results))
             .persist::<RunMemory, WorkbenchStore>()
             .add_action_handler::<Run>(
                 Handler::new(|world, _| picker::open(world))
@@ -204,6 +213,70 @@ pub struct RunMemory {
     pub projects: Vec<GradleProject>,
     #[serde(default)]
     pub fingerprint: Option<u64>,
+    /// The Android device chosen to run on (a `devices::Device`'s id).
+    #[serde(default)]
+    pub device: Option<String>,
+}
+
+/// The Android devices to run on, as last listed (in the background).
+#[derive(Resource, Default)]
+pub struct AndroidDevices {
+    pub list: Vec<devices::Device>,
+    listing: Option<ManagedTask<Vec<devices::Device>>>,
+    listed_at: Option<Instant>,
+}
+
+impl AndroidDevices {
+    pub fn is_listing(&self) -> bool {
+        self.listing.is_some()
+    }
+}
+
+/// List the Android devices again (in the background), unless that's
+/// under way or was done in the last few seconds.
+pub fn refresh_devices(world: &mut World) {
+    let devices = world.resource::<AndroidDevices>();
+    if devices.listing.is_some()
+        || devices
+            .listed_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+    {
+        return;
+    }
+    let Some(root) = world.resource::<RunTargets>().root.clone() else {
+        return;
+    };
+    let host = Host::current();
+    let Some(sdk) = toolchain::android_sdk(&root, &host, Path::is_file) else {
+        return;
+    };
+    let platform = host.platform;
+    if let Ok(task) = world.resource_mut::<ManagedWork>().spawn_task(
+        None,
+        "List Android devices",
+        move |_| devices::list(&sdk, platform),
+    ) {
+        world.resource_mut::<AndroidDevices>().listing = Some(task);
+    }
+}
+
+/// Choose the Android device to run on (a `devices::Device`'s id).
+pub fn select_device(world: &mut World, id: &str) {
+    let mut memory = world.resource_mut::<RunMemory>();
+    if memory.device.as_deref() != Some(id) {
+        memory.device = Some(id.to_owned());
+    }
+}
+
+/// The Android device chosen to run on, if it's listed; else the one a run
+/// would use (the first online, else the first virtual device).
+pub fn selected_device(world: &World) -> Option<&devices::Device> {
+    let list = &world.resource::<AndroidDevices>().list;
+    let chosen = world.resource::<RunMemory>().device.as_deref();
+    chosen
+        .and_then(|id| list.iter().find(|device| device.id == id))
+        .or_else(|| list.iter().find(|device| device.is_online()))
+        .or_else(|| list.first())
 }
 
 /// The last target run, if it's still one of the build's.
@@ -395,6 +468,18 @@ fn collect(world: &mut World) {
         }
     }
 
+    let listed = world
+        .resource::<AndroidDevices>()
+        .listing
+        .as_ref()
+        .and_then(|task| task.try_recv().ok());
+    if let Some(list) = listed {
+        let mut devices = world.resource_mut::<AndroidDevices>();
+        devices.list = list;
+        devices.listing = None;
+        devices.listed_at = Some(Instant::now());
+    }
+
     let checked = world
         .resource::<RunTargets>()
         .preparing
@@ -404,6 +489,9 @@ fn collect(world: &mut World) {
         && let Some((target, _)) = world.resource_mut::<RunTargets>().preparing.take()
     {
         let result = result.and_then(|device| start(world, &target, Some(device)));
+        // A device booted for it is online now.
+        world.resource_mut::<AndroidDevices>().listed_at = None;
+        refresh_devices(world);
         if let Err(error) = result {
             world.bedtime_mut().request_error_dialog(ErrorDialog {
                 title: format!("Run {}", target.label),
@@ -516,8 +604,10 @@ fn context(world: &World, root: &Path, device: Option<String>) -> launch::Contex
     }
 }
 
-/// Before an Android target runs: is a device online? Asked of `adb` in the
-/// background; the run starts when it says one is (`collect`).
+/// Before an Android target runs: the device chosen, booted if it's a
+/// virtual device that isn't running (else the first online, else the first
+/// virtual device). Done in the background; the run starts when the device
+/// is ready (`collect`).
 fn check_device(world: &mut World, target: RunTarget) -> Result<(), String> {
     if world.resource::<RunTargets>().preparing.is_some() {
         return Err("An Android run is already being started".into());
@@ -527,45 +617,14 @@ fn check_device(world: &mut World, target: RunTarget) -> Result<(), String> {
     let sdk = context.android_sdk.clone().ok_or(
         "The Android SDK wasn't found. Set ANDROID_HOME, or sdk.dir in the build's local.properties.",
     )?;
+    let chosen = world.resource::<RunMemory>().device.clone();
     let task = world.resource_mut::<ManagedWork>().spawn_task(
         None,
-        "Find an Android device",
-        move |_| online_device(&sdk, context.platform),
+        "Get the Android device ready",
+        move |_| devices::prepare(&sdk, context.platform, chosen.as_deref()),
     )?;
     world.resource_mut::<RunTargets>().preparing = Some((target, task));
     Ok(())
-}
-
-/// The first device `adb` has online, or why there's none.
-fn online_device(sdk: &Path, platform: Platform) -> Result<String, String> {
-    let adb = toolchain::adb(sdk, platform);
-    let output = discovery::quiet_command(&adb)
-        .arg("devices")
-        .output()
-        .map_err(|error| format!("adb couldn't start ({}): {error}", adb.display()))?;
-    let listed = String::from_utf8_lossy(&output.stdout);
-    if let Some(device) = toolchain::online_devices(&listed).into_iter().next() {
-        return Ok(device);
-    }
-    let avds = list_avds(sdk, platform);
-    Err(match avds.first() {
-        Some(avd) => format!(
-            "No Android device is online. Connect one, or start an emulator: \
-             Start Android Emulator boots {avd}."
-        ),
-        None => "No Android device is online, and there's no emulator to start. \
-                 Connect a device, or create a virtual device in Android Studio."
-            .to_owned(),
-    })
-}
-
-/// The SDK's virtual devices.
-fn list_avds(sdk: &Path, platform: Platform) -> Vec<String> {
-    discovery::quiet_command(toolchain::emulator(sdk, platform))
-        .arg("-list-avds")
-        .output()
-        .map(|output| toolchain::avds(&String::from_utf8_lossy(&output.stdout)))
-        .unwrap_or_default()
 }
 
 /// Boot the first virtual device, left running on its own.
@@ -575,7 +634,7 @@ fn start_emulator(world: &mut World, _: ActionInvocation) -> ActionResult {
     let sdk = toolchain::android_sdk(&root, &host, Path::is_file)
         .ok_or("The Android SDK wasn't found")?;
     let platform = host.platform;
-    let avd = list_avds(&sdk, platform)
+    let avd = devices::avds(&sdk, platform)
         .into_iter()
         .next()
         .ok_or("There's no Android virtual device to start")?;

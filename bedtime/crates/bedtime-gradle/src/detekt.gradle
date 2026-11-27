@@ -1,0 +1,29 @@
+// bEd: detekt as the build sets it up (its version, plugins, config and
+// baseline), so the editor can lint a file the way `./gradlew detekt` would.
+// Written by `bedDetektSetup` to the file `-PbedDetektOut` names, one
+// `kind<TAB>value` a line.
+allprojects {
+    plugins.withId("io.gitlab.arturbosch.detekt") {
+        tasks.register("bedDetektSetup") {
+            def cli = project.configurations.findByName("detekt")
+            def rules = project.configurations.findByName("detektPlugins")
+            // A plugin that's a project of the build (its own rules) is built.
+            if (rules != null) dependsOn(rules)
+            doLast {
+                def detekt = project.extensions.findByName("detekt")
+                def lines = []
+                cli?.files?.each { lines << "cli\t" + it.absolutePath }
+                rules?.files?.each { lines << "plugin\t" + it.absolutePath }
+                try { detekt.config.files.each { lines << "config\t" + it.absolutePath } } catch (ignored) {}
+                try {
+                    def baseline = detekt.baseline
+                    def file = (baseline instanceof File) ? baseline : baseline?.getOrNull()?.asFile
+                    if (file != null) lines << "baseline\t" + file.name
+                } catch (ignored) {}
+                try { if (detekt.buildUponDefaultConfig) lines << "flag\tbuildUponDefaultConfig" } catch (ignored) {}
+                try { if (detekt.allRules) lines << "flag\tallRules" } catch (ignored) {}
+                new File(project.property("bedDetektOut").toString()).text = lines.join("\n")
+            }
+        }
+    }
+}

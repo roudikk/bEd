@@ -5,6 +5,7 @@ pub mod editor;
 pub mod everywhere;
 pub mod history;
 pub mod keymap;
+pub mod lint;
 pub mod lsp;
 pub mod structure;
 pub mod syntax;
@@ -16,8 +17,8 @@ pub use editor::{
     TrimTrailingWhitespace, WrapLines,
 };
 pub use editor::{
-    CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
-    draw_editor, navigate_change,
+    ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
+    SymbolClicked, draw_editor, navigate_change,
 };
 pub use structure::{GoToSymbol, StructurePanel};
 pub use todos::TodoPanel;

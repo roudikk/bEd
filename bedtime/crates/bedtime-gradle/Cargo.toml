@@ -13,5 +13,7 @@ bedtime-ui.workspace = true
 bedtime-workbench = { workspace = true, features = ["persistence"] }
 bedtime-persistence.workspace = true
 bedtime-terminal.workspace = true
+bedtime-code.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+ureq.workspace = true

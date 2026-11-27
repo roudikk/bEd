@@ -32,6 +32,7 @@ pub use actions::{
     ask_symbols, run_command, show_places,
 };
 pub(crate) mod assist;
+pub use assist::{LocalCompletion, LocalCompletions};
 mod documentation;
 mod documents;
 pub use documents::*;

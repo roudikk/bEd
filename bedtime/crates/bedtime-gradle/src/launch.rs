@@ -114,6 +114,17 @@ pub fn launch(target: &RunTarget, context: &Context) -> Result<Launch, String> {
             let script = ios_script(&context.root, project, &derived);
             Ok(context.shell(context.script_path(target), script))
         }
+        TargetKind::Test { filter } => {
+            let task = target.task.as_deref().ok_or("It has no Gradle task")?;
+            Ok(Launch {
+                program: context.gradle(),
+                // --rerun: run them even when the test task is up to date, as
+                // IntelliJ does (Gradle would otherwise skip them).
+                args: vec![task.to_owned(), "--rerun".to_owned(), "--tests".to_owned(), filter.clone()],
+                env: context.env(),
+                script: None,
+            })
+        }
         _ => {
             let task = target.task.as_deref().ok_or("It has no Gradle task")?;
             Ok(Launch {
