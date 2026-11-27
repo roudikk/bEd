@@ -35,6 +35,9 @@ pub struct Host {
     input: BufWriter<ChildStdin>,
     /// Behind a lock only so the host can live in a resource.
     replies: Mutex<Receiver<Reply>>,
+    /// The classpath list and argument file written for it: removed when it
+    /// stops (they piled up in the cache, one pair per start).
+    files: Vec<std::path::PathBuf>,
 }
 
 impl Host {
@@ -46,6 +49,9 @@ impl Host {
     ) -> Result<Self, String> {
         static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let started = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if started == 0 {
+            sweep_old_lists();
+        }
         let list = crate::project::cache().join(format!(
             "host-classpath-{}-{started}.txt",
             std::process::id()
@@ -57,16 +63,37 @@ impl Host {
             .collect::<Vec<_>>()
             .join("\n");
         std::fs::write(&list, text).map_err(|e| e.to_string())?;
-        let mut child = quiet(Command::new(toolchain.tool("java")))
-            .args([
-                "-Xss8m",
-                "-XX:+UseSerialGC",
-                "--enable-native-access=ALL-UNNAMED",
-            ])
-            .arg("-Dskiko.renderApi=SOFTWARE")
-            .arg("-cp")
-            .arg(host)
-            .arg("BedPreviewHost")
+        let mut java = quiet(Command::new(toolchain.tool("java")));
+        java.args(["-Xss8m", "--enable-native-access=ALL-UNNAMED"]);
+        if let Some(listing) = &classpath.android {
+            // layoutlib wants its classes on the JVM's own classpath (too long
+            // for a command line: an argument file), and attaches an agent
+            // to itself (Paparazzi's ByteBuddy).
+            let mut entries: Vec<&std::path::PathBuf> = classpath.entries.iter().collect();
+            let host = host.to_owned();
+            entries.push(&host);
+            let arguments = list.with_extension("args");
+            std::fs::write(
+                &arguments,
+                format!(
+                    "-cp\n{}\n",
+                    crate::project::argument(&crate::project::join(&entries))
+                ),
+            )
+            .map_err(|e| e.to_string())?;
+            java.arg(format!("@{}", arguments.display()))
+                .arg("-Djdk.attach.allowAttachSelf=true")
+                .arg("-Djava.awt.headless=true")
+                .arg("BedAndroidPreviewHost")
+                .arg(listing);
+        } else {
+            java.arg("-XX:+UseSerialGC")
+                .arg("-Dskiko.renderApi=SOFTWARE")
+                .arg("-cp")
+                .arg(host)
+                .arg("BedPreviewHost");
+        }
+        let mut child = java
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -90,6 +117,7 @@ impl Host {
             child,
             input,
             replies: Mutex::new(replies),
+            files: vec![list.clone(), list.with_extension("args")],
         };
         host.send(&["classpath", &list.to_string_lossy()])?;
         Ok(host)
@@ -120,6 +148,9 @@ impl Drop for Host {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 
@@ -198,5 +229,21 @@ mod tests {
             matches!(read_reply(&mut input).unwrap(), Reply::Error { message, .. } if message == "boom")
         );
         assert!(read_reply(&mut input).is_err());
+    }
+}
+
+/// Lists left by hosts of earlier runs (before they were removed on stop, or
+/// a run that crashed): any not this process's.
+fn sweep_old_lists() {
+    let Ok(entries) = std::fs::read_dir(crate::project::cache()) else {
+        return;
+    };
+    let mine = format!("host-classpath-{}-", std::process::id());
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("host-classpath-") && !name.starts_with(&mine) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }

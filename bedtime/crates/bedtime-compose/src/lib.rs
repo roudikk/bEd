@@ -6,9 +6,11 @@
 //! built and its JVM classpath learnt (`project`), and a preview host (a
 //! small Java program, `host/BedPreviewHost.java`) renders each preview with
 //! Compose Desktop's `ImageComposeScene` (`host`). Frames come back as
-//! pixels; a preview plays (its animations run) while it's played or being
-//! used, and clicks, drags and scrolling reach it as a finger's would. Saving
-//! a Kotlin file in the build rebuilds it and renders again.
+//! pixels. A preview is a still frame (as it settles) until it's made
+//! interactive, as IntelliJ's interactive mode: then it runs live, and
+//! clicks, drags and scrolling reach it as a finger's would; Play runs its
+//! animations. Saving a Kotlin file in the build rebuilds it and renders
+//! again. The panel opens by itself beside a file with previews.
 //!
 //! What runs is the module's JVM (desktop) target: a Kotlin Multiplatform
 //! module needs `jvm()` among its targets. Android-only previews (layoutlib)
@@ -39,8 +41,9 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const LIVE_AFTER_USE: Duration = Duration::from_secs(4);
 /// A preview that isn't playing is shown this far in (entrances done).
 const SETTLED: Duration = Duration::from_millis(1500);
-/// Saves this close together rebuild once.
-const SAVE_PAUSE: Duration = Duration::from_millis(400);
+/// Saves this close together rebuild once: a build waits for saving
+/// (autosave, as typing goes on) to pause.
+const SAVE_PAUSE: Duration = Duration::from_millis(1500);
 
 impl bedtime_workbench::ShowPanel for ComposePreviewPanel {
     const SHOW: &'static str = "compose.show_preview";
@@ -55,27 +58,99 @@ impl Plugin for ComposePreviewPlugin {
             .init_resource::<Sessions>()
             .init_resource::<LastKotlinFile>()
             .init_resource::<MultipreviewIndex>()
+            .init_resource::<AutoOpen>()
             .add_panel_opened_by::<ComposePreviewPanel>(Handler::new(|world, invocation| {
-                // Beside the editor it previews, as IntelliJ's split editor:
-                // the editor's own area split, the previews on the right.
                 let editor = invocation
                     .entity
                     .filter(|&panel| world.get::<bedtime_code::EditorPanel>(panel).is_some())
                     .or_else(|| focused_editor(world).map(|(panel, _)| panel));
-                let area = editor
-                    .and_then(|panel| world.get::<bedtime_ui::layouts::InArea>(panel).map(|a| a.0))
-                    .and_then(|area| world.bedtime_mut().layouts_mut().split_in_two(area));
-                let placement = match (area, editor) {
-                    (Some(area), _) => Placement::In(area),
-                    (None, Some(editor)) => Placement::From(editor),
-                    (None, None) => Placement::Focused,
-                };
-                world
-                    .bedtime_mut()
-                    .open_panel_at(ComposePreviewPanel::default(), placement)
-                    .map(|_| ())
+                open_beside(world, editor, true).map(|_| ())
             }))
             .add_systems(Update, update);
+    }
+}
+
+/// Open a preview panel beside `editor`, as IntelliJ's split editor: the
+/// editor's own area split, the previews on the right.
+fn open_beside(world: &mut World, editor: Option<Entity>, focus: bool) -> Result<Entity, String> {
+    let area = editor
+        .and_then(|panel| world.get::<bedtime_ui::layouts::InArea>(panel).map(|a| a.0))
+        .and_then(|area| world.bedtime_mut().layouts_mut().split_in_two(area));
+    let placement = match (area, editor) {
+        (Some(area), _) => Placement::In(area),
+        (None, Some(editor)) => Placement::From(editor),
+        (None, None) => Placement::Focused,
+    };
+    let place = bedtime_ui::layouts::Place::at(placement).focus(focus);
+    let panel = world.spawn((ComposePreviewPanel::default(), place)).id();
+    world.flush();
+    world
+        .get_entity(panel)
+        .map(|_| panel)
+        .map_err(|_| "The panel couldn't be placed".to_owned())
+}
+
+/// Previews open by themselves beside a Kotlin file that has some, as
+/// IntelliJ shows its split editor, until a panel opened so is closed: then
+/// only `compose.show_preview` opens one.
+#[derive(Resource, Default)]
+struct AutoOpen {
+    /// Files already looked at for previews.
+    checked: std::collections::HashSet<PathBuf>,
+    /// The file being looked at and its module, while its build's index
+    /// comes: finding a module touches the disk, too slow each frame.
+    pending: Option<(PathBuf, Module)>,
+    opened: Option<Entity>,
+    declined: bool,
+}
+
+/// Open previews beside the focused editor if its file has some and none
+/// are shown.
+fn auto_open(world: &mut World, any_panel: bool) {
+    let auto = world.resource::<AutoOpen>();
+    if auto.declined {
+        return;
+    }
+    if let Some(opened) = auto.opened
+        && world.get::<ComposePreviewPanel>(opened).is_none()
+    {
+        let mut auto = world.resource_mut::<AutoOpen>();
+        auto.opened = None;
+        auto.declined = true;
+        return;
+    }
+    if any_panel {
+        return;
+    }
+    let Some((editor, file)) = focused_editor(world) else {
+        return;
+    };
+    if world.resource::<AutoOpen>().checked.contains(&file) {
+        return;
+    }
+    let pending = world.resource::<AutoOpen>().pending.clone();
+    let module = match pending {
+        Some((pending, module)) if pending == file => module,
+        _ => {
+            let Some(module) = Module::of(&file) else {
+                world.resource_mut::<AutoOpen>().checked.insert(file);
+                return;
+            };
+            world.resource_mut::<AutoOpen>().pending = Some((file.clone(), module.clone()));
+            module
+        }
+    };
+    // Multipreview annotations count too: wait for the build's.
+    index_build(world, &module.root);
+    let Some(index) = world.resource::<MultipreviewIndex>().get(&module.root) else {
+        return;
+    };
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let has_previews = !discovery::previews(&text, &name, index).previews.is_empty();
+    world.resource_mut::<AutoOpen>().checked.insert(file);
+    if has_previews && let Ok(panel) = open_beside(world, Some(editor), false) {
+        world.resource_mut::<AutoOpen>().opened = Some(panel);
     }
 }
 
@@ -105,13 +180,24 @@ struct LastKotlinFile(Option<PathBuf>);
 #[derive(Default)]
 struct Session {
     file: Option<PathBuf>,
+    /// The file's module, looked up when the file changes or a Gradle
+    /// script is saved: finding it touches the disk, too slow each frame.
+    module: Option<Module>,
     found: FilePreviews,
     previews: Vec<Shown>,
     /// Builds the module and readies a host.
-    build: Option<ManagedTask<Result<(Classpath, PathBuf), String>>>,
+    build: Option<ManagedTask<Result<(Classpath, PathBuf, Toolchain), String>>>,
     /// A build is wanted once this has passed (saves come in bursts).
     rebuild_at: Option<Instant>,
     built: Option<(Module, Classpath, PathBuf)>,
+    /// The module whose build failed: not built again until something in
+    /// the build is saved, or Rebuild is pressed.
+    failed: Option<Module>,
+    /// When the running build started, and why.
+    building_since: Option<(Instant, &'static str)>,
+    /// Code elsewhere in the build was saved since the last build: the
+    /// previews may be out of date (Rebuild brings them up to it).
+    stale: bool,
     host: Option<Host>,
     /// Bumped whenever the previews are opened again: replies for older
     /// ones are dropped.
@@ -146,6 +232,9 @@ struct Shown {
     /// Its time, and whether that's running.
     time: Duration,
     playing: bool,
+    /// Taking the pointer, and live while it does (IntelliJ's interactive
+    /// mode); else a still frame, as it settles.
+    interactive: bool,
     live_until: Option<Instant>,
     last_tick: Option<Instant>,
     /// Frames asked for and not yet come; when the last was asked.
@@ -164,7 +253,7 @@ struct Shown {
 
 impl Shown {
     fn live(&self, now: Instant) -> bool {
-        self.playing || self.live_until.is_some_and(|until| until > now)
+        self.playing || self.interactive || self.live_until.is_some_and(|until| until > now)
     }
 }
 
@@ -210,6 +299,11 @@ fn update(world: &mut World, mut saves: Local<MessageCursor<DocumentSaveFinished
         .resource_mut::<Sessions>()
         .0
         .retain(|entity, _| panels.iter().any(|(panel, _)| panel == entity));
+    // The multipreview index fills in the background, panel or not.
+    if panels.is_empty() {
+        update_index(world, &[]);
+    }
+    auto_open(world, !panels.is_empty());
     if panels.is_empty() {
         return;
     }
@@ -338,7 +432,16 @@ fn step(
     let Some(file) = session.file.clone() else {
         return Ok(());
     };
-    let module = Module::of(&file);
+    let gradle_saved = saved.iter().any(|f| {
+        f.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("build.gradle") || name.starts_with("settings.gradle")
+        })
+    });
+    if changed_file || gradle_saved {
+        session.module = Module::of(&file);
+    }
+    let module = session.module.clone();
     if let Some(module) = &module {
         index_build(world, &module.root);
     }
@@ -347,11 +450,25 @@ fn step(
         .and_then(|m| world.resource::<MultipreviewIndex>().builds.get(&m.root))
         .map_or(0, |(version, _)| *version);
     let saved_here = saved.iter().any(|f| *f == file);
-    let saved_in_build = module.as_ref().is_some_and(|module| {
-        saved.iter().any(|f| {
-            f.starts_with(&module.root) && f.extension().is_some_and(|e| e == "kt" || e == "kts")
-        })
+    let kotlin = |f: &&PathBuf| f.extension().is_some_and(|e| e == "kt" || e == "kts");
+    // Saves in the file's own module rebuild (once saving pauses); saves
+    // elsewhere in the build only say the previews may be out of date, as
+    // Android Studio does: a build is 20 seconds or more.
+    let saved_in_module = module.as_ref().is_some_and(|module| {
+        saved
+            .iter()
+            .filter(kotlin)
+            .any(|f| f.starts_with(&module.folder))
     });
+    let saved_elsewhere = module.as_ref().is_some_and(|module| {
+        saved
+            .iter()
+            .filter(kotlin)
+            .any(|f| f.starts_with(&module.root) && !f.starts_with(&module.folder))
+    });
+    if saved_elsewhere {
+        session.stale = true;
+    }
 
     // What the file previews.
     if changed_file || saved_here || index_version != session.index_version {
@@ -377,15 +494,20 @@ fn step(
         return Err("This file isn't in a Gradle build".into());
     };
 
-    // Build when the module changes or code in the build is saved.
+    // Build when the module changes or code in the build is saved; a
+    // failed build waits for a change (or Rebuild).
     let built_for = session.built.as_ref().map(|(m, _, _)| m.clone());
+    let mut cause = "saved";
     if built_for.as_ref() != Some(&module)
+        && session.failed.as_ref() != Some(&module)
         && session.build.is_none()
         && session.rebuild_at.is_none()
     {
         session.rebuild_at = Some(now);
+        cause = "opened";
     }
-    if saved_in_build {
+    if saved_in_module {
+        session.failed = None;
         session.rebuild_at = Some(now + SAVE_PAUSE);
     }
     if let Some(at) = session.rebuild_at
@@ -393,14 +515,17 @@ fn step(
         && session.build.is_none()
     {
         session.rebuild_at = None;
+        session.stale = false;
+        session.building_since = Some((now, cause));
+        info!("compose preview: building {} ({cause})", module.name());
         let building = module.clone();
         let task = world
             .resource_mut::<ManagedWork>()
             .spawn_task(None, "Build Compose previews", move |_| {
                 let toolchain = Toolchain::find()?;
-                let host = project::host(&toolchain)?;
                 let classpath = project::build(&building, &toolchain)?;
-                Ok((classpath, host))
+                let host = project::host(&toolchain, &classpath)?;
+                Ok((classpath, host, toolchain))
             })
             .map_err(|e| e.to_string())?;
         session.build = Some(task);
@@ -408,10 +533,26 @@ fn step(
     }
     if let Some(result) = session.build.as_ref().and_then(|task| task.try_recv().ok()) {
         session.build = None;
-        let (classpath, host_folder) = result?;
+        if let Some((since, cause)) = session.building_since.take() {
+            info!(
+                "compose preview: built {} ({cause}) in {:.1}s: {}",
+                module.name(),
+                since.elapsed().as_secs_f32(),
+                if result.is_ok() { "ok" } else { "failed" }
+            );
+        }
+        if result.is_err() {
+            session.failed = Some(module.clone());
+        }
+        // The JDK was found on the build's thread: finding it reads the
+        // shell's environment, a hitch here.
+        let (classpath, host_folder, toolchain) = result?;
         session.host = None;
-        let toolchain = Toolchain::find()?;
-        session.host = Some(Host::start(&toolchain, &host_folder, &classpath)?);
+        let started = Host::start(&toolchain, &host_folder, &classpath);
+        if started.is_err() {
+            session.failed = Some(module.clone());
+        }
+        session.host = Some(started?);
         session.built = Some((module.clone(), classpath, host_folder));
         reopen(session);
         session.status = Status::Rendering;
@@ -523,6 +664,14 @@ fn step(
 fn reopen(session: &mut Session) {
     session.generation += 1;
     let generation = session.generation;
+    // A preview made interactive stays so, rebuilt.
+    let interactive: Vec<String> = session
+        .previews
+        .iter()
+        .filter(|shown| shown.interactive)
+        .map(|shown| shown.title.clone())
+        .collect();
+    let interactive = &interactive;
     if let Some(host) = session.host.as_mut() {
         for shown in &session.previews {
             let _ = host.send(&["close", &shown.id]);
@@ -547,6 +696,7 @@ fn reopen(session: &mut Session) {
                         (None, true) => format!("{} · {}", preview.function, index + 1),
                         (None, false) => preview.function.clone(),
                     };
+                    let interactive = interactive.contains(&title);
                     Shown {
                         id: format!("{generation}.{index}:{}", preview.function),
                         function: preview.function.clone(),
@@ -562,6 +712,7 @@ fn reopen(session: &mut Session) {
                         error: None,
                         time: Duration::ZERO,
                         playing: false,
+                        interactive,
                         live_until: None,
                         last_tick: None,
                         waiting: false,
@@ -655,6 +806,7 @@ fn apply(world: &mut World, panel: Entity, actions: Actions) {
     {
         session.rebuild_at = Some(Instant::now());
         session.built = None;
+        session.failed = None;
     }
     if let Some((file, line)) = actions.open_line {
         let options = bedtime_workbench::PathOptions {
@@ -701,6 +853,10 @@ fn draw_session(
                     ui.spinner();
                 }
                 _ => {}
+            }
+            if session.stale && session.status != Status::Building {
+                ui.label(egui::RichText::new("Out of date").color(ui.visuals().warn_fg_color))
+                    .on_hover_text("Code elsewhere in the build changed: Rebuild to see it");
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -759,11 +915,18 @@ fn draw_session(
         }
         ui.add_space(6.0);
         let available = ui.available_width();
-        egui::ScrollArea::vertical()
+        // One column: each frame fits the panel's width (or is shown at the
+        // zoom, scrolled to sideways).
+        egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+                // Android previews are layoutlib's stills: nothing to play.
+                let still = session
+                    .built
+                    .as_ref()
+                    .is_some_and(|(_, classpath, _)| classpath.android.is_some());
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(12.0, 16.0);
                     for shown in &mut session.previews {
                         draw_preview(
                             ui,
@@ -771,6 +934,7 @@ fn draw_session(
                             zoom,
                             available,
                             now,
+                            still,
                             session.file.as_deref(),
                             actions,
                         );
@@ -786,6 +950,7 @@ fn draw_preview(
     zoom: f32,
     available: f32,
     now: Instant,
+    still: bool,
     file: Option<&Path>,
     actions: &mut Actions,
 ) {
@@ -834,28 +999,45 @@ fn draw_preview(
             {
                 actions.open_line = Some((file.to_owned(), shown.line));
             }
-            ui.horizontal(|ui| {
-                let play = if shown.playing { "Pause" } else { "Play" };
-                if ui
-                    .small_button(play)
-                    .on_hover_text("Run its animations")
-                    .clicked()
-                {
-                    shown.playing = !shown.playing;
-                }
-                if ui
-                    .small_button("Restart")
-                    .on_hover_text("From the start")
-                    .clicked()
-                {
-                    shown.opened = false;
-                    shown.waiting = false;
-                    shown.time = Duration::ZERO;
-                    shown.frames = 0;
-                    shown.error = None;
-                }
-                ui.weak(format!("{:.1}s", shown.time.as_secs_f32()));
-            });
+            if !still {
+                ui.horizontal(|ui| {
+                    let interactive = if shown.interactive {
+                        "Stop interactive"
+                    } else {
+                        "Interactive"
+                    };
+                    if ui
+                        .selectable_label(shown.interactive, interactive)
+                        .on_hover_text(
+                            "Use it: clicks, drags and scrolling reach it, and it runs live",
+                        )
+                        .clicked()
+                    {
+                        shown.interactive = !shown.interactive;
+                        shown.pressed = false;
+                    }
+                    let play = if shown.playing { "Pause" } else { "Play" };
+                    if ui
+                        .small_button(play)
+                        .on_hover_text("Run its animations")
+                        .clicked()
+                    {
+                        shown.playing = !shown.playing;
+                    }
+                    if ui
+                        .small_button("Restart")
+                        .on_hover_text("From the start")
+                        .clicked()
+                    {
+                        shown.opened = false;
+                        shown.waiting = false;
+                        shown.time = Duration::ZERO;
+                        shown.frames = 0;
+                        shown.error = None;
+                    }
+                    ui.weak(format!("{:.1}s", shown.time.as_secs_f32()));
+                });
+            }
             let size = content_dp * scale;
             let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
             if let Some(background) = shown.config.background {
@@ -894,7 +1076,11 @@ fn draw_preview(
                 egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
                 egui::StrokeKind::Outside,
             );
-            pointer(ui, shown, &response, rect, scale, now);
+            if shown.interactive {
+                pointer(ui, shown, &response, rect, scale, now);
+            } else if shown.opened && !still {
+                response.on_hover_text("A still frame: Interactive to use it");
+            }
             if let Some(error) = &shown.error {
                 ui.add(
                     egui::Label::new(

@@ -851,6 +851,52 @@ fn existing_panel(world: &World, document: DocumentId, viewer: Option<ViewerId>)
         .or_else(|| candidates.first().copied())
 }
 
+/// The area of the document viewer (an editor) focused last: where a new
+/// one goes, as IntelliJ opens files in its editor area, not beside a tool
+/// window the user happened to be in (the file tree, a preview).
+#[derive(Resource, Default)]
+pub struct EditorArea(Option<Entity>);
+
+/// Keep `EditorArea`: the focused panel's area, when it shows a document.
+pub(crate) fn track_editor_area(world: &mut World) {
+    let layouts = world.bedtime().layouts();
+    let Some(panel) = layouts.active().and_then(|layout| layouts.focused_panel(layout)) else {
+        return;
+    };
+    if world.get::<DocumentReference>(panel).is_none() {
+        return;
+    }
+    let area = world.get::<InArea>(panel).map(|in_area| in_area.0);
+    if area.is_some() && world.resource::<EditorArea>().0 != area {
+        world.resource_mut::<EditorArea>().0 = area;
+    }
+}
+
+/// Where a new viewer goes: the editors' area (`EditorArea`) when it's
+/// opened from a panel that isn't there, or with no place given while
+/// something other than a document is focused; else where it says.
+fn viewer_placement(world: &World, wanted: Placement) -> Placement {
+    let Some(area) = world.get_resource::<EditorArea>().and_then(|editors| editors.0) else {
+        return wanted;
+    };
+    if world.get_entity(area).is_err() || world.bedtime().layouts().panels_in_area(area).is_empty() {
+        return wanted;
+    }
+    let area_of = |panel: Entity| world.get::<InArea>(panel).map(|in_area| in_area.0);
+    match wanted {
+        Placement::From(source) if area_of(source) != Some(area) => Placement::In(area),
+        Placement::Focused => {
+            let layouts = world.bedtime().layouts();
+            let focused = layouts.active().and_then(|layout| layouts.focused_panel(layout));
+            match focused {
+                Some(panel) if world.get::<DocumentReference>(panel).is_some() => wanted,
+                _ => Placement::In(area),
+            }
+        }
+        other => other,
+    }
+}
+
 /// A new viewer panel, focused, at `options.place` (the focused area,
 /// without one). A preview replaces that area's preview panel.
 fn new_panel<M: DocumentModel>(
@@ -859,7 +905,8 @@ fn new_panel<M: DocumentModel>(
     viewer: ViewerId,
     options: &OpenOptions<M>,
 ) -> Result<Entity, String> {
-    let place = Place::at(options.place.unwrap_or_default()).focus(!options.keep_focus);
+    let at = viewer_placement(world, options.place.unwrap_or_default());
+    let place = Place::at(at).focus(!options.keep_focus);
     let create = world.resource::<Viewers>().get(viewer).unwrap().create;
     let panel = create(world, document, place)?;
     world.flush();

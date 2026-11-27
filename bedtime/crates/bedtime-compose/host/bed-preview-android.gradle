@@ -1,0 +1,199 @@
+// bEd's Android Compose preview: for each Android project (an app, a
+// library, or a Kotlin Multiplatform module with Android's KMP library
+// plugin), a `bedPreviewAndroid` task that compiles its debug variant (KMP:
+// androidMain) and
+// writes what layoutlib (through Paparazzi) needs to render its previews,
+// one entry a line under a [section]:
+//   [android]    namespace=…, compileSdk=…, runtime=<dir>, resources=<dir>
+//   [project]    the module's classes and its R.jar
+//   [libraries]  the libraries' classes (AARs' too) and Paparazzi's
+//   [res-local]  the module's res folders; [res-library] its libraries'
+//   [assets]     asset folders; [packages] the libraries' R packages
+// layoutlib's runtime (fonts, ICU, natives) and framework resources are
+// unpacked once into -PbedPreviewCache.
+//
+// Run as: gradlew --init-script bed-preview-android.gradle --no-configuration-cache
+//         :module:bedPreviewAndroid -PbedPreviewOut=<file> -PbedPreviewCache=<dir>
+// It's in Groovy so it needs no plugin types to compile against.
+
+def bedPaparazzi = 'app.cash.paparazzi:paparazzi:2.0.0-alpha05.1'
+
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects { project ->
+        def isApp = project.pluginManager.hasPlugin('com.android.application')
+        def isLibrary = project.pluginManager.hasPlugin('com.android.library')
+        // Kotlin Multiplatform's own Android library plugin: no variants, one
+        // `android` target compiled as androidMain.
+        def isKmp = project.pluginManager.hasPlugin('com.android.kotlin.multiplatform.library')
+        if (!isApp && !isLibrary && !isKmp) {
+            return
+        }
+        def android = isKmp ? null : project.extensions.getByName('android')
+        def kmpTarget = !isKmp ? null : project.extensions.getByName('kotlin').targets.find {
+            it.class.name.contains('Android')
+        }
+        def namespace = isKmp ? kmpTarget?.namespace : android.namespace
+        def compileSdk = isKmp ? kmpTarget?.compileSdk : android.compileSdk
+        def targetName = kmpTarget?.name ?: 'android'
+        project.tasks.register('bedPreviewAndroid') { task ->
+            task.group = 'bed'
+            task.description = 'Compiles the debug variant and lists what its Android previews need.'
+            def wanted = isKmp
+                ? ["compile${targetName.capitalize()}Main".toString(), 'compileAndroidMain', 'generateAndroidMainRFile',
+                   'processAndroidMainResources', 'copyAndroidMainComposeResourcesToAndroidAssets', 'mergeAndroidMainAssets',
+                   // Host tests with Android resources get R classes for every
+                   // dependency (a library's own R jar has only its own).
+                   'processAndroidHostTestResources']
+                : ['compileDebugKotlin', 'compileDebugJavaWithJavac', 'processDebugResources', 'generateDebugRFile']
+            wanted.unique().each { name ->
+                if (project.tasks.names.contains(name)) {
+                    task.dependsOn(name)
+                }
+            }
+            if (task.metaClass.respondsTo(task, 'notCompatibleWithConfigurationCache', String)) {
+                task.notCompatibleWithConfigurationCache('Reads the project model when it runs')
+            }
+            task.doLast {
+                def artifactType = org.gradle.api.attributes.Attribute.of('artifactType', String)
+                def runtime = isKmp
+                    ? (project.configurations.findByName("${targetName}RuntimeClasspath".toString())
+                        ?: project.configurations.findByName("${targetName}MainRuntimeClasspath".toString()))
+                    : project.configurations.findByName('debugRuntimeClasspath')
+                def view = { String type ->
+                    if (runtime == null) {
+                        return [] as Set
+                    }
+                    runtime.incoming.artifactView { v ->
+                        v.lenient(true)
+                        v.attributes { it.attribute(artifactType, type) }
+                    }.files.files
+                }
+
+                // The module's own classes and R classes.
+                def own = [] as LinkedHashSet
+                def intermediates = new File(project.buildDir, 'intermediates')
+                ['built_in_kotlinc/debug/compileDebugKotlin/classes', 'javac/debug/compileDebugJavaWithJavac/classes'].each {
+                    def dir = new File(intermediates, it)
+                    if (dir.exists()) own << dir
+                }
+                def kotlinClasses = new File(project.buildDir, 'tmp/kotlin-classes/debug')
+                if (kotlinClasses.exists()) own << kotlinClasses
+                def kmpClasses = new File(project.buildDir, "classes/kotlin/${targetName}/main")
+                if (isKmp && kmpClasses.exists()) own << kmpClasses
+                def rJars = []
+                if (intermediates.exists()) {
+                    intermediates.eachFileRecurse { file ->
+                        if (file.name == 'R.jar' && (isKmp
+                                ? (file.path.contains('androidMain') || file.path.contains('HostTest'))
+                                : file.path.contains('debug'))) rJars << file
+                    }
+                }
+                // Every dependency's R first: an app's runtime R, a KMP
+                // library's host-test R.
+                rJars.sort { (it.path.contains('runtime') || it.path.contains('HostTest')) ? 0 : 1 }
+                if (!rJars.isEmpty()) own << rJars[0]
+                if (isKmp && rJars.size() > 1) own << rJars[1]
+
+                def libraries = [] as LinkedHashSet
+                view('android-classes-jar').each { libraries << it }
+                view('jar').each { libraries << it }
+
+                // Paparazzi and layoutlib.
+                def paparazzi = project.configurations.detachedConfiguration(project.dependencies.create(bedPaparazzi))
+                def papFiles = paparazzi.resolve()
+                papFiles.each { libraries << it }
+                def layoutlib = papFiles.find { it.name ==~ /layoutlib-\d.*\.jar/ }
+                def version = layoutlib == null ? null : (layoutlib.name =~ /layoutlib-(.+)\.jar/)[0][1]
+                def osName = System.getProperty('os.name').toLowerCase()
+                def arch = System.getProperty('os.arch')
+                def os = osName.contains('win') ? 'win' : (osName.contains('mac') ? (arch in ['aarch64', 'arm64'] ? 'mac-arm' : 'mac') : 'linux')
+                def cache = new File(project.findProperty('bedPreviewCache') as String)
+                def unpacked = { String notation, String name ->
+                    def dir = new File(cache, "${name}-${version}")
+                    if (!new File(dir, '.done').exists()) {
+                        def configuration = project.configurations.detachedConfiguration(project.dependencies.create(notation))
+                        configuration.transitive = false
+                        def file = configuration.resolve().iterator().next()
+                        project.copy { spec ->
+                            spec.from(project.zipTree(file))
+                            spec.into(dir)
+                        }
+                        new File(dir, '.done').text = notation
+                    }
+                    dir
+                }
+                def runtimeDir = version == null ? null : unpacked("com.android.tools.layoutlib:layoutlib-runtime:${version}:${os}", "layoutlib-runtime-${os}")
+                def resourcesDir = version == null ? null : unpacked("com.android.tools.layoutlib:layoutlib-resources:${version}", 'layoutlib-resources')
+
+                def localRes = [] as LinkedHashSet
+                def assets = [] as LinkedHashSet
+                if (isKmp) {
+                    def res = project.file('src/androidMain/res')
+                    if (res.exists()) localRes << res
+                    [project.file('src/androidMain/assets'),
+                     new File(project.buildDir, 'generated/assets/copyAndroidMainComposeResourcesToAndroidAssets')].each {
+                        if (it.exists()) assets << it
+                    }
+                } else {
+                    ['main', 'debug'].each { name ->
+                        def set = android.sourceSets.findByName(name)
+                        if (set != null) {
+                            set.res.srcDirs.findAll { it.exists() }.each { localRes << it }
+                            set.assets.srcDirs.findAll { it.exists() }.each { assets << it }
+                        }
+                    }
+                }
+                def libraryRes = view('android-res').findAll { it.exists() }
+                view('android-assets').findAll { it.exists() }.each { assets << it }
+                def packages = [] as LinkedHashSet
+                view('symbol-list-with-package-name').each { file ->
+                    try {
+                        def first = file.readLines().find { !it.trim().isEmpty() }
+                        if (first != null) packages << first.trim()
+                    } catch (ignored) {}
+                }
+                // KMP Android libraries publish no symbol lists: an AAR's
+                // package is in the manifest beside its res folder, and the
+                // build's own modules say their namespace.
+                libraryRes.each { res ->
+                    def manifest = new File(res.parentFile, 'AndroidManifest.xml')
+                    if (manifest.exists()) {
+                        def found = (manifest.text =~ /package\s*=\s*"([^"]+)"/)
+                        if (found.find()) packages << found.group(1)
+                    }
+                }
+                gradle.rootProject.allprojects.each { other ->
+                    if (other == project) return
+                    try {
+                        def ns = null
+                        if (other.pluginManager.hasPlugin('com.android.kotlin.multiplatform.library')) {
+                            ns = other.extensions.getByName('kotlin').targets.find { it.class.name.contains('Android') }?.namespace
+                        } else if (other.pluginManager.hasPlugin('com.android.library')) {
+                            ns = other.extensions.getByName('android').namespace
+                        }
+                        if (ns != null) packages << ns
+                    } catch (ignored) {}
+                }
+
+                def out = new File(project.findProperty('bedPreviewOut') as String)
+                out.parentFile.mkdirs()
+                def text = new StringBuilder('[android]\n')
+                text.append("namespace=${namespace}\n")
+                text.append("compileSdk=${compileSdk}\n")
+                if (runtimeDir != null) text.append("runtime=${runtimeDir.absolutePath}\n")
+                if (resourcesDir != null) text.append("resources=${resourcesDir.absolutePath}\n")
+                def section = { String name, files ->
+                    text.append("[${name}]\n")
+                    files.each { text.append(it instanceof File ? it.absolutePath : it.toString()).append('\n') }
+                }
+                section('project', own)
+                section('libraries', libraries.findAll { it.exists() })
+                section('res-local', localRes)
+                section('res-library', libraryRes)
+                section('assets', assets)
+                section('packages', packages)
+                out.text = text.toString()
+            }
+        }
+    }
+}

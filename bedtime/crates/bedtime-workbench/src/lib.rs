@@ -163,6 +163,8 @@ pub struct DocumentsPlugin;
 impl Plugin for DocumentsPlugin {
     fn build(&self, app: &mut App) {
         lifecycle::install_documents(app);
+        app.init_resource::<opening::EditorArea>()
+            .add_systems(Update, opening::track_editor_area);
         #[cfg(feature = "ui")]
         {
             app.add_modal(crate::dialogs::draw_close_prompt)
