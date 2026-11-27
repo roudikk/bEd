@@ -334,6 +334,18 @@ class Bed:
         press Enter or Tab with `key`."""
         self.input({"text": text})
 
+    def beside(self, label, role, *, index=0, scroll_at=None):
+        """The `role` control on the same row as the `index`th widget
+        labelled `label` (a setting's slider, say). With `scroll_at`, it
+        scrolls there until the label is in view."""
+        for _ in range(20):
+            labels = [w for w in self.find_all(label) if w["role"] != "Button"]
+            if len(labels) > index or scroll_at is None:
+                break
+            self.scroll(-120, at=scroll_at)
+        y = sum(labels[index]["rect"][1::2]) / 2
+        return min(self.find_all(role=role), key=lambda w: abs(sum(w["rect"][1::2]) / 2 - y))
+
     def scroll(self, dy, dx=0, at=None):
         steps = []
         if at is not None:

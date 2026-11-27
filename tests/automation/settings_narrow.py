@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory() as folder, Bed(folder) as bed:
     bed.invoke("settings.show")
     # Override window opacity in the workspace, then look at the global tab.
     bed.click(contains="Workspace:")
-    x0, y0, x1, y1 = bed.find_all(role="Slider")[1]["rect"]
+    x0, y0, x1, y1 = bed.beside("Opacity", "Slider", scroll_at="Theme")["rect"]
     bed.drag((x1 - 4, (y0 + y1) / 2), (x0 + (x1 - x0) * 0.6, (y0 + y1) / 2))
     bed.click("Global")
     marker = bed.find("Overridden")

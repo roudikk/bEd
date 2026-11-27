@@ -4,15 +4,22 @@ import tempfile
 from bed import Bed
 
 
+def slider(bed):
+    """The window's Opacity slider (the first Opacity row)."""
+    return bed.beside("Opacity", "Slider", scroll_at="Theme")
+
+
 def opacity(bed):
-    return bed.find_all(role="Slider")[1]["numeric_value"]
+    return slider(bed)["numeric_value"]
 
 
 def drag_opacity(bed, fraction):
-    x0, y0, x1, y1 = bed.find_all(role="Slider")[1]["rect"]
+    x0, y0, x1, y1 = slider(bed)["rect"]
     y = (y0 + y1) / 2
     start = x0 + 4 if opacity(bed) < 0.5 else x1 - 4
     bed.drag((start, y), (x0 + (x1 - x0) * fraction, y))
+    # Read back from a frame drawn after the drag.
+    bed.wait(5)
 
 
 with tempfile.TemporaryDirectory() as folder, Bed(folder) as bed:

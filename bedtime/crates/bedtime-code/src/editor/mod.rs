@@ -1467,6 +1467,17 @@ impl EditorView {
                                 }
                             }
                             let row_height = geometry.row_height(row) * metrics.height;
+                            // The caret's line, highlighted behind its text.
+                            if segment.line == caret_line && geometry.diff.is_none() {
+                                painter.rect_filled(
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(clip.left(), y),
+                                        egui::pos2(clip.right(), y + row_height),
+                                    ),
+                                    0.0,
+                                    self.syntax_palette.current_line,
+                                );
+                            }
                             if let Some(peek) = &peek
                                 && segment.bytes.start < peek.end
                                 && segment.bytes.end >= peek.start

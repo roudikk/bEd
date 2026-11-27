@@ -90,6 +90,10 @@ pub struct Syntax {
     pub punctuation: Rgba,
     #[serde(with = "hex")]
     pub special: Rgba,
+    /// Behind the caret's line, as IntelliJ's "caret row" color; without
+    /// one, a faint tint of the text's color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub current_line: Option<Rgba>,
 }
 
 impl Syntax {

@@ -11,6 +11,29 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<
     parse(&text).ok_or_else(|| D::Error::custom(format!("{text:?} isn't a #rrggbb color")))
 }
 
+/// An optional color: absent from the file, `None`.
+pub(super) mod option {
+    use super::*;
+
+    pub(in crate::theme) fn serialize<S: Serializer>(
+        color: &Option<Rgba>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match color {
+            Some(color) => serializer.serialize_some(&format(color)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub(in crate::theme) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Rgba>, D::Error> {
+        let text = Option::<String>::deserialize(deserializer)?;
+        text.map(|text| parse(&text).ok_or_else(|| D::Error::custom(format!("{text:?} isn't a #rrggbb color"))))
+            .transpose()
+    }
+}
+
 /// The terminal's sixteen colors, by name: `black` … `white`, then
 /// `bright_black` … `bright_white`.
 pub(super) mod terminal {

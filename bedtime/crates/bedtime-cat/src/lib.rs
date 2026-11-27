@@ -138,6 +138,8 @@ pub struct Companion {
     tinted: Option<Option<[u8; 3]>>,
     /// The model didn't load: said once, not tried again.
     failed: bool,
+    /// Animations are off (`MotionPolicy`): no cat, and nothing of it drawn.
+    resting: bool,
     model: Option<Model>,
     stage: Option<Stage>,
     mind: Option<Mind>,
@@ -153,8 +155,6 @@ struct Seen {
     /// The image's size in pixels, for its size in points.
     pixels: UVec2,
     senses: Senses,
-    /// Animations are off (`MotionPolicy`): the cat keeps still.
-    still: bool,
 }
 
 /// The cat's own corner of the world: the camera, and what it draws into.
@@ -434,7 +434,7 @@ fn attach(world: &mut World) {
 fn update(world: &mut World) {
     world.resource_scope(|world, mut cat: Mut<Companion>| {
         let cat = &mut *cat;
-        if !cat.enabled || cat.failed {
+        if !cat.enabled || cat.failed || cat.resting {
             if let Some(stage) = cat.stage.take() {
                 world.entity_mut(stage.root).despawn();
                 world.resource_mut::<Assets<Image>>().remove(&stage.image);
@@ -493,9 +493,8 @@ fn update(world: &mut World) {
                     Mind::new(seed)
                 });
                 // A long pause (the window was idle) isn't a leap forward.
-                let moving = if cat.seen.still { 0.0 } else { 1.0 };
                 let senses = Senses {
-                    dt: world.resource::<Time<Real>>().delta_secs().min(0.1) * hurry() * moving,
+                    dt: world.resource::<Time<Real>>().delta_secs().min(0.1) * hurry(),
                     ..cat.seen.senses
                 };
                 cat.seen.senses.clicked = false;
@@ -548,6 +547,13 @@ fn update(world: &mut World) {
 
 /// Paint the cat over the window, and tell it what the pointer is doing.
 fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
+    // Animations off: the cat goes (`update` takes it down), and comes back
+    // with them.
+    let resting = !context.motion.enabled;
+    if world.resource::<Companion>().resting != resting {
+        world.resource_mut::<Companion>().resting = resting;
+        ui.ctx().request_repaint();
+    }
     let cat = world.resource::<Companion>();
     let Some(stage) = &cat.stage else {
         return;
@@ -584,14 +590,9 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
         clicked: cat.seen.senses.clicked,
         ..default()
     };
-    let still = !context.motion.enabled;
     let Some(mind) = &cat.mind else {
         let seen = &mut world.resource_mut::<Companion>().seen;
-        *seen = Seen {
-            pixels,
-            senses,
-            still,
-        };
+        *seen = Seen { pixels, senses };
         ctx.request_repaint();
         return;
     };
@@ -680,12 +681,6 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
             }
         }
     }
-    world.resource_mut::<Companion>().seen = Seen {
-        pixels,
-        senses,
-        still,
-    };
-    if !still {
-        ctx.request_repaint_after(frame);
-    }
+    world.resource_mut::<Companion>().seen = Seen { pixels, senses };
+    ctx.request_repaint_after(frame);
 }

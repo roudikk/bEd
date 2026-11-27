@@ -68,6 +68,8 @@ pub struct SyntaxPalette {
     pub operator: Color32,
     pub punctuation: Color32,
     pub special: Color32,
+    /// Behind the caret's line.
+    pub current_line: Color32,
 }
 
 impl Default for SyntaxPalette {
@@ -94,6 +96,14 @@ impl SyntaxPalette {
             operator: color(syntax.operator),
             punctuation: color(syntax.punctuation),
             special: color(syntax.special),
+            current_line: syntax.current_line.map_or_else(
+                || {
+                    let mut tint = syntax.text;
+                    tint[3] = 0.06;
+                    color(tint)
+                },
+                color,
+            ),
         }
     }
 

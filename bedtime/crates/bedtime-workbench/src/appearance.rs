@@ -39,6 +39,15 @@ settings! {
             ui: custom(theme_row),
             apply: |world, theme| world.resource_mut::<AppearanceSettings>().theme = theme.clone(),
         }
+        /// The code's colours, as IntelliJ's editor color scheme: another
+        /// theme's, or (empty) the theme's own.
+        pub EditorColorScheme: String {
+            default: String::new(),
+            key: "appearance.editor_color_scheme",
+            label: "Editor color scheme",
+            ui: custom(editor_scheme_row),
+            apply: |world, scheme| world.resource_mut::<AppearanceSettings>().editor_scheme = scheme.clone(),
+        }
         /// An installed font family; `None` is the bundled Bedfont.
         pub FontFamily: Option<String> {
             default: None,
@@ -60,6 +69,14 @@ settings! {
             key: "appearance.rainbow",
             label: "Rainbow caret",
             apply: |world, on| world.resource_mut::<AppearanceSettings>().rainbow = *on,
+        }
+        /// Fades, slides, the backdrop's motion, the cat and the rainbow
+        /// caret; off, everything is still and changes at once.
+        pub Animations: bool {
+            default: true,
+            key: "appearance.animations",
+            label: "Animations",
+            apply: |world, on| world.resource_mut::<AppearanceSettings>().animations = *on,
         }
     }
     "Window" {
@@ -111,10 +128,14 @@ settings! {
 pub struct AppearanceSettings {
     /// A theme id in the `ThemeFolder`; the app's to set.
     pub theme: String,
+    /// A theme id whose code colours editors use; empty: the theme's.
+    pub editor_scheme: String,
     pub font_size: f32,
     pub font_family: Option<String>,
     /// Rainbow ink for the caret and selection (`MotionPolicy::rainbow`).
     pub rainbow: bool,
+    /// Off: `MotionPolicy::enabled` is false everywhere.
+    pub animations: bool,
     pub window_opacity: f32,
     pub window_blur: bool,
     pub panel_opacity: f32,
@@ -126,9 +147,11 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: String::new(),
+            editor_scheme: String::new(),
             font_size: FontSize::default(),
             font_family: FontFamily::default(),
             rainbow: RainbowInk::default(),
+            animations: Animations::default(),
             window_opacity: WindowOpacity::default(),
             window_blur: WindowBlurEnabled::default(),
             panel_opacity: PanelOpacity::default(),
@@ -148,9 +171,11 @@ impl Plugin for AppearancePlugin {
         app.init_resource::<bedtime_ui::fonts::InstalledFonts>();
         app.init_resource::<AppearanceSettings>()
             .register_setting::<ColorTheme>()
+            .register_setting::<EditorColorScheme>()
             .register_setting::<FontFamily>()
             .register_setting::<FontSize>()
             .register_setting::<RainbowInk>()
+            .register_setting::<Animations>()
             .register_setting::<WindowOpacity>()
             .register_setting::<WindowBlurEnabled>()
             .register_setting::<PanelOpacity>()
@@ -230,6 +255,75 @@ fn theme_choices(folder: Option<&ThemeFolder>) -> Vec<(String, String)> {
         .collect();
     choices.sort_by(|a, b| a.1.cmp(&b.1));
     choices
+}
+
+/// The Editor color scheme row: the theme's own colours for code, or
+/// another theme's.
+fn editor_scheme_row(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    context: &UiContext<'_>,
+    layer: StoreId,
+) {
+    let settings = world.bedtime().settings();
+    let chosen = settings.get_at::<EditorColorScheme>(layer);
+    let set_here = settings.get_in::<EditorColorScheme>(layer).is_some();
+    let marks = Marks::new(
+        settings,
+        layer,
+        settings.overridden_above::<EditorColorScheme>(layer),
+    );
+    let themes = world.get_resource::<ThemeFolder>();
+    let choices = theme_choices(themes);
+    const SAME: &str = "Same as the theme";
+    let shown = if chosen.is_empty() {
+        SAME.to_owned()
+    } else {
+        themes
+            .and_then(|themes| themes.get(&chosen))
+            .map_or_else(|| chosen.clone(), |theme| theme.name.clone())
+    };
+    let mut value = chosen.clone();
+    let mut reset = false;
+    columns(
+        ui,
+        "Editor color scheme",
+        None,
+        |ui| marks.overridden(ui, context),
+        |ui| {
+            egui::ComboBox::from_id_salt("editor-color-scheme")
+                .width(CONTROL_WIDTH)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut value, String::new(), SAME);
+                    ui.separator();
+                    for (id, name) in &choices {
+                        ui.selectable_value(&mut value, id.clone(), name);
+                    }
+                });
+        },
+        |ui| {
+            reset = set_here && marks.reset(ui, context);
+        },
+    );
+    if value != chosen {
+        let result = world
+            .bedtime_mut()
+            .settings_mut()
+            .set::<EditorColorScheme>(layer, value);
+        world
+            .bedtime_mut()
+            .notify_failure("Couldn't change the editor's colours", result);
+    }
+    if reset {
+        let result = world
+            .bedtime_mut()
+            .settings_mut()
+            .clear::<EditorColorScheme>(layer);
+        world
+            .bedtime_mut()
+            .notify_failure("Couldn't reset the editor's colours", result);
+    }
 }
 
 /// The Theme row of the settings panel: the themes, a button to edit one in
@@ -369,6 +463,13 @@ fn apply_appearance(
             .and_then(|folder| folder.get(&appearance.theme))
             .cloned()
             .unwrap_or_else(bedtime_ui::Theme::dark);
+        if let Some(scheme) = folder
+            .as_ref()
+            .filter(|_| !appearance.editor_scheme.is_empty())
+            .and_then(|folder| folder.get(&appearance.editor_scheme))
+        {
+            theme.palette.syntax = scheme.palette.syntax.clone();
+        }
         theme.palette.background[3] = appearance.window_opacity;
         theme.palette.panel_background[3] = appearance.panel_opacity;
         let metrics = Metrics {
@@ -380,7 +481,8 @@ fn apply_appearance(
             .entity(surface)
             .insert((theme, metrics, WindowBlur(appearance.window_blur)));
         if let Some(mut motion) = motion {
-            motion.rainbow = appearance.rainbow;
+            motion.enabled = appearance.animations;
+            motion.rainbow = appearance.rainbow && appearance.animations;
         }
         style.rounding = appearance.panel_radius;
         style.panel_gap = appearance.panel_gap;
