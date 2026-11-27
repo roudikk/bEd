@@ -232,8 +232,10 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::lsp::LanguageServersPlugin)
             .add_plugins(crate::history::install)
             .add_plugins(crate::everywhere::install)
+            .add_message::<crate::runnables::RunRequest>()
             .add_message::<SymbolClicked>()
             .init_resource::<ClickClaims>()
+            .init_resource::<crate::runnables::TestResults>()
             .add_menu_item::<crate::structure::GoToSymbol>(Edit, "code")
             .add_menu_item::<ToggleWordWrap>(View, "editor")
             .add_menu_item::<crate::lsp::GoToDefinition>(Edit, "code")
@@ -279,6 +281,11 @@ pub struct EditorPanel {
     focused: bool,
     #[reflect(ignore)]
     drawn: u64,
+    /// What can run in the text (and its revision), for the gutter.
+    #[reflect(ignore)]
+    runnables: (u64, Vec<crate::runnables::Runnable>),
+}
+
 /// Files whose Cmd/Ctrl-clicks something other than a language server
 /// answers (`SymbolClicked`): a version catalog's, say.
 #[derive(Resource, Default)]
@@ -305,6 +312,51 @@ pub struct SymbolClicked {
     pub byte: usize,
 }
 
+/// The gutter's marks: what can run (found again when the text changes),
+/// each as its tests last went, if they've run.
+fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, revision: u64) {
+    use crate::{
+        editor::{GutterMark, GutterMarkKind},
+        runnables::{self, TestOutcome},
+    };
+    let (Some(language), Some(file)) = (editor.view.language, world.bedtime().document_file(document))
+    else {
+        editor.view.marks.clear();
+        return;
+    };
+    if editor.runnables.0 != revision || editor.runnables.1.is_empty() && revision == 0 {
+        let workbench = world.bedtime();
+        let text = workbench
+            .cast_document::<TextBuffer>(document)
+            .and_then(|handle| workbench.read_document(handle).map(|text| text.to_string()))
+            .unwrap_or_default();
+        editor.runnables = (revision, runnables::find(language, &text));
+    }
+    let results = world.get_resource::<runnables::TestResults>();
+    let all = &editor.runnables.1;
+    let marks: Vec<GutterMark> = all
+        .iter()
+        .map(|runnable| {
+            let outcome = results.and_then(|results| results.outcome(&file, runnable, all));
+            let (kind, note) = match outcome {
+                Some(TestOutcome::Passed) => (GutterMarkKind::Passed, "Passed. ".to_owned()),
+                Some(TestOutcome::Failed(message)) => (
+                    GutterMarkKind::Failed,
+                    format!("Failed: {}
+", message.lines().next().unwrap_or_default()),
+                ),
+                _ => (GutterMarkKind::Run, String::new()),
+            };
+            GutterMark {
+                line: runnable.line,
+                kind,
+                tooltip: format!("{note}{}", runnable.title()),
+            }
+        })
+        .collect();
+    if editor.view.marks != marks {
+        editor.view.marks = marks;
+    }
 }
 
 /// Draw the editor of `panel` (which has an `EditorPanel` and a document) in
@@ -542,6 +594,16 @@ fn draw(
             }))
     {
         session.world.write_message(SymbolClicked { panel, file, byte });
+    }
+    // A gutter mark clicked: run what's there (or, with a debugger, a menu
+    // of Run and Debug).
+    if let Ok(output) = &shown
+        && let Some(index) = output.mark_clicked
+        && let Some(mark) = editor.view.marks.get(index)
+        && let Some(runnable) = editor.runnables.1.iter().find(|r| r.line == mark.line).cloned()
+        && let Some(file) = session.world.bedtime().document_file(document)
+    {
+        crate::debugging::run_mark_clicked(session.world, ui, panel, file, runnable);
     }
     world.entity_mut(panel).insert(editor);
     if let Ok(output) = &shown

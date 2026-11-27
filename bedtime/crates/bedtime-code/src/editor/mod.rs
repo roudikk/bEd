@@ -164,6 +164,8 @@ pub struct EditorView {
     /// which may be older while a new one runs.
     syntax: Option<std::sync::Arc<crate::syntax::Observation>>,
     syntax_identity: Option<(u64, u64)>,
+    /// Marks in the gutter's own column (sorted by line), set by the host.
+    pub marks: Vec<GutterMark>,
     /// Where to scroll to when next drawn (`restore_scroll`).
     pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
@@ -298,6 +300,24 @@ pub struct EditorOutput {
     pub scroll: egui::Vec2,
     pub rendered_lines: usize,
     pub laid_out_bytes: usize,
+    /// A gutter mark clicked this frame: its index in `EditorView::marks`.
+    pub mark_clicked: Option<usize>,
+}
+
+/// A mark in the gutter's own column, at a line: what can run there (a green
+/// triangle) and how its tests went (a tick or a cross), as IntelliJ's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GutterMark {
+    pub line: usize,
+    pub kind: GutterMarkKind,
+    pub tooltip: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GutterMarkKind {
+    Run,
+    Passed,
+    Failed,
 }
 impl Navigation {
     /// Zero-based logical line. Reveal-only preserves the view's caret.
@@ -798,7 +818,15 @@ impl EditorView {
         };
         // The fold column, or (numbers are drawn 7 points in from the right)
         // the same inset on the left as with one.
+        // The marks' column (Run, a test's result), as IntelliJ's: after the
+        // numbers, before the folds; as wide as a line is tall, at least 18.
+        let marks_width = if self.marks.is_empty() || self.diff_active() {
+            0.0
+        } else {
+            (metrics.height + 2.0).max(18.0).round()
+        };
         let gutter_width = gutter_width
+            + marks_width
             + if fold_gutter {
                 14.0
             } else if self.settings.line_numbers && !self.diff_active() {
@@ -857,6 +885,7 @@ impl EditorView {
         let mut definition_clicked = None;
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
+        let mut mark_clicked = None;
         // Unnecessary (unused) code, at this revision: drawn faded.
         let faded: Vec<std::ops::Range<usize>> = self
             .drawn_diagnostics(snapshot.revision)
@@ -2159,10 +2188,64 @@ impl EditorView {
                         ui.ctx().request_repaint();
                     }
                 }
-                if self.settings.line_numbers {
+                // The marks' lane: right of the numbers, left of the folds.
+                let after_lane = if fold_gutter {
+                    14.0
+                } else if self.settings.line_numbers {
+                    7.0
+                } else {
+                    0.0
+                };
+                let lane = egui::Rect::from_min_max(
+                    egui::pos2(gutter.right() - after_lane - marks_width, y),
+                    egui::pos2(gutter.right() - after_lane, y + metrics.height),
+                );
+                if marks_width > 0.0
+                    && let Ok(index) = self.marks.binary_search_by_key(&row, |mark| mark.line)
+                {
+                    let mark = &self.marks[index];
+                    let response = ui.interact(
+                        lane.intersect(painter.clip_rect()),
+                        id.with(("mark", row)),
+                        egui::Sense::click(),
+                    );
+                    // Centred in its lane, on the line (the number's text is
+                    // as tall as the line: `Metrics::height`).
+                    paint_mark(&painter, lane.center(), metrics.height, mark.kind, response.hovered());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &mark.tooltip)
+                    });
+                    if response.on_hover_text(&mark.tooltip).clicked() {
+                        mark_clicked = Some(index);
+                        ui.memory_mut(|memory| memory.request_focus(id));
+                    }
+                }
+                // Breakpoints, over the numbers.
+                let number_middle = y + ui.fonts_mut(|fonts| fonts.row_height(&metrics.font)) / 2.0;
+                let (clicked, hides_number) = crate::debugging::gutter_row(
+                    ui,
+                    &painter,
+                    id,
+                    row,
+                    egui::Rect::from_min_max(
+                        egui::pos2(gutter.left(), y),
+                        egui::pos2(
+                            if marks_width > 0.0 {
+                                lane.left()
+                            } else {
+                                gutter.right() - if fold_gutter { 14.0 } else { 0.0 }
+                            },
+                            y + height,
+                        ),
+                    ),
+                    number_middle,
+                    &self.debug,
+                );
+                breakpoint_clicked = breakpoint_clicked.or(clicked);
+                if self.settings.line_numbers && !hides_number {
                     painter.text(
                         egui::pos2(
-                            gutter.right() - 3.0 - if fold_gutter { 14.0 } else { 7.0 },
+                            gutter.right() - 3.0 - marks_width - if fold_gutter { 14.0 } else { 7.0 },
                             y,
                         ),
                         egui::Align2::RIGHT_TOP,
@@ -2216,6 +2299,7 @@ impl EditorView {
             scroll: self.scroll,
             rendered_lines,
             laid_out_bytes,
+            mark_clicked,
         })
     }
 
@@ -2851,3 +2935,63 @@ mod polish_tests;
 
 #[cfg(test)]
 mod keys_tests;
+
+/// A gutter mark: Run's green triangle, a passed test's tick, a failed
+/// one's cross, centred on `center` and sized to a line `line` tall (16 at
+/// the default font).
+fn paint_mark(painter: &egui::Painter, center: egui::Pos2, line: f32, kind: GutterMarkKind, hovered: bool) {
+    let green = egui::Color32::from_rgb(0x5F, 0xB8, 0x65);
+    let red = egui::Color32::from_rgb(0xE0, 0x55, 0x55);
+    let ink = match kind {
+        GutterMarkKind::Run | GutterMarkKind::Passed => green,
+        GutterMarkKind::Failed => red,
+    };
+    let s = (line / 16.0).clamp(0.75, 3.0);
+    if hovered {
+        painter.circle_filled(center, 8.0 * s, ink.gamma_multiply(0.25));
+    }
+    match kind {
+        GutterMarkKind::Run => {
+            // Its box centred, not its points: as wide (8.5) as it's tall (10).
+            let points = vec![
+                center + egui::vec2(-4.25, -5.0) * s,
+                center + egui::vec2(4.25, 0.0) * s,
+                center + egui::vec2(-4.25, 5.0) * s,
+            ];
+            painter.add(egui::Shape::convex_polygon(points, ink, egui::Stroke::NONE));
+        }
+        GutterMarkKind::Passed => {
+            painter.circle_stroke(center, 5.5 * s, egui::Stroke::new(1.4 * s, ink));
+            painter.line(
+                vec![
+                    center + egui::vec2(-3.0, 0.0) * s,
+                    center + egui::vec2(-0.8, 2.4) * s,
+                    center + egui::vec2(3.2, -2.6) * s,
+                ],
+                egui::Stroke::new(1.6 * s, ink),
+            );
+        }
+        GutterMarkKind::Failed => {
+            painter.circle_stroke(center, 5.5 * s, egui::Stroke::new(1.4 * s, ink));
+            let stroke = egui::Stroke::new(1.6 * s, ink);
+            let d = 2.5 * s;
+            painter.line_segment([center + egui::vec2(-d, -d), center + egui::vec2(d, d)], stroke);
+            painter.line_segment([center + egui::vec2(d, -d), center + egui::vec2(-d, d)], stroke);
+        }
+    }
+}
+
+/// A squiggle from `left` to `right` about `baseline`: IntelliJ's wave, two
+/// pixels high, a step every two.
+fn wave(left: f32, right: f32, baseline: f32) -> Vec<egui::Pos2> {
+    let mut points = Vec::with_capacity(((right - left) / 2.0) as usize + 2);
+    let mut x = left;
+    let mut up = false;
+    while x < right {
+        points.push(egui::pos2(x, if up { baseline - 1.0 } else { baseline + 1.0 }));
+        up = !up;
+        x += 2.0;
+    }
+    points.push(egui::pos2(right, if up { baseline - 1.0 } else { baseline + 1.0 }));
+    points
+}

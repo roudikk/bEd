@@ -7,6 +7,7 @@ pub mod history;
 pub mod keymap;
 pub mod lint;
 pub mod lsp;
+pub mod runnables;
 pub mod structure;
 pub mod syntax;
 pub mod todos;

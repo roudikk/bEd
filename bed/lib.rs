@@ -27,6 +27,7 @@ use bevy::{app::PluginGroupBuilder, prelude::*};
 pub mod git;
 pub mod icon;
 pub mod mascots;
+pub mod cargo;
 pub mod run;
 pub mod runtime;
 pub mod search;
@@ -73,6 +74,7 @@ impl PluginGroup for BedPlugins {
             // Panels.
             .add(terminal::TerminalsPlugin)
             .add(run::BedRunPlugin)
+            .add(cargo::BedCargoPlugin)
             .add(mascots::MascotsPlugin)
             .add(git::BedGitPlugin)
             .add(bedtime::http_client::HttpClientPlugin)
