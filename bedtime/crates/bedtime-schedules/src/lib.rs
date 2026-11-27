@@ -3,7 +3,7 @@
 //! and the components and resources each system reads and writes.
 //!
 //! [`ScheduleExtractPlugin`] keeps an [`AppSnapshot`] resource up to date;
-//! [`snapshot_now`] takes one on demand. With the `panel` feature,
+//! [`snapshot_now`] takes one on demand. With the `workbench` feature,
 //! [`SchedulesPlugin`] shows it in a workbench panel; with `profile`, the
 //! panel's timeline shows how long each system took.
 //!
@@ -13,15 +13,15 @@ pub mod extract;
 pub mod flow;
 pub mod frame;
 pub mod layout;
-#[cfg(feature = "panel")]
+#[cfg(feature = "workbench")]
 mod plugin;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod snapshot;
-#[cfg(feature = "panel")]
-pub mod view;
+#[cfg(feature = "workbench")]
+pub mod workbench;
 
 pub use extract::{ExtractConfig, ScheduleExtractPlugin, snapshot_now};
-#[cfg(feature = "panel")]
+#[cfg(feature = "workbench")]
 pub use plugin::{SchedulesPanel, SchedulesPlugin};
 pub use snapshot::AppSnapshot;

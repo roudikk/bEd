@@ -8,7 +8,7 @@ pub mod content;
 mod engine;
 mod json;
 #[cfg(feature = "workbench")]
-mod panel;
+mod workbench;
 #[cfg(feature = "workbench")]
 mod requests;
 #[cfg(feature = "workbench")]
@@ -18,7 +18,7 @@ pub use collection::*;
 pub use engine::*;
 pub use json::pretty as pretty_json;
 #[cfg(feature = "workbench")]
-pub use panel::{
+pub use workbench::{
     Exchange, Exchanges, HttpClientPanel, HttpClientPlugin, HttpClientSystems, HttpClientView,
     Received, Shown,
 };

@@ -2,7 +2,7 @@
 //! the selected request's method and host, and how its last exchange went.
 use crate::{
     Exchange, Exchanges, HttpClientPanel, Method, Received,
-    panel::{duration, size},
+    workbench::{duration, size},
 };
 use bedtime_workbench::status::{PanelStatus, Tone};
 use bevy::prelude::*;

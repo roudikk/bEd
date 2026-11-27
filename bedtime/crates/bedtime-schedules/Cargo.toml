@@ -7,9 +7,9 @@ license.workspace = true
 description = "Reads a Bevy app's schedules: which systems run, in what order and sets, and the components and resources each reads and writes"
 
 [features]
-default = ["panel"]
+default = ["workbench"]
 # The Schedules panel. Without it this only reads the schedules.
-panel = ["dep:bedtime-ui", "dep:bedtime-workbench"]
+workbench = ["dep:bedtime-ui", "dep:bedtime-workbench"]
 # How long each system took, from Bevy's `trace` spans, for the panel's
 # timeline. The app installs `profile::layer` in its `LogPlugin`.
 profile = ["dep:tracing", "dep:tracing-subscriber", "bevy/trace"]

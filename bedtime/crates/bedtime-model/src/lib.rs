@@ -17,13 +17,13 @@ mod environment;
 mod mesh_compat;
 mod meshopt;
 mod model;
-mod panel;
+mod workbench;
 mod prepare;
 mod render;
 mod skin;
 mod skybox_blur;
 mod stl;
-pub use panel::{ModelFile, ModelPanel, ModelViewerPlugin};
+pub use workbench::{ModelFile, ModelPanel, ModelViewerPlugin};
 #[cfg(test)]
 mod tests;
 

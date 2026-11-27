@@ -1,5 +1,5 @@
 //! The Schedules panel: the viewer in a workbench panel, opened from View.
-use crate::{AppSnapshot, ScheduleExtractPlugin, view};
+use crate::{AppSnapshot, ScheduleExtractPlugin, workbench};
 use bedtime_ui::{UiContext, egui};
 use bedtime_workbench::PanelsAppExt as _;
 use bedtime_workbench::{Panel, persistence::ReflectPersist};
@@ -32,7 +32,7 @@ impl Plugin for SchedulesPlugin {
 #[reflect(Component, Default, Persist)]
 pub struct SchedulesPanel {
     #[reflect(ignore)]
-    view: Box<view::ViewState>,
+    view: Box<workbench::ViewState>,
 }
 
 impl Panel for SchedulesPanel {
@@ -46,7 +46,7 @@ impl Panel for SchedulesPanel {
             return;
         };
         match world.get_resource::<AppSnapshot>() {
-            Some(snapshot) => view::frame(ui, context.theme, snapshot, &mut state),
+            Some(snapshot) => workbench::frame(ui, context.theme, snapshot, &mut state),
             None => {
                 ui.label("The schedules aren't being read.");
             }

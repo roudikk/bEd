@@ -417,9 +417,9 @@ fn json_is_indented_keeping_order_and_strings() {
 // The panel.
 
 #[cfg(feature = "workbench")]
-mod panel {
+mod workbench {
     use super::*;
-    use crate::panel::tests::{TestIntent, intend, settle};
+    use crate::workbench::tests::{TestIntent, intend, settle};
     use bedtime_persistence::MemoryStore;
     use bedtime_workbench::{
         BedtimeWorldExt, ByteModel, DocumentHandle, DocumentStatus, EditOptions,
