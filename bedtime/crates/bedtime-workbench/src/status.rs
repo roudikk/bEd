@@ -80,6 +80,9 @@ pub struct StatusPiece {
     pub text: String,
     pub tone: Tone,
     pub tooltip: Option<String>,
+    /// Run when it's clicked (IntelliJ's problems count goes to the next
+    /// problem).
+    pub action: Option<ActionId>,
 }
 
 impl StatusPiece {
@@ -88,12 +91,19 @@ impl StatusPiece {
             text: text.into(),
             tone,
             tooltip: None,
+            action: None,
         }
     }
 
     /// Show `text` on hover.
     pub fn tooltip(&mut self, text: impl Into<String>) -> &mut Self {
         self.tooltip = Some(text.into());
+        self
+    }
+
+    /// Run `action` when it's clicked.
+    pub fn on_click(&mut self, action: ActionId) -> &mut Self {
+        self.action = Some(action);
         self
     }
 }
@@ -175,8 +185,24 @@ enum GlobalLine {
     Row(GlobalRow),
 }
 
+/// An entry in a global item's menu: clicking the item shows its menu, and
+/// choosing an entry runs its action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusMenuItem {
+    pub label: String,
+    pub action: ActionId,
+    pub enabled: bool,
+}
+
+impl StatusMenuItem {
+    pub fn enabled(&mut self, enabled: bool) -> &mut Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
 /// What a global item shows: an icon, a short text, or both, and rows
-/// under headings on hover.
+/// under headings on hover; and, if it has one, a menu when clicked.
 #[derive(Debug, Default)]
 pub struct GlobalStatus {
     icon: Option<BuiltinIcon>,
@@ -184,6 +210,7 @@ pub struct GlobalStatus {
     tone: Option<Tone>,
     lines: Vec<GlobalLine>,
     refresh: Option<Duration>,
+    menu: Vec<StatusMenuItem>,
 }
 
 impl GlobalStatus {
@@ -228,6 +255,21 @@ impl GlobalStatus {
     /// ("60 fps").
     pub fn refresh_after(&mut self, after: Duration) {
         self.refresh = Some(self.refresh.map_or(after, |current| current.min(after)));
+    }
+
+    /// Add an entry to the menu a click on the item shows: `label` runs
+    /// `action`.
+    pub fn menu_item(&mut self, label: impl Into<String>, action: ActionId) -> &mut StatusMenuItem {
+        self.menu.push(StatusMenuItem {
+            label: label.into(),
+            action,
+            enabled: true,
+        });
+        self.menu.last_mut().expect("just pushed")
+    }
+
+    pub fn menu(&self) -> &[StatusMenuItem] {
+        &self.menu
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &GlobalRow> {
@@ -454,7 +496,16 @@ pub fn body(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
                 .max_rect(content),
         );
         row.set_clip_rect(content);
-        draw(&mut row, world, context, content);
+        // What was chosen from an item's menu.
+        for action in draw(&mut row, world, context, content) {
+            world
+                .get_resource_or_init::<ActionRequests>()
+                .submit(ActionRequest {
+                    action,
+                    context: InvocationContext::Focused,
+                    source: None,
+                });
+        }
     }
     ui.advance_cursor_after_rect(available);
 }
@@ -847,12 +898,19 @@ fn notification_tone(level: NotificationLevel) -> Tone {
     }
 }
 
-fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui::Rect) {
+/// Draw the bar; returns the actions chosen from global items' menus.
+fn draw(
+    ui: &mut egui::Ui,
+    world: &World,
+    context: &UiContext<'_>,
+    content: egui::Rect,
+) -> Vec<ActionId> {
     let gap = item_gap(context);
     let mut left = content.left();
+    let mut chosen = Vec::new();
 
     for (index, item) in global_status(world).iter().enumerate() {
-        let right = draw_global(ui, context, index, item, left, content);
+        let right = draw_global(ui, context, index, item, left, content, &mut chosen);
         left = right + gap;
     }
 
@@ -949,6 +1007,7 @@ fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui
         "status-panel",
         &panel_shapes[p],
         row(left, panel_width),
+        &mut chosen,
     );
     paint(
         ui,
@@ -956,11 +1015,14 @@ fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui
         "status-updates",
         &update_shapes[u],
         row(right - updates_width, updates_width),
+        &mut chosen,
     );
+    chosen
 }
 
-/// A global item at `left`: its icon (a spinner while busy) and text, and
-/// its rows on hover. Returns its right edge.
+/// A global item at `left`: its icon (a spinner while busy) and text, its
+/// rows on hover, and its menu (if it has one) on a click, adding what's
+/// chosen to `chosen`. Returns its right edge.
 fn draw_global(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
@@ -968,6 +1030,7 @@ fn draw_global(
     item: &GlobalStatus,
     left: f32,
     content: egui::Rect,
+    chosen: &mut Vec<ActionId>,
 ) -> f32 {
     let (tone, busy) = item.summary();
     let mut bits = Vec::new();
@@ -1025,18 +1088,49 @@ fn draw_global(
         }
         x += bit_width;
     }
+    let has_menu = !item.menu.is_empty();
     let response = ui.interact(
         rect,
         ui.id().with(("status-global", index)),
-        egui::Sense::hover(),
+        if has_menu {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
     );
     // Its text and rows, for automation and screen readers (they can't hover).
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, item.described()));
-    if !item.lines.is_empty() {
+    response.widget_info(|| {
+        let kind = if has_menu {
+            egui::WidgetType::Button
+        } else {
+            egui::WidgetType::Label
+        };
+        egui::WidgetInfo::labeled(kind, true, item.described())
+    });
+    if has_menu && response.hovered() {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let open = has_menu && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    if !item.lines.is_empty() && !open {
         context.frame(ui).tooltip_ui(&response, |frame| {
             global_tooltip(frame.ui, context, index, item);
         });
+    }
+    if has_menu {
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::TOP_START)
+            .show(|ui| {
+                ui.set_min_width(200.0);
+                for entry in &item.menu {
+                    if ui
+                        .add_enabled(entry.enabled, egui::Button::new(&entry.label))
+                        .clicked()
+                    {
+                        chosen.push(entry.action.clone());
+                        ui.close();
+                    }
+                }
+            });
     }
     if let Some(after) = item.refresh {
         ui.ctx().request_repaint_after(after);
@@ -1077,7 +1171,14 @@ fn global_tooltip(ui: &mut egui::Ui, context: &UiContext<'_>, index: usize, glob
 
 /// Draw `shape` left to right in `rect`, its cut bit taking what's left;
 /// hover the whole for what it hides, or a piece for its tooltip.
-fn paint(ui: &mut egui::Ui, context: &UiContext<'_>, id: &str, shape: &Shape, rect: egui::Rect) {
+fn paint(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    id: &str,
+    shape: &Shape,
+    rect: egui::Rect,
+    chosen: &mut Vec<ActionId>,
+) {
     if shape.bits.is_empty() || rect.width() <= 0.0 {
         return;
     }
@@ -1121,7 +1222,20 @@ fn paint(ui: &mut egui::Ui, context: &UiContext<'_>, id: &str, shape: &Shape, re
                     .galley(egui::pos2(at.left(), top), galley, color);
                 // Text for automation and screen readers, its whole even
                 // when cut; its own tooltip unless the whole has one.
-                let response = ui.interact(at, ui.id().with((id, i)), egui::Sense::hover());
+                let sense = if piece.action.is_some() {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                };
+                let response = ui.interact(at, ui.id().with((id, i)), sense);
+                if let Some(action) = &piece.action {
+                    if response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if response.clicked() {
+                        chosen.push(action.clone());
+                    }
+                }
                 let text = piece.text.clone();
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.clone())
