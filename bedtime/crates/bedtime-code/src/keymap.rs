@@ -27,6 +27,29 @@ const FOLD: Modifiers = if cfg!(target_os = "macos") {
     PRIMARY_SHIFT
 };
 
+const BACK: &[KeyChord] = if cfg!(target_os = "macos") {
+    &[
+        keys(PRIMARY, KeyCode::BracketLeft),
+        keys(Modifiers::CONTROL, KeyCode::Minus),
+    ]
+} else {
+    &[
+        keys(PRIMARY_ALT, KeyCode::ArrowLeft),
+        keys(ALT, KeyCode::ArrowLeft),
+    ]
+};
+const FORWARD: &[KeyChord] = if cfg!(target_os = "macos") {
+    &[
+        keys(PRIMARY, KeyCode::BracketRight),
+        keys(Modifiers::CONTROL.union(SHIFT), KeyCode::Minus),
+    ]
+} else {
+    &[
+        keys(PRIMARY_ALT, KeyCode::ArrowRight),
+        keys(ALT, KeyCode::ArrowRight),
+    ]
+};
+
 /// VS Code's keys, where they can be had. Alt with a letter types a
 /// character on macOS, so Add Cursors to Line Ends is Cmd/Ctrl+Alt+I (not
 /// Shift+Alt+I) and Toggle Block Comment Cmd/Ctrl+Shift+/ (not Shift+Alt+A).
@@ -133,4 +156,8 @@ pub const VSCODE: &Keymap = &[
     ),
     // Structure.
     ("code.go_to_symbol", &[keys(PRIMARY_SHIFT, KeyCode::KeyO)]),
+    // Back and Forward: IntelliJ's keys and VS Code's. The keyboard's own
+    // Back and Forward keys and the mouse's side buttons go there too.
+    ("code.navigate_back", BACK),
+    ("code.navigate_forward", FORWARD),
 ];

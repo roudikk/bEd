@@ -164,6 +164,8 @@ pub struct EditorView {
     /// which may be older while a new one runs.
     syntax: Option<std::sync::Arc<crate::syntax::Observation>>,
     syntax_identity: Option<(u64, u64)>,
+    /// Where to scroll to when next drawn (`restore_scroll`).
+    pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
     /// it opened: once each.
     imports_folded: Option<(u64, u64)>,
@@ -507,6 +509,11 @@ impl EditorView {
     pub fn scroll_offset(&self) -> egui::Vec2 {
         self.scroll
     }
+    /// Scroll to `offset` when next drawn, rather than to show what a
+    /// navigation asks (going Back to where the view was).
+    pub fn restore_scroll(&mut self, offset: egui::Vec2) {
+        self.pending_scroll = Some(offset);
+    }
     pub fn wrapping_ready(&self) -> bool {
         self.settings.wrap && self.wrap_active
     }
@@ -824,6 +831,7 @@ impl EditorView {
         } else {
             egui::Vec2::splat(1.0)
         };
+        let restore = self.pending_scroll.take();
         let again = std::mem::take(&mut self.reveal_again)
             .then(|| self.landed.clone())
             .flatten()
@@ -876,6 +884,9 @@ impl EditorView {
                     // Reset an unwrapped view's offset even while its wrap
                     // index is still being prepared.
                     scroll = scroll.horizontal_scroll_offset(0.0);
+                }
+                if let Some(offset) = restore {
+                    scroll = scroll.scroll_offset(offset);
                 }
                 let scroll = scroll
                     .id_salt(id.with("scroll"))

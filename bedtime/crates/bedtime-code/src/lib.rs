@@ -3,6 +3,7 @@
 //! (`todos`), installed by `CodePlugin`.
 pub mod editor;
 pub mod everywhere;
+pub mod history;
 pub mod keymap;
 pub mod lsp;
 pub mod structure;
