@@ -1433,7 +1433,7 @@ fn draw(
             tabs_min,
             bar.max + Vec2::Y / frame.ui.ctx().pixels_per_point(),
         )));
-        for (tab, galley, width, elided) in labels {
+        for (tab, galley, width, _) in labels {
             let target = Rect::from_corners(
                 Vec2::new(x, bar.min.y + PANEL_BORDER_WIDTH),
                 Vec2::new(
@@ -1482,10 +1482,8 @@ fn draw(
                     &tab.title,
                 )
             });
+            // Its full title shows in the tab's own tooltip (below).
             let hovered = response.hovered();
-            if elided && hovered {
-                response.clone().on_hover_text(&tab.title);
-            }
             let pressed = response.is_pointer_button_down_on()
                 && frame
                     .ui

@@ -513,6 +513,15 @@ fn follow_runs(world: &mut World) {
         .filter(|(_, panel)| world.get::<TerminalPanel>(*panel).is_some())
         .collect();
     let mut waiting = Vec::new();
+    // A run's header's Stop: Ctrl+C has gone; it's ended if it lingers.
+    for (_, panel) in &open {
+        if let Some(mut terminal) = world.get_mut::<TerminalPanel>(*panel)
+            && terminal.take_stop_request()
+            && !stopping.iter().any(|(stopping, _)| stopping == panel)
+        {
+            waiting.push((*panel, Instant::now() + STOP_GRACE));
+        }
+    }
     for (panel, deadline) in stopping {
         let Some(mut terminal) = world.get_mut::<TerminalPanel>(panel) else {
             continue;
@@ -532,6 +541,14 @@ fn follow_runs(world: &mut World) {
     }
     if targets.stopping.len() != waiting.len() {
         targets.stopping = waiting;
+    }
+}
+
+/// Choose target `id` for the Run button, without running it.
+pub fn select(world: &mut World, id: &str) {
+    let mut memory = world.resource_mut::<RunMemory>();
+    if memory.last.as_deref() != Some(id) {
+        memory.last = Some(id.to_owned());
     }
 }
 
@@ -650,6 +667,29 @@ fn start_emulator(world: &mut World, _: ActionInvocation) -> ActionResult {
     Ok(())
 }
 
+/// Where runs go, all together as tabs, as IntelliJ's Run window: the area
+/// of a run open already, else one of their own, split off the largest area
+/// of the layout (below it, or beside it when it's wider than tall).
+fn run_area(world: &mut World) -> Option<Entity> {
+    let open: Vec<Entity> = world.resource::<RunTargets>().panels.iter().map(|(_, p)| *p).collect();
+    if let Some(area) = open
+        .into_iter()
+        .filter(|panel| world.get::<TerminalPanel>(*panel).is_some())
+        .find_map(|panel| world.get::<bedtime_ui::layouts::InArea>(panel).map(|a| a.0))
+    {
+        return Some(area);
+    }
+    let layouts = world.bedtime().layouts();
+    let largest = layouts.destination_area(layouts.active()?).ok()?;
+    world.bedtime_mut().layouts_mut().split_in_two(largest)
+}
+
+/// Run `target` (not one of the build's own: a test run, say) in its
+/// terminal, as `run` runs one of them.
+pub(crate) fn start_target(world: &mut World, target: &RunTarget) -> Result<(), String> {
+    start(world, target, None)
+}
+
 /// Run `target` in its terminal: the one it ran in before, while that's
 /// open (restarted), else a new one.
 fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Result<(), String> {
@@ -679,6 +719,7 @@ fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Resul
             let mut terminal = world.get_mut::<TerminalPanel>(panel).unwrap();
             terminal.options = options;
             terminal.set_title(Some(title));
+            terminal.show_run_header(true);
             terminal.restart();
             let _ = world.bedtime_mut().layouts_mut().focus_panel(panel);
             panel
@@ -686,10 +727,12 @@ fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Resul
         None => {
             let mut terminal = TerminalPanel::new(options);
             terminal.set_title(Some(title));
-            // Where there's room for a build's output.
-            world
-                .bedtime_mut()
-                .open_panel_at(terminal, bedtime_workbench::Placement::Largest)?
+            terminal.show_run_header(true);
+            let placement = run_area(world).map_or(
+                bedtime_workbench::Placement::Largest,
+                bedtime_workbench::Placement::In,
+            );
+            world.bedtime_mut().open_panel_at(terminal, placement)?
         }
     };
     let mut targets = world.resource_mut::<RunTargets>();

@@ -20,7 +20,7 @@ use crate::{
     terminal::{Terminal, TerminalTheme},
     terminal_pty::{PtyEvent, TerminalCommand, TerminalPty},
 };
-use bedtime_ui::{Theme, UiContext, egui};
+use bedtime_ui::{BuiltinIcon, Theme, UiContext, egui};
 use bedtime_workbench::BedtimeWorldExt as _;
 use bedtime_workbench::ActionAppExt as _;
 use bedtime_workbench::PanelsAppExt as _;
@@ -206,6 +206,13 @@ pub struct TerminalPanel {
     /// Clear Buffer, applied next update.
     #[reflect(ignore)]
     clear_buffer: bool,
+    /// A run's panel (`show_run_header`): a header names it and says how
+    /// it's doing, with Rerun and Stop.
+    #[reflect(ignore)]
+    run_header: bool,
+    /// Its header's Stop was pressed (`take_stop_request`).
+    #[reflect(ignore)]
+    stop_requested: bool,
 }
 
 // A saturated backend pauses new process input while this bounded, ordered
@@ -266,6 +273,8 @@ impl Default for TerminalPanel {
             title: None,
             interrupt: false,
             clear_buffer: false,
+            run_header: false,
+            stop_requested: false,
         }
     }
 }
@@ -323,6 +332,19 @@ impl TerminalPanel {
     /// (a build cancels, a server shuts down). Applied next update.
     pub fn interrupt(&mut self) {
         self.interrupt = true;
+    }
+
+    /// Show the header of a run, as IntelliJ's Run window has: its title and
+    /// how it's doing (running, finished, failed), with Rerun and Stop.
+    pub fn show_run_header(&mut self, shown: bool) {
+        self.run_header = shown;
+    }
+
+    /// Whether the run header's Stop was pressed since last asked: whoever
+    /// started the run stops it, as its own Stop would (Ctrl+C sent first is
+    /// already on its way).
+    pub fn take_stop_request(&mut self) -> bool {
+        std::mem::take(&mut self.stop_requested)
     }
 
     /// Take the running shell out of this panel, to carry it to another
@@ -418,6 +440,90 @@ impl TerminalPanel {
     }
 }
 
+/// A run's header: a coloured mark and its title, how it's doing, and at the
+/// right Rerun (green) and Stop (red), on tiles.
+fn run_header(ui: &mut egui::Ui, context: &UiContext<'_>, state: &mut TerminalPanel) {
+    let palette = &context.theme.palette;
+    let color = bedtime_ui::theme::color;
+    let running = matches!(
+        state.status,
+        TerminalStatus::Pending | TerminalStatus::Starting | TerminalStatus::Running
+    );
+    let (mark, status, ink) = match &state.status {
+        TerminalStatus::Pending | TerminalStatus::Starting => {
+            (BuiltinIcon::Play, "Starting…".to_owned(), palette.success)
+        }
+        TerminalStatus::Running => (BuiltinIcon::Play, "Running".to_owned(), palette.success),
+        TerminalStatus::Stopping => (BuiltinIcon::Pause, "Stopping…".to_owned(), palette.warning),
+        TerminalStatus::Exited(Some(exit)) if exit.success() => {
+            (BuiltinIcon::Info, "Finished".to_owned(), palette.success)
+        }
+        TerminalStatus::Exited(Some(exit)) => (
+            BuiltinIcon::CircleAlert,
+            format!("Failed ({exit})"),
+            palette.error,
+        ),
+        TerminalStatus::Exited(None) => (BuiltinIcon::Info, "Stopped".to_owned(), palette.muted),
+        TerminalStatus::Failed(error) => (
+            BuiltinIcon::CircleAlert,
+            format!("Couldn't start: {}", error.lines().next().unwrap_or_default()),
+            palette.error,
+        ),
+        TerminalStatus::Moved => (BuiltinIcon::Info, "Moved".to_owned(), palette.muted),
+    };
+    let fill = bedtime_ui::theme::mix(palette.panel_background, ink, 0.08);
+    egui::Frame::new()
+        .fill(color(fill))
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // The buttons first (from the right), then what's left for the
+            // mark, how it's doing and its title.
+            let row = egui::vec2(ui.available_width(), 26.0);
+            ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let stop = ui
+                    .add_enabled_ui(running, |ui| {
+                        context.frame(ui).icon_tile_button(
+                            BuiltinIcon::Stop,
+                            14.0,
+                            Some(color(palette.error)),
+                        )
+                    })
+                    .inner;
+                context.frame(ui).tooltip(&stop, "Stop".to_owned());
+                if stop.clicked() {
+                    state.interrupt();
+                    state.stop_requested = true;
+                }
+                let rerun = context.frame(ui).icon_tile_button(
+                    BuiltinIcon::RotateCcw,
+                    14.0,
+                    Some(color(palette.success)),
+                );
+                context.frame(ui).tooltip(&rerun, "Rerun".to_owned());
+                if rerun.clicked() {
+                    state.restart();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    context.frame(ui).icon(mark, 16.0, color(ink));
+                    ui.label(egui::RichText::new(&status).strong().color(color(ink)));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(state.title.as_deref().unwrap_or("Run"))
+                                .color(color(palette.text)),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+        });
+    if let Some(error) = state.error() {
+        ui.colored_label(color(palette.error), error);
+    }
+}
+
 impl Panel for TerminalPanel {
     const LABEL: &'static str = "Terminal";
 
@@ -466,9 +572,12 @@ impl Panel for TerminalPanel {
                 .runtime
                 .as_ref()
                 .is_none_or(|runtime| runtime.pending_inputs.is_empty());
+        if state.run_header {
+            run_header(ui, context, state);
+        }
         // A healthy shell needs no second header beneath the workbench tab.
         // Keep lifecycle/recovery information visible only when it is useful.
-        if !accepts_input || state.error().is_some() {
+        if !state.run_header && (!accepts_input || state.error().is_some()) {
             egui::Frame::new()
                 .inner_margin(egui::Margin {
                     left: view::PADDING.x as i8,

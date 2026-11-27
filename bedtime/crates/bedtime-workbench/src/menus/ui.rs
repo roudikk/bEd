@@ -36,44 +36,141 @@ pub fn native_menu_shown(world: &World, root: Entity) -> bool {
     }
 }
 
-/// Draw a menu bar's entries, followed by optional application content from a
-/// `UiView` on the `MenuBar` entity (which it receives as its view), with
-/// `inset` points of space at each side. The caller decides whether to, while
-/// the native menu bar shows this root too (`native_menu_shown`).
+/// Draw a menu bar's menus left to right in `frame`'s row, as a titlebar's
+/// main menu is in IntelliJ's new UI: each menu's title a button of its own
+/// (padded, the text's colour, a rounded highlight under the pointer, shown
+/// pressed while its menu is open; moving along the bar while one is open
+/// opens the next), followed by optional application content from a
+/// `UiView` on the `MenuBar` entity (which it receives as its view). Menus
+/// that don't fit go behind a » button at the end. `first`, if given, draws
+/// the first menu's button (an app's icon for its own menu). The caller
+/// decides whether to, while the native menu bar shows this root too
+/// (`native_menu_shown`).
 pub fn draw_menu_bar(
     frame: &mut UiFrame,
     world: &mut World,
     root: Entity,
-    inset: f32,
+    first: Option<&dyn Fn(&mut UiFrame) -> egui::Response>,
 ) -> Result<(), String> {
+    use bedtime_ui::theme::{color, mix};
+    const HEIGHT: f32 = 28.0;
+    const PADDING: f32 = 8.0;
+    const GAP: f32 = 2.0;
     let menu = world
         .bedtime()
         .menus()
         .snapshot(root, InvocationContext::Focused)?;
-    let available = frame.ui.available_rect_before_wrap();
-    let padding = inset.min(available.width() * 0.5);
-    let inner = available.shrink2(egui::vec2(padding, 0.0));
-    let mut row = frame.ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    row.set_clip_rect(frame.ui.clip_rect().intersect(inner));
-    let response = egui::MenuBar::new()
-        .ui(&mut row, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-            draw_entries(ui, world, &menu.entries);
-            if let Some(draw) = world.get::<bedtime_ui::UiView>(root).map(|view| view.draw) {
-                draw(ui, world, &frame.context().for_view(root));
-            }
+    let menus: Vec<(Entity, &str, &[MenuNode])> = menu
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuNode::Menu {
+                entity,
+                label,
+                entries,
+            } => Some((*entity, label.as_str(), entries.as_slice())),
+            _ => None,
         })
-        .response;
-    let bounds = egui::Rect::from_min_max(
-        available.min,
-        egui::pos2(available.max.x, response.rect.max.y),
-    );
-    frame.ui.advance_cursor_after_rect(bounds);
-    frame.ui.painter().with_clip_rect(bounds).line_segment(
-        [bounds.left_bottom(), bounds.right_bottom()],
-        egui::Stroke::new(1.0, bedtime_ui::theme::color(frame.theme.palette.border)),
-    );
+        .collect();
+    let popup = |entity: Entity| egui::Id::new(("menu-bar", entity));
+    let overflow_popup = egui::Id::new(("menu-bar-more", root));
+    let ctx = frame.ui.ctx().clone();
+    let context = frame.context();
+    let any_open = menus.iter().any(|(entity, ..)| egui::Popup::is_id_open(&ctx, popup(*entity)))
+        || egui::Popup::is_id_open(&ctx, overflow_popup);
+    let palette = frame.theme.palette.clone();
+    let font = egui::TextStyle::Button.resolve(frame.ui.style());
+    let title_width = |label: &str| {
+        ctx.fonts_mut(|fonts| fonts.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE))
+            .size()
+            .x
+            + 2.0 * PADDING
+    };
+    // A menu's title, as a button.
+    let title = |ui: &mut egui::Ui, label: &str, open: bool| -> egui::Response {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), color(palette.text));
+        let size = egui::vec2(galley.size().x + 2.0 * PADDING, HEIGHT);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+        let hover = response.hovered() || response.has_focus();
+        let fill = if open || response.is_pointer_button_down_on() {
+            Some(mix(palette.background, palette.text, 0.16))
+        } else if hover {
+            Some(mix(palette.background, palette.text, 0.09))
+        } else {
+            None
+        };
+        if let Some(fill) = fill {
+            ui.painter().rect_filled(rect, 6.0, color(fill));
+        }
+        ui.painter().galley(
+            egui::pos2(rect.left() + PADDING, rect.center().y - galley.size().y / 2.0),
+            galley,
+            color(palette.text),
+        );
+        response
+    };
+
+    // What fits before the end of the row (less the » button, if not all do).
+    let available = frame.ui.available_width();
+    let widths: Vec<f32> = menus
+        .iter()
+        .enumerate()
+        .map(|(index, (_, label, _))| match (index, first) {
+            (0, Some(_)) => HEIGHT,
+            _ => title_width(label),
+        })
+        .collect();
+    let total: f32 = widths.iter().map(|width| width + GAP).sum();
+    let mut shown = menus.len();
+    if total > available {
+        let mut used = HEIGHT + GAP;
+        shown = widths
+            .iter()
+            .take_while(|width| {
+                used += *width + GAP;
+                used <= available
+            })
+            .count();
+    }
+
+    frame.ui.spacing_mut().item_spacing.x = GAP;
+    for (index, (entity, label, entries)) in menus.iter().enumerate().take(shown) {
+        let id = popup(*entity);
+        let open = egui::Popup::is_id_open(&ctx, id);
+        let response = frame
+            .ui
+            .push_id(entity.to_bits(), |ui| match (index, first) {
+                (0, Some(button)) => button(&mut context.frame(ui)),
+                _ => title(ui, label, open),
+            })
+            .inner;
+        // Along the bar with a menu open: this one opens instead.
+        if any_open && !open && response.hovered() {
+            egui::Popup::open_id(&ctx, id);
+        }
+        observe_item(world, *entity, &response);
+        egui::Popup::menu(&response)
+            .id(id)
+            .show(|ui| draw_entries(ui, world, entries));
+    }
+    if shown < menus.len() {
+        let open = egui::Popup::is_id_open(&ctx, overflow_popup);
+        let response = title(frame.ui, "»", open);
+        if any_open && !open && response.hovered() {
+            egui::Popup::open_id(&ctx, overflow_popup);
+        }
+        let rest: Vec<MenuNode> = menu.entries[shown..].to_vec();
+        egui::Popup::menu(&response)
+            .id(overflow_popup)
+            .show(|ui| draw_entries(ui, world, &rest));
+    }
+    if let Some(draw) = world.get::<bedtime_ui::UiView>(root).map(|view| view.draw) {
+        draw(frame.ui, world, &context.for_view(root));
+    }
     Ok(())
 }
 

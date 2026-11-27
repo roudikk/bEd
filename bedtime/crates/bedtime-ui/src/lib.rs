@@ -480,6 +480,25 @@ impl<'services> UiFrame<'services> {
         }
     }
 
+    /// [`Self::icon_at`] in `ink` instead of the text's colour.
+    pub fn icon_tinted(
+        &self,
+        icon: impl Into<IconSource>,
+        min: [f32; 2],
+        side: f32,
+        ink: egui::Color32,
+    ) {
+        let pixels = (side * self.ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
+        if let Some(texture) = self.icons.lock().unwrap().texture(&icon.into(), pixels) {
+            self.ui.painter().image(
+                texture,
+                egui::Rect::from_min_size(min.into(), egui::vec2(side, side)),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                ink,
+            );
+        }
+    }
+
     /// An accent button using egui's normal hover, press and focus interaction.
     pub fn primary_button(&mut self, text: impl Into<egui::WidgetText>) -> egui::Response {
         let p = &self.theme.palette;
@@ -543,6 +562,64 @@ impl<'services> UiFrame<'services> {
         self.icon_button_with(icon.into(), side, false)
     }
 
+    /// An icon on a rounded square of its own, as IntelliJ's toolbar
+    /// buttons are: a quiet tile at rest, brighter under the pointer. `ink`
+    /// colours the icon (Run's green, Stop's red); else the text's.
+    pub fn icon_tile_button(
+        &mut self,
+        icon: impl Into<IconSource>,
+        side: f32,
+        ink: Option<egui::Color32>,
+    ) -> egui::Response {
+        let icon = icon.into();
+        let size = egui::vec2(side, side);
+        let pixels = (side * self.ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
+        let texture = self.icons.lock().unwrap().texture(&icon, pixels);
+        let tile = egui::Vec2::splat(side + 12.0);
+        let (rect, response) = self.ui.allocate_exact_size(tile, egui::Sense::click());
+        let enabled = self.ui.is_enabled();
+        let name = match &icon {
+            IconSource::Builtin(icon) => icon.key(),
+            IconSource::Asset(_) => "",
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+        let t = self.animate_bool(
+            response.id.with("tile-hover"),
+            response.hovered() || response.has_focus(),
+        );
+        let pressed = self.animate_bool(
+            response.id.with("tile-press"),
+            response.is_pointer_button_down_on(),
+        );
+        let p = &self.theme.palette;
+        let fill = theme::color(theme::mix(
+            theme::mix(theme::mix(p.background, p.text, 0.07), p.text, t * 0.1),
+            p.text,
+            pressed * 0.12,
+        ));
+        let stroke = theme::color(theme::mix(p.background, p.border, 0.8 + t * 0.2));
+        let mut ink = ink.unwrap_or_else(|| theme::color(theme::mix(p.muted, p.text, 0.75 + t * 0.25)));
+        if !enabled {
+            ink = ink.gamma_multiply(0.4);
+        }
+        self.ui.painter().rect(
+            rect,
+            6.0,
+            fill,
+            egui::Stroke::new(1.0, stroke),
+            egui::StrokeKind::Inside,
+        );
+        if let Some(texture) = texture {
+            self.ui.painter().image(
+                texture,
+                egui::Rect::from_center_size(rect.center(), size),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                ink,
+            );
+        }
+        response
+    }
+
     fn icon_button_with(
         &mut self,
         icon: IconSource,
@@ -577,8 +654,10 @@ impl<'services> UiFrame<'services> {
             p.text,
             pressed * 0.18,
         ));
+        // At rest most of the way to the text's colour: muted alone is too
+        // faint over a backdrop.
         let ink = theme::color(theme::mix(
-            theme::mix(p.muted, p.text, t),
+            theme::mix(theme::mix(p.muted, p.text, 0.7), p.text, t),
             p.accent,
             pressed * 0.4,
         ));

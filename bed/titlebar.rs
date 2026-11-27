@@ -5,7 +5,7 @@
 use bedtime::file_explorer::FileExplorer;
 use bedtime::ui::{BuiltinIcon, Icon, UiContext, UiFrame, egui};
 use bedtime::workbench::{
-    Action, ActionId, BedtimeWorldExt as _, InvocationContext, LayoutSurface, PanelFactory, Show,
+    Action, ActionId, BedtimeWorldExt as _, InvocationContext, PanelFactory, Show,
     ShowPanel, StandardMenus, Titlebar, draw_menu_bar, draw_menu_button, native_menu_shown,
     panel_drag_source, settings, settings::Settings,
 };
@@ -58,11 +58,12 @@ pub fn menu_style(world: &World) -> Option<MenuStyle> {
     })
 }
 
-/// The titlebar's height: a row of tools (beside the window's buttons, on
-/// macOS), under the menu bar where one is drawn. Elsewhere the row holds
-/// the window's own buttons too, drawn by bEd.
+/// The titlebar's height: one row, of the menu (bEd's icon, or the menu
+/// bar) and the tools (beside the window's buttons, on macOS, where a menu
+/// bar has more room). Elsewhere the row holds the window's own buttons too,
+/// drawn by bEd.
 pub fn height(menu: Option<MenuStyle>) -> f32 {
-    if menu == Some(MenuStyle::Bar) {
+    if menu == Some(MenuStyle::Bar) && cfg!(target_os = "macos") {
         40.0
     } else if cfg!(target_os = "macos") {
         18.0
@@ -94,64 +95,76 @@ impl FromWorld for MenuIcon {
     }
 }
 
-/// The menu, if it's drawn in the window, then the tools.
+/// The tools, at the right, then the menu (if it's drawn in the window) in
+/// the room left of them: bEd's icon, or the menu bar, as IntelliJ's new UI
+/// has its main menu in the title bar.
 pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
-    let root = world.get_resource::<StandardMenus>().map(|menus| menus.bar);
-    if let (Some(root), Some(style)) = (root, menu_style(world)) {
-        let result = match style {
-            MenuStyle::Button => {
-                // At the left of the tools' row, which is drawn over it.
-                let row = ui.available_rect_before_wrap();
-                let mut left = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(row)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                left.add_space(4.0);
-                left.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
-                let icon = world.resource::<MenuIcon>().0.clone();
-                draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
-                    menu_button(frame, &icon)
-                })
-            }
-            MenuStyle::Bar => {
-                // Inset like the panels below it.
-                let inset = world
-                    .get::<LayoutSurface>(context.surface)
-                    .map_or(0.0, |surface| surface.panel_gap);
-                draw_menu_bar(&mut context.frame(ui), world, root, inset)
-            }
-        };
-        world.bedtime_mut().notify_failure("Menu", result);
-    }
+    let row = ui.available_rect_before_wrap();
     // Right to left: terminal, search, files, git, structure.
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.add_space(4.0);
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
-        tool::<bedtime::code::StructurePanel>(ui, world, context, BuiltinIcon::Structure);
-        tool::<bedtime::git::GitPanel>(ui, world, context, BuiltinIcon::GitBranch);
-        tool::<FileExplorer>(ui, world, context, BuiltinIcon::Folder);
-        // Search is more than its panel: it's seeded with the selection.
-        tool_for::<bedtime::search::SearchWorkspace>(
-            ui,
+    let tools = ui
+        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(6.0);
+            // Each tool on a tile of its own, a little apart.
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
+            tool::<bedtime::code::StructurePanel>(ui, world, context, BuiltinIcon::Structure);
+            tool::<bedtime::git::GitPanel>(ui, world, context, BuiltinIcon::GitBranch);
+            tool::<FileExplorer>(ui, world, context, BuiltinIcon::Folder);
+            // Search is more than its panel: it's seeded with the selection.
+            tool_for::<bedtime::search::SearchWorkspace>(
+                ui,
+                world,
+                context,
+                BuiltinIcon::Search,
+                PanelFactory::of::<bedtime::search::SearchPanel>(),
+            );
+            tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
+            // Left of the tools: what the workspace's build can run.
+            crate::run::draw(ui, world, context);
+        })
+        .response
+        .rect;
+
+    let root = world.get_resource::<StandardMenus>().map(|menus| menus.bar);
+    let Some((root, style)) = root.zip(menu_style(world)) else {
+        return;
+    };
+    // Left of the tools, a tile's gap from them.
+    let mut room = row;
+    room.max.x = (tools.min.x - 12.0).max(room.min.x);
+    let mut left = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(room)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    left.set_clip_rect(ui.clip_rect().intersect(room));
+    left.add_space(6.0);
+    left.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
+    let icon = world.resource::<MenuIcon>().0.clone();
+    let result = match style {
+        MenuStyle::Button => {
+            draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
+                menu_button(frame, &icon, "Menu")
+            })
+        }
+        // bEd's own menu from its icon, as the compact menu's is; the
+        // others by name.
+        MenuStyle::Bar => draw_menu_bar(
+            &mut context.frame(&mut left),
             world,
-            context,
-            BuiltinIcon::Search,
-            PanelFactory::of::<bedtime::search::SearchPanel>(),
-        );
-        tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
-        // Left of the tools: what the workspace's build can run.
-        crate::run::draw(ui, world, context);
-    });
+            root,
+            Some(&|frame: &mut UiFrame| menu_button(frame, &icon, "bEd")),
+        ),
+    };
+    world.bedtime_mut().notify_failure("Menu", result);
 }
 
-/// The button the menus open from: bEd's icon, named "Menu" for
-/// accessibility and scripts.
-fn menu_button(frame: &mut UiFrame, icon: &Handle<Icon>) -> egui::Response {
+/// The button the menus (or bEd's own) open from: bEd's icon, named `name`
+/// for accessibility and scripts.
+fn menu_button(frame: &mut UiFrame, icon: &Handle<Icon>, name: &str) -> egui::Response {
     let response = frame.icon_ink_button(icon, 16.0);
     let enabled = frame.ui.is_enabled();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "Menu"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
     response
 }
 
@@ -205,7 +218,7 @@ fn tool_for<C: Action>(
     ui.add_enabled_ui(enabled, |ui| {
         let response = context
             .frame(ui)
-            .icon_ink_button(icon, 16.0)
+            .icon_tile_button(icon, 16.0, None)
             .interact(egui::Sense::click_and_drag());
         context.frame(ui).tooltip(&response, tooltip);
         panel_drag_source(&response, factory.clone());
