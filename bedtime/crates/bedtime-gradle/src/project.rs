@@ -131,7 +131,11 @@ pub enum TargetKind {
     /// A JVM program's `run` (the `application` plugin: a server, a tool).
     Jvm,
     /// Tests the editor's gutter ran: a test task, given `--tests filter`.
-    Test { filter: String },
+    Test {
+        filter: String,
+        /// Run after the tests: Kover's report task, for Run with Coverage.
+        report: Option<String>,
+    },
 }
 
 impl TargetKind {

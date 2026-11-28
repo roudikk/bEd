@@ -34,12 +34,19 @@ These came from you during the work; they're done when ticked.
 - [x] **Ctrl+R after Ctrl+F** opens Replace in the find bar at once.
 - [x] **Ctrl+Shift+R after Ctrl+Shift+F** shows Replace in the same search
   panel; that panel opens at the right, not over the editor.
-- [ ] **Run with Coverage** (Kotlin via Kover; Rust via llvm-cov where
+- [x] **Run with Coverage** (Kotlin via Kover; Rust via llvm-cov where
   installed): a Test Coverage panel and coloured gutter, as IntelliJ's.
 - [x] **Markdown preview scrolls with the editor**, both ways.
 - [x] **Optimize Imports** (Ctrl+Alt+O): unused imports go, the rest
   sorted as IntelliJ does, never folded into `*` (Kotlin, Java; others by
   their server).
+- [ ] **Minimap follows folds**: folded code shows folded, and scrolling
+  the minimap doesn't unfold anything.
+- [ ] **Right margin guide** drawn in the editor at the max line width.
+- [ ] **Settings: one page per section**: the sidebar opens its section
+  alone at the right (no long scrolling list), and each page looks good.
+- [ ] **Rendered doc comments** (IntelliJ's Reader Mode): KDoc/Javadoc/Rust
+  docs drawn as formatted text instead of `/** * */`, with a gutter toggle.
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 
@@ -67,7 +74,8 @@ These came from you during the work; they're done when ticked.
 11. [x] **Text actions**: Sort Lines, Reverse, Shuffle, Unique, Upper / Lower /
     Title / Toggle case (Ctrl+Shift+U), camelCase / snake_case / kebab-case,
     Transpose, Duplicate selection, Join Lines exists.
-12. [ ] **Column (box) selection**: Alt+drag and Alt+Shift+arrows.
+12. [x] **Column (box) selection**: Shift+Alt+drag, and Ctrl+Shift+Alt+arrows
+    (VS Code's; Alt+Shift+Up/Down copy lines).
 13. [x] **Surround with** brackets/quotes when typing one over a selection
     (S, on).
 14. [x] **Smart Home** (S, on): Home goes to the first non-blank, again to
@@ -106,7 +114,7 @@ These came from you during the work; they're done when ticked.
 32. [ ] **Go to Implementation(s)** (Ctrl+Alt+B, done) and **Go to Type
     Definition**; **Go to Super** (Ctrl+U).
 33. [x] **Quick Definition** (Ctrl+Shift+I): the definition's code in a popup.
-34. [ ] **Search Everywhere scope memory** (IntelliJ 2026.2): the chosen tab
+34. [x] **Search Everywhere scope memory** (IntelliJ 2026.2): the chosen tab
     and scope remembered.
 
 ## Search
@@ -192,7 +200,7 @@ These came from you during the work; they're done when ticked.
 72. [ ] **Run configurations editor**: arguments, env, working directory.
 73. [ ] **Logpoints** (IntelliJ 2026.2): breakpoints that log instead of stop.
 74. [x] **Inline values** while debugging: variables' values after the lines.
-75. [ ] **Test coverage** gutter (Rust via llvm-cov, JVM via Kover) (later).
+75. [x] **Test coverage** gutter (Rust via llvm-cov, JVM via Kover) (later).
 
 ## Workspace and UI
 
@@ -206,6 +214,6 @@ These came from you during the work; they're done when ticked.
 81. [x] **Notifications history** panel.
 82. [x] **Problems panel**: all diagnostics of the project, grouped by file,
     filters by severity.
-83. [ ] **TODO panel** exists, with tag filters: add custom patterns (S).
+83. [x] **TODO panel** exists, with tag filters: add custom patterns (S).
 84. [x] **Power save mode** (no background analysis) toggle.
 85. [ ] **Tip of the day / What's new** page after updates (S, on).

@@ -1,6 +1,6 @@
 //! Drawing TODOs: the toolbar (filter, layout, refresh, options) and the rows.
 //! Opening files comes back as `Intent`s, done by `apply` after drawing.
-use super::{Row, Scan, TodoLayout, TodoPanel, TodoSort, TodoState, scan::TAGS};
+use super::{Row, Scan, TodoLayout, TodoPanel, TodoSort, TodoState};
 use bedtime_ui::{BuiltinIcon, UiContext, egui, theme, tree};
 use bedtime_workbench::PanelPresentation;
 use bevy::prelude::*;
@@ -224,7 +224,7 @@ fn options_menu(ui: &mut egui::Ui, shown: &mut TodoPanel, state: &mut TodoState)
     ui.checkbox(&mut shown.descending, "Descending");
     ui.separator();
     ui.weak("Show");
-    for tag in TAGS {
+    for tag in super::scan::tags() {
         let mut show = !shown.hidden_tags.iter().any(|t| t == tag);
         if ui.checkbox(&mut show, tag).changed() {
             if show {

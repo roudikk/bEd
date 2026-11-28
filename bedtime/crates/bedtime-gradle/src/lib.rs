@@ -104,6 +104,10 @@ impl Plugin for GradlePlugin {
                 label: testing::package_label,
                 run: testing::run_package_action,
             })
+            .add_path_action(bedtime_workbench::PathAction {
+                label: testing::coverage_label,
+                run: testing::run_coverage_action,
+            })
             .persist::<RunMemory, WorkbenchStore>()
             .add_action_handler::<Run>(
                 Handler::new(|world, _| picker::open(world))

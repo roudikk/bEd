@@ -74,6 +74,12 @@ pub enum EditorCommand {
     RevertChange,
     /// Rewrap the caret's paragraph (or comment) at the right margin.
     FillParagraph,
+    /// Grow a box selection from the caret, a line or a column at a time
+    /// (VS Code's Ctrl+Shift+Alt+arrows).
+    ColumnSelectUp,
+    ColumnSelectDown,
+    ColumnSelectLeft,
+    ColumnSelectRight,
     // Text actions (`transform`): the selection, its lines, or the caret's word.
     SortLines,
     ReverseLines,
@@ -173,6 +179,10 @@ editor_actions! {
     PreviousChange, "editor.previous_change", "Previous Change", PreviousChange;
     RevertChange, "editor.revert_change", "Revert Lines", RevertChange;
     FillParagraph, "editor.fill_paragraph", "Fill Paragraph", FillParagraph;
+    ColumnSelectUp, "editor.column_select_up", "Column Select Up", ColumnSelectUp;
+    ColumnSelectDown, "editor.column_select_down", "Column Select Down", ColumnSelectDown;
+    ColumnSelectLeft, "editor.column_select_left", "Column Select Left", ColumnSelectLeft;
+    ColumnSelectRight, "editor.column_select_right", "Column Select Right", ColumnSelectRight;
     SortLines, "editor.sort_lines", "Sort Lines", SortLines;
     ReverseLines, "editor.reverse_lines", "Reverse Lines", ReverseLines;
     UniqueLines, "editor.unique_lines", "Remove Duplicate Lines", UniqueLines;
@@ -267,6 +277,10 @@ impl EditorView {
                 }
                 self.set_carets(carets, snapshot.revision);
             }
+            EditorCommand::ColumnSelectUp => self.column_select(snapshot, (-1, 0)),
+            EditorCommand::ColumnSelectDown => self.column_select(snapshot, (1, 0)),
+            EditorCommand::ColumnSelectLeft => self.column_select(snapshot, (0, -1)),
+            EditorCommand::ColumnSelectRight => self.column_select(snapshot, (0, 1)),
             EditorCommand::AddCaretAbove => self.add_caret_vertically(ui, snapshot, false),
             EditorCommand::AddCaretBelow => self.add_caret_vertically(ui, snapshot, true),
             EditorCommand::AddNextOccurrence => self.add_next_occurrence(snapshot),

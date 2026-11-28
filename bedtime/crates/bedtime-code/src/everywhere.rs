@@ -51,8 +51,14 @@ enum Item {
     Action(ActionId, &'static str),
 }
 
+/// Its tabs, as IntelliJ's: what it looks among. The one chosen is kept
+/// for the next time (IntelliJ 2026.2).
+const SCOPES: [&str; 4] = ["All", "Files", "Symbols", "Actions"];
+
 #[derive(Default)]
 struct Rows {
+    /// Into `SCOPES`.
+    scope: usize,
     items: Vec<Item>,
     /// Into `items`, best first, with the matched characters.
     shown: Vec<(usize, Vec<usize>)>,
@@ -95,6 +101,9 @@ impl PickerRows for Rows {
                     Item::File(..) => 1,
                     Item::Action(..) => 2,
                 };
+                if self.scope != 0 && self.scope != [2, 1, 3][order] {
+                    return None;
+                }
                 query.score(&self.name(index)).map(|(score, at)| (score, order, index, at))
             })
             .collect();
@@ -373,11 +382,41 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) -> bool {
         egui::vec2(0.0, screen.height() * 0.1),
     );
     let state = &mut *everywhere;
+    // Tab and Shift+Tab go through the tabs.
+    let step = ctx.input_mut(|i| {
+        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
+            Some(SCOPES.len() - 1)
+        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+            Some(1)
+        } else {
+            None
+        }
+    });
+    let mut scope = state.rows.scope;
+    if let Some(step) = step {
+        scope = (scope + step) % SCOPES.len();
+    }
     let shown = egui::Modal::new(id.with("modal"))
         .area(area)
         .backdrop_color(egui::Color32::from_black_alpha(48))
         .show(&ctx, |ui| {
             ui.set_width(width);
+            ui.horizontal(|ui| {
+                for (index, name) in SCOPES.iter().enumerate() {
+                    if ui.selectable_label(scope == index, *name).clicked() {
+                        scope = index;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak("Tab: next");
+                });
+            });
+            if scope != state.rows.scope {
+                state.rows.scope = scope;
+                let query = state.state.query.clone();
+                state.rows.filter(&query);
+                state.state.selected = 0;
+            }
             Picker::new(id, egui::Pos2::ZERO, width)
                 .hint("Search files, symbols and actions")
                 .empty("Nothing found")

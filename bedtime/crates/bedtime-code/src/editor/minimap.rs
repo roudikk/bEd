@@ -65,7 +65,7 @@ pub(super) fn paint(
         };
         let mut run: Option<(usize, usize, egui::Color32)> = None;
         let mut column = 0usize;
-        let mut flush = |run: &mut Option<(usize, usize, egui::Color32)>| {
+        let flush = |run: &mut Option<(usize, usize, egui::Color32)>| {
             if let Some((from, to, color)) = run.take() {
                 painter.rect_filled(
                     egui::Rect::from_min_max(

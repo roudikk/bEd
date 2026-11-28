@@ -8,6 +8,7 @@ mod goto;
 pub mod bookmarks;
 pub mod problems;
 mod postfix;
+pub mod coverage;
 pub mod imports;
 pub mod interfaces;
 mod snippets;

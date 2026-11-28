@@ -39,6 +39,7 @@ pub use commands::{
     DeleteLine, EditorAction, EditorCommand, ExpandSelection, Fold, FoldAll, IndentLines,
     InsertLineAbove, InsertLineBelow, JoinLines, JumpToBracket, MoveLineDown, MoveLineUp,
     OutdentLines, SelectAllOccurrences, SelectLine, ShrinkSelection, ToggleBlockComment,
+    ColumnSelectDown, ColumnSelectLeft, ColumnSelectRight, ColumnSelectUp,
     ToggleFold, ToggleLineComment, Unfold, UnfoldAll, NextChange, PreviousChange, RevertChange, FillParagraph,
     SortLines, ReverseLines, UniqueLines, ToUpperCase, ToLowerCase, ToggleCase, ToTitleCase, ToCamelCase, ToSnakeCase, ToKebabCase,
 };
@@ -217,6 +218,11 @@ pub struct EditorView {
     pub debug: crate::debugging::LineState,
     /// Bookmarked lines (sorted), set by the host: a ribbon by each number.
     pub bookmarks: Vec<usize>,
+    /// The box Column Select last made: its corners (line, column), at
+    /// which revision, with how many carets.
+    column_box: Option<((usize, usize), (usize, usize), u64, usize)>,
+    /// The last coverage run's lines for this file, while they're shown.
+    pub coverage: Option<std::sync::Arc<crate::coverage::FileCoverage>>,
     /// Where the line at the top of the view starts, as last drawn.
     pub top_byte: Option<usize>,
     /// The project's interfaces: types with these names are coloured as
@@ -941,7 +947,8 @@ impl EditorView {
             0.0
         };
         let fold_gutter = self.has_syntax && !self.diff_active();
-        let minimap_width = if self.settings.minimap && !self.diff_active() {
+        // Not in a narrow editor, where the code needs the room.
+        let minimap_width = if self.settings.minimap && !self.diff_active() && available.x >= 560.0 {
             minimap::WIDTH
         } else {
             0.0
@@ -963,7 +970,7 @@ impl EditorView {
         };
         // The change marks' lane, between the marks and the folds, kept
         // while the file has a committed text so nothing shifts as it changes.
-        let change_lane = if self.settings.change_marks
+        let change_marks_lane = if self.settings.change_marks
             && self.line_changes.tracked()
             && !self.diff_active()
         {
@@ -971,6 +978,13 @@ impl EditorView {
         } else {
             0.0
         };
+        // Coverage marks, just left of the change marks.
+        let coverage_lane = if self.coverage.is_some() && !self.diff_active() {
+            5.0
+        } else {
+            0.0
+        };
+        let change_lane = change_marks_lane + coverage_lane;
         // Annotate with Git Blame: each line's day and author, left of the
         // numbers.
         let annotation_width = if self.settings.annotate && self.line_changes.has_blame() && !self.diff_active() {
@@ -2798,9 +2812,18 @@ impl EditorView {
                 } else {
                     0.0
                 };
-                if change_lane > 0.0 {
+                if coverage_lane > 0.0
+                    && let Some(line) = self.coverage.as_ref().and_then(|c| c.lines.get(&row).copied())
+                {
+                    let mark = egui::Rect::from_min_max(
+                        egui::pos2(gutter.right() - after_lane - change_lane + 1.0, y),
+                        egui::pos2(gutter.right() - after_lane - change_marks_lane - 1.0, y + height),
+                    );
+                    painter.rect_filled(mark, 1.0, crate::coverage::mark_color(line));
+                }
+                if change_marks_lane > 0.0 {
                     let lane = egui::Rect::from_min_max(
-                        egui::pos2(gutter.right() - after_lane - change_lane, y),
+                        egui::pos2(gutter.right() - after_lane - change_marks_lane, y),
                         egui::pos2(gutter.right() - after_lane, y + height),
                     );
                     if let Some(clicked) = self.paint_change_mark(ui, &painter, id, lane, row) {

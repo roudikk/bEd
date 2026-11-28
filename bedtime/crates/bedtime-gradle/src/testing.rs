@@ -37,6 +37,8 @@ pub(crate) struct TestRun {
     /// A package's tests (from the tree): every class under `file`, a
     /// folder, each one's results recorded to its own file.
     package: bool,
+    /// Run with Coverage: the module whose Kover report to read after.
+    coverage: Option<PathBuf>,
     /// It ended and its results were read. Kept while its terminal is open:
     /// the Run tab's Rerun restarts that terminal, and when it's seen
     /// running again it's a new run of the same tests (`collect_results`).
@@ -151,6 +153,7 @@ pub fn test_target(root: &Path, file: &Path, filter: &str, shown: &str) -> Resul
         label: format!("Test {shown}"),
         kind: TargetKind::Test {
             filter: filter.to_owned(),
+            report: None,
         },
         task: Some(format!("{path}:{task}")),
         unavailable: None,
@@ -182,6 +185,7 @@ fn run_tests(
         label: format!("Test {shown}"),
         kind: TargetKind::Test {
             filter: filter.to_owned(),
+            report: None,
         },
         task: Some(format!("{path}:{task}")),
         unavailable: None,
@@ -203,6 +207,7 @@ fn run_tests(
         started: SystemTime::now(),
         names,
         package: false,
+        coverage: None,
         running: false,
         ended: false,
     });
@@ -264,9 +269,87 @@ pub(crate) fn run_package_action(world: &mut World, folder: &Path) {
     }
 }
 
+/// The tree's "Run ... with Coverage", on a folder of tests or a test file.
+pub(crate) fn coverage_label(world: &World, path: &Path) -> Option<String> {
+    if path.is_dir() {
+        return package_label(world, path).map(|label| format!("{label} with Coverage"));
+    }
+    let root = crate::toolchain::plain_path(world.get_resource::<RunTargets>()?.root()?);
+    let path = crate::toolchain::plain_path(path);
+    let module = module_folder(&root, &path)?;
+    test_package(&module, path.parent()?)?;
+    let name = path.file_stem()?.to_string_lossy();
+    matches!(path.extension()?.to_str()?, "kt" | "java")
+        .then(|| format!("Run '{name}' with Coverage"))
+}
+
+pub(crate) fn run_coverage_action(world: &mut World, path: &Path) {
+    let Some(root) = world.resource::<RunTargets>().root().map(Path::to_owned) else {
+        return;
+    };
+    let root = crate::toolchain::plain_path(&root);
+    let result = if path.is_dir() {
+        run_package_covered(world, &root, path, true)
+    } else {
+        run_file_covered(world, &root, path)
+    };
+    if let Err(error) = result {
+        world
+            .bedtime_mut()
+            .notify(Notification::warning(format!("Run with Coverage: {error}")));
+    }
+}
+
+/// Kover's XML report task for a module's test task (its variant's).
+pub fn kover_report_task(test_task: &str) -> &'static str {
+    match test_task {
+        "jvmTest" => "koverXmlReportJvm",
+        "desktopTest" => "koverXmlReportDesktop",
+        "testDebugUnitTest" => "koverXmlReportDebug",
+        _ => "koverXmlReport",
+    }
+}
+
+/// A test file's classes, with coverage.
+fn run_file_covered(world: &mut World, root: &Path, file: &Path) -> Result<(), String> {
+    let file = crate::toolchain::plain_path(file);
+    let module = module_folder(root, &file).ok_or("It isn't in one of the build's modules")?;
+    let package = test_package(&module, file.parent().ok_or("No folder")?).ok_or("It isn't a test file")?;
+    let class = file.file_stem().ok_or("No name")?.to_string_lossy().into_owned();
+    let filter = if package.is_empty() { class.clone() } else { format!("{package}.{class}") };
+    let mut target = test_target(root, &file, &filter, &format!("'{class}' with Coverage"))?;
+    target.id = format!("{}:coverage", target.id);
+    let task = target.task.as_deref().and_then(|t| t.rsplit(':').next()).unwrap_or("test").to_owned();
+    if let TargetKind::Test { report, .. } = &mut target.kind {
+        *report = Some(format!("{}:{}", gradle_path(root, &module), kover_report_task(&task)));
+    }
+    let reports = module.join("build").join("test-results").join(&task);
+    crate::start_target(world, &target)?;
+    world.get_resource_or_init::<TestResults>().forget(&file, None);
+    let mut runs = world.resource_mut::<TestRuns>();
+    runs.0.retain(|run| run.target != target.id);
+    runs.0.push(TestRun {
+        target: target.id,
+        reports,
+        file: file.clone(),
+        class: filter,
+        started: SystemTime::now(),
+        names: None,
+        package: false,
+        coverage: Some(module),
+        running: false,
+        ended: false,
+    });
+    Ok(())
+}
+
 /// Every test class under `folder` (its package and those inside it), in
 /// one run of its module's test task.
 fn run_package(world: &mut World, root: &Path, folder: &Path) -> Result<(), String> {
+    run_package_covered(world, root, folder, false)
+}
+
+fn run_package_covered(world: &mut World, root: &Path, folder: &Path, covered: bool) -> Result<(), String> {
     let folder = crate::toolchain::plain_path(folder);
     let probe = folder.join("_");
     let module = module_folder(root, &probe).ok_or("It isn't in one of the build's modules")?;
@@ -281,13 +364,20 @@ fn run_package(world: &mut World, root: &Path, folder: &Path) -> Result<(), Stri
     } else {
         package.clone()
     };
-    let target = test_target(root, &probe, &filter, &format!("in '{shown}'"))?;
+    let mut target = test_target(root, &probe, &filter, &format!("in '{shown}'"))?;
     let task = target
         .task
         .as_deref()
         .and_then(|task| task.rsplit(':').next())
         .unwrap_or("test")
         .to_owned();
+    if covered {
+        target.id = format!("{}:coverage", target.id);
+        target.label = format!("{} with Coverage", target.label);
+        if let TargetKind::Test { report, .. } = &mut target.kind {
+            *report = Some(format!("{}:{}", gradle_path(root, &module), kover_report_task(&task)));
+        }
+    }
     let reports = module.join("build").join("test-results").join(&task);
     crate::start_target(world, &target)?;
     // Running again: none of them as they last went.
@@ -306,6 +396,7 @@ fn run_package(world: &mut World, root: &Path, folder: &Path) -> Result<(), Stri
         started: SystemTime::now(),
         names: None,
         package: true,
+        coverage: covered.then(|| module.clone()),
         running: false,
         ended: false,
     });
@@ -491,18 +582,26 @@ pub(crate) fn collect_results(world: &mut World) {
             .get_resource_or_init::<TestResults>()
             .forget(&file, names.as_deref());
     }
+    // Coverage shows after the results, in front of them.
+    let mut covered: Vec<(PathBuf, Ended)> = Vec::new();
     for index in ended {
-        let run = {
+        let (run, coverage) = {
             let run = &world.resource::<TestRuns>().0[index];
-            Ended {
-                target: run.target.clone(),
-                reports: run.reports.clone(),
-                file: run.file.clone(),
-                class: run.class.clone(),
-                started: run.started,
-                package: run.package,
-            }
+            (
+                Ended {
+                    target: run.target.clone(),
+                    reports: run.reports.clone(),
+                    file: run.file.clone(),
+                    class: run.class.clone(),
+                    started: run.started,
+                    package: run.package,
+                },
+                run.coverage.clone(),
+            )
         };
+        if let Some(module) = coverage {
+            covered.push((module, run.clone()));
+        }
         if run.package {
             package_ended(world, &run);
             continue;
@@ -547,9 +646,62 @@ pub(crate) fn collect_results(world: &mut World) {
             Notification::warning(summary)
         });
     }
+    for (module, run) in covered {
+        show_coverage(world, &module, &run);
+    }
+}
+
+/// A run with coverage ended: Kover's report (the newest)
+/// to the gutters and the Test Coverage panel.
+fn show_coverage(world: &mut World, module: &Path, run: &Ended) {
+    let folder = module.join("build").join("reports").join("kover");
+    let newest = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "xml"))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path);
+    let Some(report) = newest else {
+        world.bedtime_mut().notify(Notification::warning(
+            "Run with Coverage: no Kover report was written (is Kover applied to the module?)",
+        ));
+        return;
+    };
+    let Ok(xml) = std::fs::read_to_string(&report) else {
+        return;
+    };
+    let mut files = std::collections::BTreeMap::new();
+    let sets: Vec<PathBuf> = std::fs::read_dir(module.join("src"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    for (package, name, file) in bedtime_code::coverage::parse_jacoco(&xml) {
+        let found = sets.iter().find_map(|set| {
+            ["kotlin", "java"].iter().find_map(|language| {
+                let path = set.join(language).join(&package).join(&name);
+                path.is_file().then_some(path)
+            })
+        });
+        if let Some(path) = found {
+            files.insert(path, file);
+        }
+    }
+    let root = world.resource::<RunTargets>().root().map(Path::to_owned);
+    let shown = run.class.trim_end_matches(".*");
+    let title = if shown.is_empty() || shown == "*" {
+        "Coverage".to_owned()
+    } else {
+        format!("Coverage of {}", shown.rsplit('.').next().unwrap_or(shown))
+    };
+    bedtime_code::coverage::Coverage::show(world, title, root, files);
 }
 
 /// A run just ended: what its results are read from.
+#[derive(Clone)]
 struct Ended {
     target: String,
     reports: PathBuf,

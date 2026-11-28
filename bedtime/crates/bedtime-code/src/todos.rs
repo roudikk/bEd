@@ -30,8 +30,24 @@ impl bedtime_workbench::ShowPanel for TodoPanel {
     const SHOW: &'static str = "todos.show";
 }
 
+bedtime_workbench::settings! {
+    "Editor" {
+        pub TodoExtraTags: String {
+            default: String::new(),
+            key: "todos.extra_tags",
+            label: "More TODO tags",
+            description: "Words the TODOs panel finds in comments besides TODO, FIXME, BUG, HACK and XXX, separated by commas (NOTE, OPTIMIZE)",
+            apply: |_, list| scan::set_extra_tags(list),
+        }
+    }
+}
+
 /// Installed by `CodePlugin`.
 pub(crate) fn install(app: &mut App) {
+    {
+        use bedtime_workbench::settings::SettingsAppExt as _;
+        app.register_setting::<TodoExtraTags>();
+    }
     app.register_type::<TodoPanel>()
         .register_type::<TodoLayout>()
         .register_type::<TodoSort>()
@@ -253,7 +269,7 @@ fn shown(item: &TodoItem, hidden: &[String], filter: &str) -> bool {
 }
 
 fn tag_rank(tag: &str) -> usize {
-    scan::TAGS
+    scan::tags()
         .iter()
         .position(|t| *t == tag)
         .unwrap_or(usize::MAX)

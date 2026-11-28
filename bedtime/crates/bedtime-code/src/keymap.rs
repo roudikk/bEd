@@ -124,6 +124,11 @@ pub const VSCODE: &Keymap = &[
     ("editor.revert_change", &[keys(PRIMARY_ALT, KeyCode::KeyZ)]),
     // VS Code's Rewrap.
     ("editor.fill_paragraph", &[keys(ALT, KeyCode::KeyQ)]),
+    // VS Code's Column (box) Select: Ctrl+Shift+Alt and the arrows.
+    ("editor.column_select_up", &[keys(PRIMARY_SHIFT.union(ALT), KeyCode::ArrowUp)]),
+    ("editor.column_select_down", &[keys(PRIMARY_SHIFT.union(ALT), KeyCode::ArrowDown)]),
+    ("editor.column_select_left", &[keys(PRIMARY_SHIFT.union(ALT), KeyCode::ArrowLeft)]),
+    ("editor.column_select_right", &[keys(PRIMARY_SHIFT.union(ALT), KeyCode::ArrowRight)]),
     // IntelliJ's Toggle Case.
     ("editor.toggle_case", &[keys(PRIMARY_SHIFT, KeyCode::KeyU)]),
     ("editor.move_line_down", &[keys(ALT, KeyCode::ArrowDown)]),

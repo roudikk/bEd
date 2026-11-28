@@ -671,6 +671,32 @@ impl EditorView {
         self.set_carets(carets, snapshot.revision);
     }
 
+    /// Grow (or shrink) a box from the primary caret by `step` (lines,
+    /// columns): again while it's the box last made, else a new one from
+    /// the caret.
+    pub(super) fn column_select(&mut self, snapshot: &TextSnapshot, step: (isize, isize)) {
+        let text = &snapshot.text;
+        let count = self.caret_count();
+        let (anchor, head) = match self.column_box {
+            Some((anchor, head, revision, carets)) if revision == snapshot.revision && carets == count => {
+                (anchor, head)
+            }
+            _ => {
+                let byte = self.selection.head.min(text.len());
+                let line = text.line_of(byte);
+                let point = (line, text.column(byte));
+                (point, point)
+            }
+        };
+        let last = text.line_count().saturating_sub(1);
+        let head = (
+            (head.0 as isize + step.0).clamp(0, last as isize) as usize,
+            (head.1 as isize + step.1).max(0) as usize,
+        );
+        self.select_box(snapshot, anchor, head);
+        self.column_box = Some((anchor, head, snapshot.revision, self.caret_count()));
+    }
+
     /// A box from `anchor` to `to` (lines and columns): on each line, the
     /// text between the two columns (up to its end); lines a fold hides
     /// have none. The line at `to` has the primary.

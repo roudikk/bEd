@@ -18,9 +18,41 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// comment. A line starting with `*` is inside a block comment.
 const OPENERS: [&str; 7] = ["//", "/*", "#", "--", ";", "<!--", "%"];
 
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(FIXME|BUG|TODO|HACK|XXX)\b(?:\(([^)\n]*)\))?:?").expect("the tag pattern")
-});
+/// Tags of the user's own (the `todos.extra_tags` setting), after `TAGS`,
+/// and the pattern finding them all.
+static EXTRA: LazyLock<Mutex<(Vec<&'static str>, Regex)>> =
+    LazyLock::new(|| Mutex::new((Vec::new(), pattern(&TAGS))));
+
+fn pattern(tags: &[&str]) -> Regex {
+    let names: Vec<String> = tags.iter().map(|tag| regex::escape(tag)).collect();
+    Regex::new(&format!(r"\b({})\b(?:\(([^)\n]*)\))?:?", names.join("|"))).expect("the tag pattern")
+}
+
+/// The tags looked for: `TAGS`, then the user's own.
+pub fn tags() -> Vec<&'static str> {
+    let extra = EXTRA.lock().unwrap();
+    TAGS.iter().copied().chain(extra.0.iter().copied()).collect()
+}
+
+/// Look for these words too (separated by commas or spaces: `NOTE, OPTIMIZE`).
+pub fn set_extra_tags(list: &str) {
+    let mut words: Vec<String> = list
+        .split([',', ' ', ';'])
+        .map(str::trim)
+        .filter(|word| !word.is_empty() && word.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .filter(|word| !TAGS.contains(word))
+        .map(str::to_owned)
+        .collect();
+    words.dedup();
+    let mut extra = EXTRA.lock().unwrap();
+    if extra.0.iter().copied().eq(words.iter().map(String::as_str)) {
+        return;
+    }
+    // A handful of words, kept for the app's life.
+    extra.0 = words.into_iter().map(|word| &*Box::leak(word.into_boxed_str())).collect();
+    let all: Vec<&str> = TAGS.iter().copied().chain(extra.0.iter().copied()).collect();
+    extra.1 = pattern(&all);
+}
 
 /// A tag found in a text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,19 +89,25 @@ pub struct Scan {
 
 /// The tags in `text`'s comments: at most one per line, the first.
 pub fn find(text: &str) -> Vec<Found> {
+    let (tags, pattern) = {
+        let extra = EXTRA.lock().unwrap();
+        let tags: Vec<&'static str> = TAGS.iter().copied().chain(extra.0.iter().copied()).collect();
+        (tags, extra.1.clone())
+    };
     let mut found = Vec::new();
     for (number, line) in text.lines().enumerate() {
         // Cheap test first: most lines have no tag.
-        if !TAGS.iter().any(|tag| line.contains(tag)) {
+        if !tags.iter().any(|tag| line.contains(tag)) {
             continue;
         }
-        for captures in TAG.captures_iter(line) {
+        for captures in pattern.captures_iter(line) {
             let whole = captures.get(0).unwrap();
             if !in_comment(&line[..whole.start()]) {
                 continue;
             }
-            let tag = TAGS
-                .into_iter()
+            let tag = tags
+                .iter()
+                .copied()
                 .find(|tag| *tag == &captures[1])
                 .unwrap_or("TODO");
             let author = captures

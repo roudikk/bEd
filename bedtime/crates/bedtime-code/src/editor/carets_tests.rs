@@ -340,3 +340,24 @@ fn others_follow_edits_made_elsewhere_and_read_only_ignores_typing() {
     f.send(vec![key(egui::Key::L, COMMAND)]);
     assert_eq!(f.ranges(), [0..2, 4..5]);
 }
+
+#[test]
+fn column_select_grows_a_box_from_the_caret() {
+    let mut f = Fixture::new("abcd\nefgh\nij\nklmn");
+    f.at(&[(1, 1)]);
+    f.view.queue_command(EditorCommand::ColumnSelectDown);
+    f.send(vec![]);
+    f.view.queue_command(EditorCommand::ColumnSelectRight);
+    f.send(vec![]);
+    f.view.queue_command(EditorCommand::ColumnSelectRight);
+    f.send(vec![]);
+    assert_eq!(f.ranges(), [1..3, 6..8]);
+    // Down past a short line: it holds what it has.
+    f.view.queue_command(EditorCommand::ColumnSelectDown);
+    f.send(vec![]);
+    assert_eq!(f.ranges(), [1..3, 6..8, 11..12]);
+    // Back up shrinks it.
+    f.view.queue_command(EditorCommand::ColumnSelectUp);
+    f.send(vec![]);
+    assert_eq!(f.ranges(), [1..3, 6..8]);
+}

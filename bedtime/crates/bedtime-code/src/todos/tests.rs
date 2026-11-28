@@ -172,3 +172,13 @@ fn the_tree_groups_by_folder_and_file() {
     assert_eq!(items(&rows), vec![2, 3]);
     assert_eq!(rows.len(), 6);
 }
+
+#[test]
+fn the_users_own_tags_are_found_too() {
+    super::scan::set_extra_tags("NOTE, OPTIMIZE, bad word");
+    let found = super::scan::find("// NOTE: keep this\nlet x = 1; // OPTIMIZE(ana) later\n// NOTED is not a tag\n");
+    super::scan::set_extra_tags("");
+    let tags: Vec<_> = found.iter().map(|f| (f.tag, f.text.as_str())).collect();
+    assert_eq!(tags, [("NOTE", "keep this"), ("OPTIMIZE", "later")]);
+    assert_eq!(found[1].author.as_deref(), Some("ana"));
+}

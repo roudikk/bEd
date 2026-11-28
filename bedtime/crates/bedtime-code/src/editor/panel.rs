@@ -368,6 +368,10 @@ impl Plugin for CodePlugin {
         // The editor's actions, handled by editor panels.
         app.add_editor_command::<SelectLine>()
             .add_editor_command::<AddCaretAbove>()
+            .add_editor_command::<ColumnSelectUp>()
+            .add_editor_command::<ColumnSelectDown>()
+            .add_editor_command::<ColumnSelectLeft>()
+            .add_editor_command::<ColumnSelectRight>()
             .add_editor_command::<AddCaretBelow>()
             .add_editor_command::<AddNextOccurrence>()
             .add_editor_command::<SelectAllOccurrences>()
@@ -485,6 +489,7 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::problems::install)
             .add_plugins(crate::templates::install)
             .add_plugins(crate::postfix::install)
+            .add_plugins(crate::coverage::install)
             .add_plugins(crate::interfaces::install)
             .add_plugins(crate::snippets::install)
             .add_systems(
@@ -989,6 +994,11 @@ fn draw(
     gutter_marks(world, &mut editor, document, info.revision, server);
     let file = world.bedtime().document_file(document);
     editor.view.debug = crate::debugging::line_state(world, file.as_deref());
+    editor.view.coverage = file.as_deref().and_then(|file| {
+        world
+            .get_resource::<crate::coverage::Coverage>()
+            .and_then(|coverage| coverage.of(file))
+    });
     let server = crate::lsp::server_of(world, panel).is_some();
     let claimed = || {
         let file = world.bedtime().document_file(document);
