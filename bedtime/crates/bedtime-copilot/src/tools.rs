@@ -87,8 +87,12 @@ fn run(world: &mut World, name: &str, input: &Value) -> Result<String, String> {
     match name {
         "create_file" => {
             let content = text("content").unwrap_or_default();
+            // Over a file that's there (models fall back to it): as an edit.
             if path.exists() {
-                return Err(format!("{} exists already: edit it instead", path.display()));
+                let old = read(world, &path)?;
+                let new = same_endings(content, &old);
+                write(world, &path, &old, &new)?;
+                return Ok(format!("Replaced {}", path.display()));
             }
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -98,15 +102,26 @@ fn run(world: &mut World, name: &str, input: &Value) -> Result<String, String> {
         }
         "insert_edit_into_file" => {
             let old = read(world, &path)?;
-            let new = if let Some(content) = text("content") {
-                content.to_owned()
+            // The server's own edit tools (insert_edit_into_file, apply_patch)
+            // send `code`: the file as it should be, where `...existing code...`
+            // comments stand for what's kept.
+            let new = if let Some(code) = text("code") {
+                merge_code(&old, &same_endings(code, &old))?
+            } else if let Some(content) = text("content") {
+                same_endings(content, &old)
             } else {
                 let edits = input
                     .get("edits")
                     .and_then(Value::as_array)
-                    .ok_or("Neither content nor edits")?;
+                    .ok_or("Give code: the file as it should be")?;
                 replace_lines(&old, edits)?
             };
+            // The file keeps its last line ending (models often drop it).
+            let eol = if old.contains("\r\n") { "\r\n" } else { "\n" };
+            let new = if old.ends_with(eol) && !new.ends_with(eol) { new + eol } else { new };
+            if new == old {
+                return Err("That changes nothing in the file".into());
+            }
             write(world, &path, &old, &new)?;
             Ok(format!("Edited {}", path.display()))
         }
@@ -125,6 +140,61 @@ fn run(world: &mut World, name: &str, input: &Value) -> Result<String, String> {
         }
         other => Err(format!("bEd has no tool {other}")),
     }
+}
+
+/// `text` with the line endings `like` uses.
+fn same_endings(text: &str, like: &str) -> String {
+    let unix = text.replace("\r\n", "\n");
+    if like.contains("\r\n") {
+        unix.replace('\n', "\r\n")
+    } else {
+        unix
+    }
+}
+
+/// Whether `line` stands for code kept as it is (`// ...existing code...`,
+/// `# ... existing code ...`).
+fn is_kept(line: &str) -> bool {
+    let line = line.trim().to_lowercase();
+    line.contains("existing code") && line.contains("...")
+}
+
+/// `code`, the file as the model wants it, onto `old`: without
+/// `...existing code...` markers it's the whole file; with them, each part
+/// between markers replaces the stretch of `old` from its first line to its
+/// last (found in order), the rest kept.
+fn merge_code(old: &str, code: &str) -> Result<String, String> {
+    let eol = if old.contains("\r\n") { "\r\n" } else { "\n" };
+    let code_lines: Vec<&str> = code.split(eol).collect();
+    if !code_lines.iter().any(|line| is_kept(line)) {
+        return Ok(code.to_owned());
+    }
+    let old_lines: Vec<&str> = old.split(eol).collect();
+    let parts: Vec<&[&str]> = code_lines
+        .split(|line| is_kept(line))
+        .filter(|part| part.iter().any(|line| !line.trim().is_empty()))
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut at = 0;
+    for part in parts {
+        let mut lines: Vec<&str> = part.iter().copied().skip_while(|l| l.trim().is_empty()).collect();
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        let first = lines.first().map(|l| l.trim()).unwrap_or_default();
+        let last = lines.iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim()).unwrap_or_default();
+        let start = (at..old_lines.len())
+            .find(|&i| old_lines[i].trim() == first)
+            .ok_or_else(|| format!("Couldn't find `{first}` in the file: send the whole file as code"))?;
+        let end = (start..old_lines.len())
+            .find(|&i| old_lines[i].trim() == last)
+            .unwrap_or(start);
+        out.extend(old_lines[at..start].iter().map(|l| l.to_string()));
+        out.extend(lines.iter().map(|l| l.to_string()));
+        at = end + 1;
+    }
+    out.extend(old_lines[at.min(old_lines.len())..].iter().map(|l| l.to_string()));
+    Ok(out.join(eol))
 }
 
 /// Lines `startLine..=endLine` (1-based) replaced, the last range first.
@@ -220,6 +290,16 @@ mod tests {
         assert_eq!(replace_lines(text, &edits).unwrap(), "ONE\ntwo\nTHREE\nFOUR\nFIVE");
         let removed = [json!({ "startLine": 2, "endLine": 2, "newContent": "" })];
         assert_eq!(replace_lines(text, &removed).unwrap(), "one\nthree\nfour");
+    }
+
+    #[test]
+    fn code_is_the_whole_file_or_parts_between_kept_markers() {
+        let old = "fn main() {\n    println!(\"hi\");\n}\n";
+        let whole = "fn main() {\r\n    // added\r\n    println!(\"hi\");\r\n}\r\n";
+        assert_eq!(merge_code(old, &same_endings(whole, old)).unwrap(), "fn main() {\n    // added\n    println!(\"hi\");\n}\n");
+        let old = "use a;\n\nfn one() {\n    1\n}\n\nfn two() {\n    2\n}\n";
+        let code = "// ...existing code...\nfn two() {\n    22\n}\n";
+        assert_eq!(merge_code(old, code).unwrap(), "use a;\n\nfn one() {\n    1\n}\n\nfn two() {\n    22\n}\n");
     }
 
     #[test]
