@@ -234,6 +234,8 @@ impl GitSession {
             Pending::Review { .. } => Some("Reading changes…"),
             Pending::Running { operation, .. } => Some(match operation {
                 Operation::Fetch => "Fetching…",
+                Operation::Stash => "Stashing…",
+                Operation::StashApply { .. } => "Applying the stash…",
                 Operation::Pull | Operation::PullRebase | Operation::PullMerge => "Pulling…",
                 Operation::Push => "Pushing…",
                 Operation::Commit { .. } => "Committing…",
@@ -318,6 +320,7 @@ fn source_infos(world: &mut World, root: &Path) -> Vec<(DocumentInfo, PathBuf)> 
 fn changes_files(operation: &Operation) -> bool {
     matches!(
         operation,
+        Operation::Stash | Operation::StashApply { .. } |
         Operation::SwitchBranch { .. }
             | Operation::Pull
             | Operation::PullRebase

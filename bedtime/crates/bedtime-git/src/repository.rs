@@ -351,6 +351,12 @@ impl Repository {
                 .lines()
                 .map(str::to_owned)
                 .collect();
+            if let Ok(list) = self.checked(&["stash", "list", "--format=%s"], None) {
+                status.stashes = String::from_utf8_lossy(&list.stdout)
+                    .lines()
+                    .map(str::to_owned)
+                    .collect();
+            }
         }
         status.snapshot = fingerprint(&[&run.stdout]);
         Ok(status)
@@ -1234,6 +1240,15 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
             }
         }
         Operation::Fetch => repo.done(&["fetch"], None),
+        Operation::Stash => repo.done(&["stash", "push", "--include-untracked"], None),
+        Operation::StashApply { index, drop } => {
+            let stash = format!("stash@{{{index}}}");
+            repo.done(&["stash", if *drop { "pop" } else { "apply" }, &stash], None)
+        }
+        Operation::StashDrop { index } => {
+            let stash = format!("stash@{{{index}}}");
+            repo.done(&["stash", "drop", &stash], None)
+        }
         Operation::Pull => repo.done(&["pull"], None),
         Operation::PullRebase => repo.done(&["pull", "--rebase"], None),
         Operation::PullMerge => repo.done(&["pull", "--no-rebase"], None),

@@ -532,6 +532,53 @@ fn draw_header(
                     }
                 });
         });
+        // The stash: put changes away, and bring them back.
+        let stashes = view.as_ref().map(|v| v.status.stashes.clone()).unwrap_or_default();
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
+            let button = context.frame(ui).icon_button_sized(BuiltinIcon::Archive, 16.0);
+            let tip = match stashes.len() {
+                0 => "Stash".to_owned(),
+                n => format!("Stash ({n})"),
+            };
+            context.frame(ui).tooltip(&button, &tip);
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Stash"));
+            egui::Popup::menu(&button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                ui.set_min_width(240.0);
+                let changed = view.as_ref().is_some_and(|v| !v.status.entries.is_empty());
+                if ui
+                    .add_enabled(changed, egui::Button::new("Stash Changes"))
+                    .on_hover_text("Put the working changes away (untracked files too)")
+                    .clicked()
+                {
+                    *action = Some(Action::Operation(Operation::Stash));
+                    ui.close();
+                }
+                if stashes.is_empty() {
+                    ui.weak("The stash is empty");
+                }
+                for (index, message) in stashes.iter().enumerate() {
+                    ui.separator();
+                    ui.add(egui::Label::new(egui::RichText::new(message).strong()).truncate());
+                    ui.horizontal(|ui| {
+                        if ui.button("Pop").on_hover_text("Apply it and drop it").clicked() {
+                            *action = Some(Action::Operation(Operation::StashApply { index, drop: true }));
+                            ui.close();
+                        }
+                        if ui.button("Apply").on_hover_text("Apply it and keep it").clicked() {
+                            *action = Some(Action::Operation(Operation::StashApply { index, drop: false }));
+                            ui.close();
+                        }
+                        if ui.button("Drop…").clicked() {
+                            session.confirmation = Some(Operation::StashDrop { index });
+                            ui.close();
+                        }
+                    });
+                }
+            });
+        });
         for (icon, tip, operation) in [
             (
                 BuiltinIcon::CloudDownload,
@@ -628,6 +675,10 @@ fn draw_header(
                 format!("Discard working changes in {path}? This cannot be undone in the editor.")
             }
             Operation::Resolve { path, .. } => format!("Delete {path} and stage its deletion?"),
+            Operation::StashDrop { index } => format!(
+                "Delete the stash \"{}\"? Its changes are gone with it.",
+                view.as_ref().and_then(|v| v.status.stashes.get(*index)).cloned().unwrap_or_default()
+            ),
             _ => "Abort the current Git operation and restore its previous tracked state?".into(),
         };
         ui.label(message);
@@ -637,6 +688,7 @@ fn draw_header(
                     Operation::Discard { .. } if untracked => "Delete file",
                     Operation::Discard { .. } => "Discard changes",
                     Operation::Resolve { .. } => "Delete file",
+                    Operation::StashDrop { .. } => "Delete stash",
                     _ => "Abort operation",
                 })
                 .clicked()

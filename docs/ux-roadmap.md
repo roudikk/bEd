@@ -127,7 +127,7 @@ These came from you during the work; they're done when ticked.
     with its diff.
 51. [ ] **Git log graph** with branches, refs column, search and filters
     (IntelliJ Log, Zed's Git Graph).
-52. [ ] **Stash / shelve**: stash list, apply, pop, drop, stash selected files.
+52. [x] **Stash / shelve**: stash list, apply, pop, drop, stash selected files.
 53. [x] **Amend commit** checkbox and **commit message history**.
 54. [ ] **Commit checks**: reformat, optimize imports, run detekt, before
     commit (S per check).

@@ -138,6 +138,12 @@ pub enum Operation {
     },
     Continue,
     Abort,
+    /// Put the working changes (untracked files too) away on the stash.
+    Stash,
+    /// Stash `index` (0 the newest) back onto the work tree, kept or dropped.
+    StashApply { index: usize, drop: bool },
+    /// Delete stash `index`.
+    StashDrop { index: usize },
 }
 
 impl Operation {
@@ -159,6 +165,9 @@ pub struct Status {
     pub operation: RepositoryOperation,
     pub entries: Vec<StatusEntry>,
     pub branches: Vec<String>,
+    /// The stash, newest first: each entry's message.
+    #[serde(default)]
+    pub stashes: Vec<String>,
     pub snapshot: String,
 }
 
