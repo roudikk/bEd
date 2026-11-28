@@ -14,6 +14,9 @@ use bedtime_workbench::persistence::ReflectPersist;
 pub struct GitPanel {
     pub draft: String,
     pub options: GitPanelOptions,
+    /// Messages committed with, newest first.
+    #[reflect(default)]
+    pub recent_messages: Vec<String>,
     #[reflect(ignore)]
     selected: Option<String>,
     #[reflect(ignore)]
@@ -156,10 +159,43 @@ impl Panel for GitPanel {
                 .size()
                 .x;
             let room = (ui.available_width() - staged_width - ui.spacing().item_spacing.x).max(0.0);
+            // Recent messages (IntelliJ's commit message history): a
+            // clock-like menu before the count, while there are some.
+            let history = !session.recent.is_empty();
+            let button = ui.painter().layout_no_wrap(
+                "↺".into(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                egui::Color32::WHITE,
+            );
+            let room = if history {
+                room - button.size().x - 2.0 * ui.spacing().button_padding.x - ui.spacing().item_spacing.x
+            } else {
+                room
+            };
             ui.add_sized(
-                [room, ui.spacing().interact_size.y],
+                [room.max(0.0), ui.spacing().interact_size.y],
                 egui::Label::new("Commit message").truncate().halign(egui::Align::LEFT),
             );
+            if history {
+                let recent = session.recent.clone();
+                let menu = ui
+                    .menu_button("↺", |ui| {
+                        ui.set_max_width(360.0);
+                        ui.weak("Recent commit messages");
+                        for message in recent {
+                            let first = message.lines().next().unwrap_or_default().to_owned();
+                            let response = ui
+                                .add(egui::Button::new(egui::RichText::new(first)).truncate())
+                                .on_hover_text(&message);
+                            if response.clicked() {
+                                session.draft = message;
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response;
+                menu.on_hover_text("Recent commit messages");
+            }
             ui.weak(staged);
         });
         let suggestion = view.as_ref().and_then(|v| v.suggested_message.clone());

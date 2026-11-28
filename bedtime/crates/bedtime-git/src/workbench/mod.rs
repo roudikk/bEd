@@ -92,6 +92,9 @@ pub struct GitSession {
     pending: Option<Pending>,
     confirmation: Option<Operation>,
     draft: String,
+    /// Messages committed with, newest first (IntelliJ's commit message
+    /// history), kept with the panel.
+    recent: Vec<String>,
     commit_mode: CommitMode,
     branch_input: String,
     error: Option<String>,
@@ -131,6 +134,7 @@ impl GitSession {
             pending: None,
             confirmation: None,
             draft: String::new(),
+            recent: Vec::new(),
             commit_mode: CommitMode::default(),
             branch_input: String::new(),
             error: None,
@@ -517,6 +521,20 @@ fn staged(status: &crate::Status) -> Vec<(String, char)> {
         .collect()
 }
 
+/// The most commit messages kept.
+const RECENT_MESSAGES: usize = 20;
+
+/// `message` first among the recent ones (once).
+fn remember_message(recent: &mut Vec<String>, message: &str) {
+    let message = message.trim();
+    if message.is_empty() {
+        return;
+    }
+    recent.retain(|known| known != message);
+    recent.insert(0, message.to_owned());
+    recent.truncate(RECENT_MESSAGES);
+}
+
 /// Next steps for a failed operation, from what Git said.
 fn remedies(operation: &Operation, error: &str) -> Vec<(&'static str, Operation)> {
     let has = |text: &str| error.contains(text);
@@ -730,10 +748,11 @@ fn poll_pending(world: &mut World, session: &mut GitSession) -> Result<(), Strin
             Ok(result) => {
                 match result {
                     Ok(output) => {
-                        if let Operation::Commit { message, .. } = &operation
-                            && session.draft == *message
-                        {
-                            session.draft.clear();
+                        if let Operation::Commit { message, .. } = &operation {
+                            remember_message(&mut session.recent, message);
+                            if session.draft == *message {
+                                session.draft.clear();
+                            }
                         }
                         if let Operation::CreateBranch { name } = &operation
                             && session.branch_input.trim() == name
@@ -803,11 +822,12 @@ fn update(world: &mut World) {
             .query::<&GitPanel>()
             .iter(world)
             .next()
-            .map(|panel| (panel.draft.clone(), panel.options));
+            .map(|panel| (panel.draft.clone(), panel.options, panel.recent_messages.clone()));
         let mut session = GitSession::new(root);
-        if let Some((draft, options)) = restored {
+        if let Some((draft, options, recent)) = restored {
             session.draft = draft;
             session.options = options;
+            session.recent = recent;
         }
         world.insert_resource(session);
     }
@@ -958,6 +978,9 @@ fn update(world: &mut World) {
             if state.options != session.options {
                 state.options = session.options;
             }
+            if state.recent_messages != session.recent {
+                state.recent_messages.clone_from(&session.recent);
+            }
         }
         world.insert_resource(session);
     }
@@ -966,6 +989,21 @@ fn update(world: &mut World) {
 #[cfg(test)]
 mod presume_tests {
     use super::*;
+
+    #[test]
+    fn committed_messages_are_remembered_newest_first_once() {
+        let mut recent = Vec::new();
+        remember_message(&mut recent, "First");
+        remember_message(&mut recent, "  Second\n");
+        remember_message(&mut recent, "First");
+        remember_message(&mut recent, " ");
+        assert_eq!(recent, ["First", "Second"]);
+        for n in 0..30 {
+            remember_message(&mut recent, &format!("m{n}"));
+        }
+        assert_eq!(recent.len(), RECENT_MESSAGES);
+        assert_eq!(recent[0], "m29");
+    }
 
     fn entry(path: &str, index: char, worktree: char) -> StatusEntry {
         StatusEntry {
