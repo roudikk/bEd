@@ -147,7 +147,9 @@ These came from you during the work; they're done when ticked.
 46. [ ] **Compact middle packages** exists: add **Flatten packages** and
     **Show members** (classes' structure in the tree) options.
 47. [x] **Open README by default** when a folder opens (S, off) (Zed 1.27).
-48. [ ] **Scratch files and Scratches folder** in the tree.
+48. [x] **Scratch files**: New Scratch File (Ctrl+Alt+Shift+Insert) by language, kept
+    in bEd's data folder; Scratches… reopens them.
+48b. [ ] **Scratches folder in the tree** (the tree has one root today).
 
 ## Git
 

@@ -212,6 +212,8 @@ pub const VSCODE: &Keymap = &[
     ("code.go_to_line", &[keys(PRIMARY, KeyCode::KeyG)]),
     ("code.recent_files", &[keys(PRIMARY, KeyCode::KeyE)]),
     ("code.recent_locations", &[keys(PRIMARY_SHIFT, KeyCode::KeyE)]),
+    // IntelliJ's New Scratch File.
+    ("code.new_scratch_file", &[keys(PRIMARY_SHIFT.union(ALT), KeyCode::Insert)]),
     // The switcher: Ctrl+Tab (Control on macOS too, as there).
     ("code.switcher", &[keys(Modifiers::CONTROL, KeyCode::Tab)]),
     // Back and Forward: IntelliJ's keys and VS Code's. The keyboard's own
