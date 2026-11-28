@@ -41,7 +41,7 @@ pub use templates::LayoutTemplate;
 pub use validation::PanelTabStyle;
 pub(crate) use validation::validate_layouts;
 pub use view::{
-    FileDrops, PanelFactoryPayload, SurfacePresentation, SurfaceShell, Titlebar, TitlebarOwnership,
+    DraggedPaths, FileDrops, PanelFactoryPayload, SurfacePresentation, SurfaceShell, Titlebar, TitlebarOwnership,
     panel_drag_source,
 };
 

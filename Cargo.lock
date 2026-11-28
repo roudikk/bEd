@@ -647,12 +647,14 @@ dependencies = [
 name = "bedtime-copilot"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bedtime-code",
  "bedtime-terminal",
  "bedtime-ui",
  "bedtime-workbench",
  "bevy",
  "bevy_egui",
+ "image",
  "serde",
  "serde_json",
 ]

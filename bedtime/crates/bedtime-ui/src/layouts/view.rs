@@ -1911,6 +1911,14 @@ fn draw(
 #[derive(Resource, Clone, Copy)]
 pub struct FileDrops(pub fn(&mut World, Vec<std::path::PathBuf>) -> Option<PanelFactory>);
 
+/// Files or folders a drag carries (one from the file tree, say), as a
+/// `PanelFactoryPayload`'s content: a panel that takes paths (Copilot
+/// Chat's context) reads them, as the layout opens them.
+#[derive(Clone, Debug)]
+pub struct DraggedPaths {
+    pub paths: Vec<std::path::PathBuf>,
+}
+
 /// Offer an application-provided constructor, not a registered panel type.
 /// The caller can attach ordinary egui tooltip content to the response.
 pub fn panel_drag_source(response: &egui::Response, factory: PanelFactory) {

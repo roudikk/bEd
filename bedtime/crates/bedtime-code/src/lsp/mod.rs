@@ -29,7 +29,7 @@ pub(crate) mod actions;
 pub use actions::{
     CodeActions, FindReferences, FormatDocument, ReferencesPanel, RenameSymbol, choose_code_action,
     find_references_at, format_document, offered_code_actions, rename_symbol, request_code_actions,
-    ask_symbols, run_command, show_places,
+    ask_symbols, run_command, show_places, apply_workspace_edit,
 };
 pub(crate) mod assist;
 pub use assist::{LocalCompletion, LocalCompletions};

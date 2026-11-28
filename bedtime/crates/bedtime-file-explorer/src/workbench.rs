@@ -193,10 +193,8 @@ impl Naming {
 }
 
 /// What a drag from the tree carries, besides opening a file where it's
-/// dropped on the layout.
-pub(crate) struct TreeDrag {
-    pub(crate) paths: Vec<PathBuf>,
-}
+/// dropped on the layout: its paths, for whatever takes them.
+pub(crate) use bedtime_workbench::DraggedPaths as TreeDrag;
 
 /// The folder something goes in, from the row it's at: the folder itself,
 /// or a file's folder.

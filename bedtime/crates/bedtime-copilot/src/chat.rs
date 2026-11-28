@@ -1,11 +1,15 @@
 //! Copilot Chat: a panel with the conversation and a box to ask in, as
-//! IntelliJ's tool window has it. A question goes with the file being
-//! edited and its selection (`textDocument`, with `selection`), so "explain
-//! this" means the code selected. The first question starts a conversation
+//! Zed's agent panel has it (`composer`). A question goes with the file
+//! being edited and its selection (`textDocument`, with `selection`), so
+//! "explain this" means the code selected, and with what's been added:
+//! files and folders (`references`) and images (in the message). Ask
+//! answers; Agent reads, edits and creates files itself, asking first
+//! (`conversation/invokeClientToolConfirmation`, answered in the panel). The first question starts a conversation
 //! (`conversation/create`); later ones continue it (`conversation/turn`).
 //! The reply streams in as `$/progress` reports for the question's token,
 //! and is drawn as Markdown; each code block has Insert at Caret (into the
 //! editor last used) and Copy.
+use crate::composer::{self, Attachment, ComposerIntent, ContextPicker};
 use crate::{Asked, Copilot, CopilotState, documents, protocol};
 use bedtime_code::{editor::EditorPanel, lsp::Encoding};
 use bedtime_ui::{
@@ -48,6 +52,30 @@ pub struct Chat {
     pub model: Option<String>,
     /// `copilot/models` was asked, this time Copilot's ready.
     models_asked: bool,
+    /// The server has no `copilot/models` (an older one): chat without.
+    models_failed: bool,
+    /// Sent before the models were known: goes once they are.
+    pub(crate) send_when_ready: bool,
+    /// What goes with the next message.
+    pub attachments: Vec<Attachment>,
+    /// The file being edited doesn't go along.
+    pub leave_out_current: bool,
+    /// Agent mode, rather than Ask.
+    pub agent: bool,
+    /// How hard the model thinks (`None`: its default).
+    pub effort: Option<String>,
+    /// The request a reply's coming for: Stop cancels it.
+    request: Option<u64>,
+    /// Tool uses Copilot's asked to go ahead with, in Agent mode.
+    pub(crate) confirmations: Vec<Confirmation>,
+    pub(crate) picker: ContextPicker,
+}
+
+/// Copilot asks before using a tool (editing a file, say): Allow or Deny.
+pub(crate) struct Confirmation {
+    pub(crate) id: Value,
+    pub(crate) title: String,
+    pub(crate) message: String,
 }
 
 impl Chat {
@@ -59,10 +87,20 @@ impl Chat {
             .filter(|id| self.models.iter().any(|model| model.id == *id))
             .or_else(|| self.models.first().map(|model| model.id.as_str()))
     }
+
+    /// The efforts the model being used can be told.
+    pub fn efforts(&self) -> Vec<String> {
+        let model = self.model();
+        self.models
+            .iter()
+            .find(|candidate| Some(candidate.id.as_str()) == model)
+            .map(|model| model.efforts.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// A question and its reply.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct Turn {
     pub question: String,
     pub reply: String,
@@ -72,6 +110,14 @@ pub struct Turn {
     pub about: Option<String>,
     /// The name of the model it went to, to show.
     pub model: Option<String>,
+    /// What was added to it, to show: files, folders, images by name.
+    pub attachments: Vec<String>,
+    /// Its images' thumbnails.
+    pub images: Vec<egui::TextureHandle>,
+    /// The tools Copilot used for it (Agent mode).
+    pub steps: Vec<protocol::ToolStep>,
+    /// What the model thought, where it says.
+    pub thinking: String,
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -90,17 +136,22 @@ fn ask_for_models(mut copilot: ResMut<Copilot>, mut chat: ResMut<Chat>) {
     if !chat.models_asked {
         chat.models_asked = true;
         copilot.request("copilot/models", serde_json::json!({}), Asked::Models);
+        // Agent mode's file editing is bEd's to do.
+        copilot.request("conversation/registerTools", crate::tools::definitions(), Asked::Accepted);
     }
 }
 
 /// `copilot/models`' answer. A server without it chats without a model.
 pub(crate) fn models(world: &mut World, result: Result<Value, crate::rpc::RpcError>) {
-    if let Ok(value) = result {
-        world.resource_mut::<Chat>().models = protocol::chat_models(&value);
+    let mut chat = world.resource_mut::<Chat>();
+    match result {
+        Ok(value) => chat.models = protocol::chat_models(&value),
+        Err(_) => chat.models_failed = true,
     }
 }
 
-/// Ask `question`, about the editor last used and its selection.
+/// Ask `question`, about the editor last used and its selection, with
+/// what's been added.
 pub fn ask(world: &mut World, question: String) -> Result<(), String> {
     let question = question.trim().to_owned();
     if question.is_empty() {
@@ -109,31 +160,83 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
     if !world.resource::<Copilot>().ready() {
         return Err("Copilot isn't signed in".into());
     }
-    let (document, about) = context(world).unzip();
+    // A question needs a model: wait for the list (a second or two after
+    // Copilot starts), unless the server has none to give.
+    {
+        let chat = world.resource::<Chat>();
+        if chat.models.is_empty() && !chat.models_failed {
+            return Err("Copilot's still listing its models: send again in a moment".into());
+        }
+    }
+    let leave_out = world.resource::<Chat>().leave_out_current;
+    let (document, about) = if leave_out {
+        (None, None)
+    } else {
+        context(world).unzip()
+    };
     let root = world
         .get_resource::<Root>()
         .and_then(|root| bedtime_code::lsp::FileUri::from_path(&root.0).ok())
         .map(|uri| uri.as_str().to_owned());
     let mut chat = world.resource_mut::<Chat>();
+    let images: Vec<String> = chat
+        .attachments
+        .iter()
+        .filter_map(|attachment| match attachment {
+            Attachment::Image(image) => Some(image.url.clone()),
+            _ => None,
+        })
+        .collect();
+    if !images.is_empty() {
+        let model = chat.model().map(str::to_owned);
+        if let Some(model) = chat.models.iter().find(|m| Some(&m.id) == model.as_ref())
+            && !model.vision
+        {
+            return Err(format!("{} doesn't read images: pick a model marked (images)", model.name));
+        }
+    }
+    let references: Vec<Value> = chat
+        .attachments
+        .iter()
+        .filter_map(|attachment| match attachment {
+            Attachment::File(path) => bedtime_code::lsp::FileUri::from_path(path)
+                .ok()
+                .map(|uri| protocol::file_reference(uri.as_str())),
+            Attachment::Folder(path) => bedtime_code::lsp::FileUri::from_path(path)
+                .ok()
+                .map(|uri| protocol::directory_reference(uri.as_str())),
+            Attachment::Image(_) => None,
+        })
+        .collect();
+    let attachments: Vec<String> = chat.attachments.iter().map(Attachment::label).collect();
+    let thumbnails: Vec<egui::TextureHandle> = chat
+        .attachments
+        .iter()
+        .filter_map(|attachment| match attachment {
+            Attachment::Image(image) => image.texture.clone(),
+            _ => None,
+        })
+        .collect();
     chat.next_token += 1;
     let token = format!("bed-chat-{}", chat.next_token);
     let model = chat.model().map(str::to_owned);
+    let effort = chat
+        .effort
+        .clone()
+        .filter(|effort| chat.efforts().contains(effort));
+    let request = protocol::ChatRequest {
+        token: &token,
+        message: protocol::chat_message(&question, &images),
+        document,
+        root: root.as_deref(),
+        model: model.as_deref(),
+        effort: effort.as_deref(),
+        references,
+        agent: chat.agent,
+    };
     let params = match &chat.conversation {
-        Some(id) => protocol::conversation_turn(
-            id,
-            &token,
-            &question,
-            document,
-            root.as_deref(),
-            model.as_deref(),
-        ),
-        None => protocol::conversation_create(
-            &token,
-            &question,
-            document,
-            root.as_deref(),
-            model.as_deref(),
-        ),
+        Some(id) => protocol::conversation_turn(id, &request),
+        None => protocol::conversation_create(&request),
     };
     let method = if chat.conversation.is_some() {
         "conversation/turn"
@@ -141,6 +244,7 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
         "conversation/create"
     };
     chat.pending = Some(token.clone());
+    chat.attachments.clear();
     let model_name = model.as_ref().and_then(|id| {
         chat.models
             .iter()
@@ -151,12 +255,58 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
         question,
         about,
         model: model_name,
+        attachments,
+        images: thumbnails,
         ..default()
     });
-    world
+    let id = world
         .resource_mut::<Copilot>()
         .request(method, params, Asked::Chat { token });
+    world.resource_mut::<Chat>().request = id;
     Ok(())
+}
+
+/// Stop the reply coming: the request's cancelled, and the turn ends.
+fn stop(world: &mut World) {
+    let id = world.resource_mut::<Chat>().request.take();
+    if let Some(id) = id {
+        world
+            .resource_mut::<Copilot>()
+            .notify("$/cancelRequest", serde_json::json!({ "id": id }));
+    }
+    let mut chat = world.resource_mut::<Chat>();
+    chat.pending = None;
+    let confirmations = std::mem::take(&mut chat.confirmations);
+    if let Some(turn) = chat.turns.last_mut()
+        && !turn.done
+    {
+        turn.done = true;
+        turn.error = Some("Stopped".into());
+    }
+    for confirmation in confirmations {
+        answer_confirmation(world, confirmation.id, false);
+    }
+}
+
+/// Copilot asks to use a tool (Agent mode): shown in the panel until
+/// Allowed or Denied.
+pub(crate) fn confirm(world: &mut World, id: Value, params: &Value) {
+    let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let title = text("title");
+    let confirmation = Confirmation {
+        id,
+        title: if title.is_empty() { text("name") } else { title },
+        message: text("message"),
+    };
+    world.resource_mut::<Chat>().confirmations.push(confirmation);
+}
+
+fn answer_confirmation(world: &mut World, id: Value, allow: bool) {
+    // Answered as the server reads its own requests: `[result, error]`.
+    let result = serde_json::json!([{ "result": if allow { "accept" } else { "dismiss" } }, null]);
+    if let Some(connection) = &mut world.resource_mut::<Copilot>().connection {
+        connection.respond(id, result);
+    }
 }
 
 /// The editor last used: its document for the server, with the selection,
@@ -198,6 +348,15 @@ pub(crate) fn progress(world: &mut World, params: &Value) {
     let Some(value) = params.get("value") else {
         return;
     };
+    if let Some(turn) = chat.turns.last_mut() {
+        for step in protocol::tool_steps(value) {
+            match turn.steps.iter_mut().find(|known| known.id == step.id) {
+                Some(known) => *known = step,
+                None => turn.steps.push(step),
+            }
+        }
+        turn.thinking.push_str(&protocol::thinking(value));
+    }
     match protocol::chat_progress(value) {
         protocol::ChatProgress::Reply(more) => {
             if let Some(turn) = chat.turns.last_mut() {
@@ -206,6 +365,7 @@ pub(crate) fn progress(world: &mut World, params: &Value) {
         }
         protocol::ChatProgress::End { error } => {
             chat.pending = None;
+            chat.request = None;
             if let Some(turn) = chat.turns.last_mut() {
                 turn.done = true;
                 turn.error = error;
@@ -231,6 +391,7 @@ pub(crate) fn answered(world: &mut World, token: &str, result: Result<Value, cra
         Err(error) => {
             if chat.pending.as_deref() == Some(token) {
                 chat.pending = None;
+                chat.request = None;
             }
             if let Some(turn) = chat.turns.last_mut() {
                 turn.done = true;
@@ -307,10 +468,12 @@ fn insert_at_caret(world: &mut World, code: &str) -> Result<(), String> {
 
 /// What the panel's controls asked for.
 enum Intent {
-    Send,
+    Composer(ComposerIntent),
     NewChat,
     SignIn,
     Insert(String),
+    Confirm(usize, bool),
+    Dropped(Vec<std::path::PathBuf>),
 }
 
 impl Panel for CopilotChatPanel {
@@ -318,14 +481,47 @@ impl Panel for CopilotChatPanel {
 
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, _panel: Entity) {
         let state = world.resource::<Copilot>().state.clone();
+        let current = crate::chat::context(world).map(|(_, about)| about);
         let mut intents = Vec::new();
+        let panel_rect = ui.max_rect();
+        let dropped = composer::take_drops(ui, panel_rect);
+        {
+            let chat = world.resource::<Chat>();
+            if chat.send_when_ready && (!chat.models.is_empty() || chat.models_failed) {
+                world.resource_mut::<Chat>().send_when_ready = false;
+                intents.push(Intent::Composer(ComposerIntent::Send));
+            }
+        }
+        if !dropped.is_empty() {
+            intents.push(Intent::Dropped(dropped));
+        }
         let margin = context.metrics.spacing[0] * 2.0;
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             let mut chat = world.resource_mut::<Chat>();
-            let input_height = context.metrics.font_size * 6.0;
-            let transcript_height = (ui.available_height() - input_height).max(60.0);
+            // The composer's height as it was last drawn: it grows with
+            // what's attached and typed, and the transcript takes the rest.
+            let composer_id = egui::Id::new("copilot-chat-composer-height");
+            let input_height = ui
+                .ctx()
+                .data(|data| data.get_temp::<f32>(composer_id))
+                .unwrap_or(context.metrics.font_size * 9.0);
+            let transcript_height = (ui.available_height() - input_height - 40.0).max(60.0);
             let width = ui.available_width();
             ui.set_max_width(width);
+            // New Chat, at the top right.
+            ui.horizontal(|ui| {
+                ui.weak(if chat.agent { "Agent" } else { "Ask" });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if context
+                        .frame(ui)
+                        .icon_button_sized(bedtime_ui::BuiltinIcon::Plus, 14.0)
+                        .on_hover_text("New Chat")
+                        .clicked()
+                    {
+                        intents.push(Intent::NewChat);
+                    }
+                });
+            });
             egui::ScrollArea::vertical()
                 .id_salt("copilot-chat-transcript")
                 .max_height(transcript_height)
@@ -334,65 +530,31 @@ impl Panel for CopilotChatPanel {
                 .show(ui, |ui| {
                     ui.set_max_width(width);
                     if chat.turns.is_empty() {
-                        ui.weak("Ask Copilot about your code. Questions go with the file you're editing and what's selected in it.");
+                        ui.weak("Ask Copilot about your code. Questions go with the file you're editing and what's selected in it; add files, folders and images with @, a drop or Ctrl+V.");
                     }
                     for (index, turn) in chat.turns.iter().enumerate() {
                         ui.push_id(index, |ui| draw_turn(ui, context, turn, &mut intents));
                         ui.add_space(context.metrics.spacing[1] * 4.0);
                     }
+                    for (index, confirmation) in chat.confirmations.iter().enumerate() {
+                        ui.push_id(("confirm", index), |ui| {
+                            draw_confirmation(ui, context, confirmation, index, &mut intents)
+                        });
+                    }
                 });
-            ui.separator();
+            ui.add_space(6.0);
             match &state {
                 CopilotState::Ready { .. } => {
-                    let id = ui.make_persistent_id("copilot-chat-input");
-                    // Enter sends; Shift+Enter is a new line.
-                    if ui.memory(|memory| memory.has_focus(id))
-                        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-                    {
-                        intents.push(Intent::Send);
-                    }
-                    let busy = chat.pending.is_some();
-                    ui.add(
-                        egui::TextEdit::multiline(&mut chat.input)
-                            .id(id)
-                            .desired_rows(2)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Ask Copilot (Enter to send)"),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(!busy, egui::Button::new("Send")).clicked() {
-                            intents.push(Intent::Send);
-                        }
-                        if ui.button("New Chat").clicked() {
-                            intents.push(Intent::NewChat);
-                        }
-                        // The model, as IntelliJ's picker by the box.
-                        if !chat.models.is_empty() {
-                            let current = chat.model().map(str::to_owned);
-                            let label = chat
-                                .models
-                                .iter()
-                                .find(|model| Some(&model.id) == current.as_ref())
-                                .map_or_else(String::new, |model| model.name.clone());
-                            let mut picked = None;
-                            egui::ComboBox::from_id_salt("copilot-chat-model")
-                                .selected_text(label)
-                                .show_ui(ui, |ui| {
-                                    for model in &chat.models {
-                                        let chosen = Some(&model.id) == current.as_ref();
-                                        if ui.selectable_label(chosen, &model.name).clicked() {
-                                            picked = Some(model.id.clone());
-                                        }
-                                    }
-                                });
-                            if picked.is_some() {
-                                chat.model = picked;
-                            }
-                        }
-                        if busy {
-                            ui.spinner();
-                        }
-                    });
+                    let busy = chat.pending.is_some() || chat.send_when_ready;
+                    let mut composer_intents = Vec::new();
+                    let before = ui.cursor().min;
+                    composer::draw(ui, context, &mut chat, current.as_deref(), busy, &mut composer_intents);
+                    let box_rect = egui::Rect::from_min_max(before, egui::pos2(before.x + width, ui.cursor().min.y));
+                    ui.ctx().data_mut(|data| data.insert_temp(composer_id, box_rect.height()));
+                    let mut picker = std::mem::take(&mut chat.picker);
+                    composer::draw_picker(ui, &mut picker, box_rect, &mut composer_intents);
+                    chat.picker = picker;
+                    intents.extend(composer_intents.into_iter().map(Intent::Composer));
                 }
                 CopilotState::NotSignedIn | CopilotState::NotAuthorized { .. } => {
                     ui.label("Sign in to GitHub to chat with Copilot.");
@@ -407,16 +569,54 @@ impl Panel for CopilotChatPanel {
         });
         for intent in intents {
             let result = match intent {
-                Intent::Send => {
+                Intent::Composer(ComposerIntent::Send) => {
                     let busy = world.resource::<Chat>().pending.is_some();
-                    if busy {
+                    let chat = world.resource::<Chat>();
+                    let listing = chat.models.is_empty() && !chat.models_failed;
+                    if listing {
+                        // No model yet (Copilot's starting): it goes as soon
+                        // as the list comes.
+                        world.resource_mut::<Chat>().send_when_ready = true;
+                        Ok(())
+                    } else if busy {
                         Ok(())
                     } else {
                         let question = std::mem::take(&mut world.resource_mut::<Chat>().input);
-                        ask(world, question)
+                        let asked = ask(world, question.clone());
+                        if asked.is_err() {
+                            world.resource_mut::<Chat>().input = question;
+                        }
+                        asked
                     }
                 }
+                Intent::Composer(ComposerIntent::Stop) => {
+                    stop(world);
+                    Ok(())
+                }
+                Intent::Composer(ComposerIntent::PasteImage) => paste_image(world),
+                Intent::Composer(ComposerIntent::OpenPicker) => {
+                    open_picker(world);
+                    Ok(())
+                }
+                Intent::Composer(ComposerIntent::Add(path)) => add(world, &[path]),
+                Intent::Dropped(paths) => add(world, &paths),
+                Intent::Composer(ComposerIntent::Remove(index)) => {
+                    let mut chat = world.resource_mut::<Chat>();
+                    if index < chat.attachments.len() {
+                        chat.attachments.remove(index);
+                    }
+                    Ok(())
+                }
+                Intent::Confirm(index, allow) => {
+                    let mut chat = world.resource_mut::<Chat>();
+                    if index < chat.confirmations.len() {
+                        let confirmation = chat.confirmations.remove(index);
+                        answer_confirmation(world, confirmation.id, allow);
+                    }
+                    Ok(())
+                }
                 Intent::NewChat => {
+                    stop(world);
                     let mut chat = world.resource_mut::<Chat>();
                     chat.conversation = None;
                     chat.turns.clear();
@@ -432,7 +632,99 @@ impl Panel for CopilotChatPanel {
                     .notify(bedtime_workbench::Notification::warning(error));
             }
         }
+        // The project's files for Add Context, once found.
+        let mut chat = world.resource_mut::<Chat>();
+        if let Some(found) = chat.picker.finding.as_ref().and_then(|task| task.try_recv().ok()) {
+            chat.picker.finding = None;
+            chat.picker.files = Some(found);
+        }
     }
+}
+
+/// Paths added (dropped, or picked): images attached, others as context.
+fn add(world: &mut World, paths: &[std::path::PathBuf]) -> Result<(), String> {
+    let mut chat = world.resource_mut::<Chat>();
+    let problems = composer::add_paths(&mut chat, paths);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Couldn't add {}", problems.join("; ")))
+    }
+}
+
+/// Ctrl+V: the clipboard's image, attached (nothing when it holds none).
+fn paste_image(world: &mut World) -> Result<(), String> {
+    let image = world
+        .get_resource_mut::<bedtime_workbench::Clipboard>()
+        .map(|mut clipboard| clipboard.read_image_if_present())
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten();
+    let Some(image) = image else {
+        return Ok(());
+    };
+    let mut chat = world.resource_mut::<Chat>();
+    let name = format!("Pasted image {}", chat.attachments.len() + 1);
+    let attachment = composer::ImageAttachment::from_rgba(name, image.width, image.height, image.rgba)?;
+    chat.attachments.push(Attachment::Image(attachment));
+    Ok(())
+}
+
+/// Open Add Context; the project's files are found the first time.
+fn open_picker(world: &mut World) {
+    let root = world.get_resource::<Root>().map(|root| root.0.clone());
+    let needs_files = {
+        let chat = world.resource::<Chat>();
+        chat.picker.files.is_none() && chat.picker.finding.is_none()
+    };
+    if needs_files && let Some(root) = root.clone() {
+        let walked = root.clone();
+        let task = world
+            .resource_mut::<bedtime_workbench::ManagedWork>()
+            .spawn_task(None, "Find the project's files", move |_| composer::project_entries(&walked));
+        if let Ok(task) = task {
+            world.resource_mut::<Chat>().picker.finding = Some(task);
+        }
+    }
+    let mut chat = world.resource_mut::<Chat>();
+    chat.picker.open = true;
+    chat.picker.query.clear();
+    chat.picker.selected = 0;
+    chat.picker.root = root;
+}
+
+/// Copilot asking to use a tool: what and why, Allow or Deny.
+fn draw_confirmation(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    confirmation: &Confirmation,
+    index: usize,
+    intents: &mut Vec<Intent>,
+) {
+    let visuals = ui.visuals().clone();
+    egui::Frame::NONE
+        .fill(visuals.warn_fg_color.gamma_multiply(0.08))
+        .stroke(egui::Stroke::new(1.0, visuals.warn_fg_color.gamma_multiply(0.6)))
+        .corner_radius(context.metrics.rounding.max(6.0))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.strong(&confirmation.title);
+            if !confirmation.message.is_empty() {
+                MarkdownView::new(&confirmation.message)
+                    .style(MarkdownStyle::Compact)
+                    .show(ui, context);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Allow").clicked() {
+                    intents.push(Intent::Confirm(index, true));
+                }
+                if ui.button("Deny").clicked() {
+                    intents.push(Intent::Confirm(index, false));
+                }
+            });
+        });
+    ui.add_space(8.0);
 }
 
 /// A turn as two bubbles: your question on the right, tinted with the
@@ -481,6 +773,25 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                             }
                         });
                         ui.add(egui::Label::new(&turn.question).wrap());
+                        if !turn.images.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                for texture in &turn.images {
+                                    let size = texture.size_vec2();
+                                    let scale = 64.0 / size.y.max(1.0);
+                                    ui.add(egui::Image::new((texture.id(), size * scale)).corner_radius(4.0));
+                                }
+                            });
+                        }
+                        if !turn.attachments.is_empty() {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!("with {}", turn.attachments.join(", ")))
+                                        .small()
+                                        .weak(),
+                                )
+                                .wrap(),
+                            );
+                        }
                     },
                 );
             });
@@ -503,6 +814,33 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                 }
             });
             ui.add_space(context.metrics.spacing[1] * 0.5);
+            // What it thought, folded away.
+            if !turn.thinking.trim().is_empty() {
+                egui::CollapsingHeader::new(egui::RichText::new("Thinking").weak())
+                    .id_salt("thinking")
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(turn.thinking.trim()).weak()).wrap());
+                    });
+            }
+            // The tools it used, each with how it went.
+            for (index, step) in turn.steps.iter().enumerate() {
+                ui.push_id(("step", index), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        match step.status.as_str() {
+                            "running" | "pending" => {
+                                ui.spinner();
+                            }
+                            "completed" | "success" => {
+                                ui.colored_label(egui::Color32::from_rgb(0x4c, 0xaf, 0x50), "✓");
+                            }
+                            _ => {
+                                ui.colored_label(ui.visuals().error_fg_color, "✗");
+                            }
+                        }
+                        MarkdownView::new(&step.message).style(MarkdownStyle::Compact).show(ui, context);
+                    });
+                });
+            }
             for (index, piece) in pieces(&turn.reply).into_iter().enumerate() {
                 ui.push_id(index, |ui| match piece {
                     Piece::Text(text) => {
@@ -525,7 +863,7 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                     }
                 });
             }
-            if !turn.done && turn.reply.is_empty() {
+            if !turn.done && turn.reply.is_empty() && turn.steps.iter().all(|s| s.status != "running") {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.weak("Thinking…");
@@ -582,7 +920,12 @@ mod tests {
         assert_eq!(chat.model(), Some("a"));
         chat.model = Some("gone".into());
         assert_eq!(chat.model(), Some("d"));
-        let params = protocol::conversation_create("t", "hi", None, None, chat.model());
+        let params = protocol::conversation_create(&protocol::ChatRequest {
+            token: "t",
+            message: protocol::chat_message("hi", &[]),
+            model: chat.model(),
+            ..Default::default()
+        });
         assert_eq!(params["modelInfo"]["id"], "d");
     }
 

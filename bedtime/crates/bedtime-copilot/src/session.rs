@@ -160,6 +160,38 @@ pub fn receive(world: &mut World) {
                     answered(world, id, asked, result);
                 }
             }
+            // Agent mode: Copilot asks before using a tool; the panel
+            // answers when it's Allowed or Denied.
+            Incoming::Request { id, method, params } if method == "conversation/invokeClientToolConfirmation" => {
+                chat::confirm(world, id, &params);
+            }
+            // Agent mode: bEd's own tools (editing files), once Allowed.
+            Incoming::Request { id, method, params } if method == "conversation/invokeClientTool" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let input = params.get("input").cloned().unwrap_or(Value::Null);
+                let answer = crate::tools::invoke(world, &name, &input);
+                if let Some(connection) = &mut world.resource_mut::<Copilot>().connection {
+                    connection.respond(id, answer);
+                }
+            }
+            // Agent mode: an edit to the files, applied as a language
+            // server's (open documents through their history).
+            Incoming::Request { id, method, params } if method == "workspace/applyEdit" => {
+                let applied = params
+                    .get("edit")
+                    .ok_or_else(|| "no edit".to_owned())
+                    .and_then(|edit| {
+                        bedtime_code::lsp::parse_workspace_edit(edit, bedtime_code::lsp::Encoding::Utf16)
+                    })
+                    .and_then(|edit| bedtime_code::lsp::apply_workspace_edit(world, &edit, "Copilot"));
+                let answer = match applied {
+                    Ok(_) => serde_json::json!({ "applied": true }),
+                    Err(error) => serde_json::json!({ "applied": false, "failureReason": error }),
+                };
+                if let Some(connection) = &mut world.resource_mut::<Copilot>().connection {
+                    connection.respond(id, answer);
+                }
+            }
             Incoming::Request { id, method, params } => {
                 let answer = protocol::answer_request(&method, &params);
                 if let Some(connection) = &mut world.resource_mut::<Copilot>().connection {

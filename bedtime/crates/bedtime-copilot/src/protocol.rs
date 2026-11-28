@@ -288,63 +288,99 @@ pub fn answer_request(method: &str, params: &Value) -> Value {
 
 // --- Chat ---
 
-/// `conversation/create`: a new conversation whose first turn is
-/// `message`, its progress reported against `token`.
-pub fn conversation_create(
-    token: &str,
-    message: &str,
-    document: Option<Value>,
-    root: Option<&str>,
-    model: Option<&str>,
-) -> Value {
+/// A chat message to send: what's asked, about what, and how.
+#[derive(Clone, Debug, Default)]
+pub struct ChatRequest<'a> {
+    /// The progress token its reply streams in against.
+    pub token: &'a str,
+    /// The message: text, or text and images (`chat_message`).
+    pub message: Value,
+    /// The file being edited and its selection (`chat_document`).
+    pub document: Option<Value>,
+    pub root: Option<&'a str>,
+    pub model: Option<&'a str>,
+    /// How hard the model thinks ("low", "high"…), where it can be told.
+    pub effort: Option<&'a str>,
+    /// Files and folders added as context (`file_reference`…).
+    pub references: Vec<Value>,
+    /// Agent mode: Copilot may use tools (read, edit and create files),
+    /// asking before each (`conversation/invokeClientToolConfirmation`).
+    pub agent: bool,
+}
+
+/// What a create and a turn share.
+fn with_request(params: &mut Value, request: &ChatRequest<'_>) {
+    if let Some(document) = &request.document {
+        params["textDocument"] = document.clone();
+    }
+    if let Some(root) = request.root {
+        params["workspaceFolder"] = json!(root);
+    }
+    if let Some(model) = request.model {
+        let mut info = json!({ "id": model });
+        if let Some(effort) = request.effort {
+            info["reasoningEffort"] = json!(effort);
+        }
+        // Newer servers require `modelInfo.id`; older ones read `model`.
+        params["modelInfo"] = info;
+        params["model"] = json!(model);
+    }
+    if !request.references.is_empty() {
+        params["references"] = json!(request.references);
+    }
+    params["chatMode"] = json!(if request.agent { "Agent" } else { "Ask" });
+    if request.agent {
+        params["needToolCallConfirmation"] = json!(true);
+    }
+}
+
+/// `conversation/create`: a new conversation whose first turn is the
+/// request's message.
+pub fn conversation_create(request: &ChatRequest<'_>) -> Value {
     let mut params = json!({
-        "workDoneToken": token,
-        "turns": [{ "request": message }],
+        "workDoneToken": request.token,
+        "turns": [{ "request": request.message }],
         "capabilities": { "skills": [], "allSkills": false },
         "source": "panel",
     });
-    if let Some(document) = document {
-        params["textDocument"] = document;
-    }
-    if let Some(root) = root {
-        params["workspaceFolder"] = json!(root);
-    }
-    with_model(&mut params, model);
+    with_request(&mut params, request);
     params
 }
 
 /// `conversation/turn`: the next message in conversation `id`.
-pub fn conversation_turn(
-    id: &str,
-    token: &str,
-    message: &str,
-    document: Option<Value>,
-    root: Option<&str>,
-    model: Option<&str>,
-) -> Value {
+pub fn conversation_turn(id: &str, request: &ChatRequest<'_>) -> Value {
     let mut params = json!({
         "conversationId": id,
-        "workDoneToken": token,
-        "message": message,
+        "workDoneToken": request.token,
+        "message": request.message,
         "source": "panel",
     });
-    if let Some(document) = document {
-        params["textDocument"] = document;
-    }
-    if let Some(root) = root {
-        params["workspaceFolder"] = json!(root);
-    }
-    with_model(&mut params, model);
+    with_request(&mut params, request);
     params
 }
 
-/// The model a chat turn uses: newer servers require `modelInfo.id`; older
-/// ones read `model`.
-fn with_model(params: &mut Value, model: Option<&str>) {
-    if let Some(model) = model {
-        params["modelInfo"] = json!({ "id": model });
-        params["model"] = json!(model);
+/// A message: `text` alone, or with images (data URLs, `data:image/png;…`).
+pub fn chat_message(text: &str, images: &[String]) -> Value {
+    if images.is_empty() {
+        return json!(text);
     }
+    let mut parts = vec![json!({ "type": "text", "text": text })];
+    parts.extend(
+        images
+            .iter()
+            .map(|url| json!({ "type": "image_url", "imageUrl": { "url": url } })),
+    );
+    Value::Array(parts)
+}
+
+/// A file added as context.
+pub fn file_reference(uri: &str) -> Value {
+    json!({ "type": "file", "uri": uri })
+}
+
+/// A folder added as context.
+pub fn directory_reference(uri: &str) -> Value {
+    json!({ "type": "directory", "uri": uri })
 }
 
 /// A model Copilot Chat can use, from `copilot/models`.
@@ -354,6 +390,11 @@ pub struct ChatModel {
     pub name: String,
     /// The one the server picks when you haven't.
     pub default: bool,
+    /// How hard it can be told to think ("low", "medium", "high"…); empty
+    /// when it can't.
+    pub efforts: Vec<String>,
+    /// It reads images.
+    pub vision: bool,
 }
 
 /// `copilot/models`' answer: the models for the chat panel that this
@@ -374,9 +415,17 @@ pub fn chat_models(value: &Value) -> Vec<ChatModel> {
         })
         .filter_map(|model| {
             let id = model["id"].as_str()?.to_owned();
+            let supports = &model["capabilities"]["supports"];
             Some(ChatModel {
                 name: model["modelName"].as_str().unwrap_or(&id).to_owned(),
                 default: model["isChatDefault"].as_bool().unwrap_or(false),
+                efforts: supports["reasoningEfforts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|effort| effort.as_str().map(str::to_owned))
+                    .collect(),
+                vision: supports["vision"].as_bool().unwrap_or(false),
                 id,
             })
         })
@@ -392,6 +441,48 @@ pub fn chat_document(uri: &str, version: i64, selection: Option<ProtocolRange>) 
         document["selection"] = json!(selection);
     }
     document
+}
+
+/// A tool Copilot's using (Agent mode), as a report has it: updated by
+/// its id as it runs and finishes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolStep {
+    pub id: String,
+    pub name: String,
+    /// "running", "completed", "error", "cancelled"…
+    pub status: String,
+    /// What it's doing, in Markdown ("Created [hello.txt](…)").
+    pub message: String,
+}
+
+/// The tool steps in a report.
+pub fn tool_steps(value: &Value) -> Vec<ToolStep> {
+    value
+        .get("editAgentRounds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|round| round.get("toolCalls").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|call| {
+            let text = |key: &str| call.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let id = call.get("id").and_then(Value::as_str)?.to_owned();
+            let message = [text("progressMessage"), text("name")]
+                .into_iter()
+                .find(|m| !m.is_empty())
+                .unwrap_or_default();
+            Some(ToolStep { id, name: text("name"), status: text("status"), message })
+        })
+        .collect()
+}
+
+/// What the model thought, where a report shows it.
+pub fn thinking(value: &Value) -> String {
+    match value.get("thinking").and_then(|t| t.get("text")) {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts.iter().filter_map(Value::as_str).collect(),
+        _ => String::new(),
+    }
 }
 
 /// A piece of a reply, from `$/progress` for a chat's token.
@@ -542,11 +633,34 @@ mod tests {
 
     #[test]
     fn chat_messages_and_progress() {
-        let create = conversation_create("t1", "Explain", Some(chat_document("file:///a.rs", 2, None)), Some("file:///w"), None);
+        let create = conversation_create(&ChatRequest {
+            token: "t1",
+            message: chat_message("Explain", &[]),
+            document: Some(chat_document("file:///a.rs", 2, None)),
+            root: Some("file:///w"),
+            ..Default::default()
+        });
+        assert_eq!(create["chatMode"], "Ask");
         assert_eq!(create["turns"][0]["request"], "Explain");
         assert_eq!(create["workDoneToken"], "t1");
         assert_eq!(create["textDocument"]["uri"], "file:///a.rs");
-        let turn = conversation_turn("c1", "t2", "More", None, None, Some("m"));
+        let turn = conversation_turn(
+            "c1",
+            &ChatRequest {
+                token: "t2",
+                message: chat_message("More", &["data:image/png;base64,AA==".into()]),
+                model: Some("m"),
+                effort: Some("high"),
+                references: vec![file_reference("file:///b.rs")],
+                agent: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(turn["message"][1]["imageUrl"]["url"], "data:image/png;base64,AA==");
+        assert_eq!(turn["modelInfo"]["reasoningEffort"], "high");
+        assert_eq!(turn["references"][0]["uri"], "file:///b.rs");
+        assert_eq!(turn["chatMode"], "Agent");
+        assert_eq!(turn["needToolCallConfirmation"], true);
         assert_eq!(turn["conversationId"], "c1");
         assert_eq!(turn["modelInfo"]["id"], "m");
         assert_eq!(chat_progress(&json!({"kind": "report", "reply": "Hi"})), ChatProgress::Reply("Hi".into()));
@@ -567,5 +681,23 @@ mod tests {
             chat_progress(&json!({"kind": "begin", "conversationId": "c9"})),
             ChatProgress::Begin { conversation: Some("c9".into()) }
         );
+    }
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+
+    #[test]
+    fn tool_steps_and_thinking_come_from_reports() {
+        let report = json!({"kind": "report", "editAgentRounds": [{"roundId": 1, "reply": "", "toolCalls": [
+            {"id": "c1", "name": "create_file", "status": "completed", "progressMessage": "Created [hello.txt](file:///x)"}
+        ]}], "thinking": {"text": ["Let me ", "think"]}});
+        assert_eq!(
+            tool_steps(&report),
+            [ToolStep { id: "c1".into(), name: "create_file".into(), status: "completed".into(), message: "Created [hello.txt](file:///x)".into() }]
+        );
+        assert_eq!(thinking(&report), "Let me think");
+        assert!(tool_steps(&json!({"kind": "report", "reply": "x"})).is_empty());
     }
 }

@@ -21,6 +21,8 @@
 //! Settings (Copilot section): on or off, the server's path, and languages
 //! it's off for.
 pub mod chat;
+pub mod composer;
+pub mod tools;
 pub mod documents;
 pub mod inline;
 pub mod protocol;

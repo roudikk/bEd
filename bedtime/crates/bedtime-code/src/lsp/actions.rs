@@ -586,7 +586,9 @@ fn perform(world: &mut World, panel: Entity, action: CodeAction) {
 /// Apply `edit`: to an open document as one undoable change (left unsaved),
 /// else to the file on disk if it hasn't changed since it was read. Returns
 /// how many files changed; every file is tried, and the problems reported.
-pub(crate) fn apply_workspace_edit(
+/// Apply a server's edit to the files it names: open documents through
+/// their editors' history, others on disk. Returns how many files changed.
+pub fn apply_workspace_edit(
     world: &mut World,
     edit: &WorkspaceEdit,
     label: &str,
