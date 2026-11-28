@@ -46,6 +46,14 @@ pub struct MarkdownView {
     pub top_byte: Option<usize>,
     /// Each top-level block's top in the scrolled content, as last drawn.
     tops: Vec<f32>,
+    /// The top-level block double-clicked this frame (to edit its source).
+    pub double_clicked: Option<usize>,
+    /// A top-level block shown as its source in a text box, to edit in
+    /// place: its index, the text, and whether the box takes the keyboard.
+    pub editing: Option<(usize, String, bool)>,
+    /// What became of the edit this frame: its text saved, or `None` inside
+    /// for cancelled.
+    pub edited: Option<Option<String>>,
     #[cfg(feature = "syntax")]
     analysis: Option<Analysis>,
 }
@@ -163,6 +171,7 @@ impl MarkdownView {
         let mut clicked = None;
         let mut draw = Draw::new(ui, theme, rounding, &mut clicked, self.scroll_to.take());
         draw.base = self.base.clone();
+        draw.editing = self.editing.clone();
         draw.images = self.images;
         // Where the source place asked for is, from the last drawing.
         let starts = &self.markdown.starts;
@@ -174,6 +183,11 @@ impl MarkdownView {
             MarkdownStyle::Document => {
                 draw.document(ui, &self.markdown);
                 self.tops = std::mem::take(&mut draw.tops);
+                self.double_clicked = draw.double_clicked.take();
+                self.edited = draw.edited.take();
+                if let (Some(mine), Some(drawn)) = (&mut self.editing, draw.editing.take()) {
+                    *mine = drawn;
+                }
                 self.top_byte = byte_at(starts, &self.tops, draw.offset);
             }
             MarkdownStyle::Compact => {
@@ -238,6 +252,9 @@ impl From<Markdown> for MarkdownView {
             sync_to: None,
             top_byte: None,
             tops: Vec::new(),
+            double_clicked: None,
+            editing: None,
+            edited: None,
             #[cfg(feature = "syntax")]
             analysis: None,
         }
@@ -327,7 +344,23 @@ struct Draw<'a> {
     scroll_y: Option<f32>,
     /// The top-level blocks' tops, and how far it's scrolled, once drawn.
     tops: Vec<f32>,
+    /// Passed through from `MarkdownView` (see there).
+    editing: Option<(usize, String, bool)>,
+    double_clicked: Option<usize>,
+    edited: Option<Option<String>>,
     offset: f32,
+}
+
+impl MarkdownView {
+    /// Where top-level block `index` is in the source (`len` long): from its
+    /// start to the next one's, without the blank lines between.
+    pub fn block_source(&self, index: usize, source: &str) -> Option<std::ops::Range<usize>> {
+        let starts = &self.markdown.starts;
+        let start = *starts.get(index)?;
+        let end = starts.get(index + 1).copied().unwrap_or(source.len()).min(source.len());
+        let trimmed = source[start..end].trim_end().len();
+        Some(start..start + trimmed)
+    }
 }
 
 /// Where source byte `byte` is drawn, between its block's top and the next.
@@ -418,6 +451,9 @@ impl<'a> Draw<'a> {
             compact: false,
             scroll_y: None,
             tops: Vec::new(),
+            editing: None,
+            double_clicked: None,
+            edited: None,
             offset: 0.0,
         }
     }
@@ -441,9 +477,61 @@ impl<'a> Draw<'a> {
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(size * 0.4, size * 0.75);
-                    for block in &markdown.blocks {
-                        self.tops.push(ui.cursor().min.y - origin);
+                    let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+                    for (index, block) in markdown.blocks.iter().enumerate() {
+                        let top = ui.cursor().min.y;
+                        self.tops.push(top - origin);
+                        if let Some((at, text, focus)) = self.editing.as_mut().filter(|(at, _, _)| *at == index) {
+                            let _ = at;
+                            // Its source, edited where it shows.
+                            let rows = text.lines().count().clamp(2, 20);
+                            let field = ui.add(
+                                egui::TextEdit::multiline(text)
+                                    .code_editor()
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(rows),
+                            );
+                            if std::mem::take(focus) {
+                                field.request_focus();
+                            }
+                            let (save, cancel) = ui
+                                .horizontal(|ui| {
+                                    let save = ui.button("Save").on_hover_text("Ctrl+Enter").clicked();
+                                    let cancel = ui.button("Cancel").on_hover_text("Escape").clicked();
+                                    ui.weak("Editing this block's Markdown");
+                                    (save, cancel)
+                                })
+                                .inner;
+                            let keys = field.has_focus() || field.lost_focus();
+                            let save = save || keys && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
+                            let cancel = cancel || keys && ui.input(|i| i.key_pressed(egui::Key::Escape));
+                            if save {
+                                self.edited = Some(Some(text.clone()));
+                            } else if cancel {
+                                self.edited = Some(None);
+                            }
+                            continue;
+                        }
                         self.block(ui, block);
+                        let bottom = ui.min_rect().bottom().max(top + 1.0);
+                        let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=bottom);
+                        if double && ui.rect_contains_pointer(rect) {
+                            self.double_clicked = Some(index);
+                        }
+                        // Hovered: Edit at its top right, as VS Code's.
+                        if self.editing.is_none() && ui.rect_contains_pointer(rect.expand2(egui::vec2(24.0, 0.0))) {
+                            let button = egui::Rect::from_min_size(
+                                egui::pos2(rect.right() + 2.0, rect.top()),
+                                egui::vec2(20.0, 20.0),
+                            );
+                            let response = ui
+                                .put(button, egui::Button::new("\u{270e}").small().frame_when_inactive(false))
+                                .on_hover_text("Edit this block's Markdown (or double-click it)");
+                            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Edit block"));
+                            if response.clicked() {
+                                self.double_clicked = Some(index);
+                            }
+                        }
                     }
                 });
                 ui.add_space(size * 3.0);

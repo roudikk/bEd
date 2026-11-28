@@ -291,6 +291,9 @@ struct PreviewState {
     /// A toolbar button's command, run once the text has the keyboard
     /// again (the click took it), and for how many more frames to wait.
     format: Option<(bedtime_workbench::ActionId, u8)>,
+    /// A block double-clicked in the preview, being edited where it shows
+    /// (VS Code's Edit in Preview): its source range and the revision it's of.
+    editing: Option<(std::ops::Range<usize>, u64)>,
 }
 
 struct Shown {
@@ -376,16 +379,69 @@ fn draw_preview(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, p
             }
         }
         let mut clicked = None;
+        let mut saved = None;
         if let Some(shown) = &mut state.shown {
             if let Some(anchor) = state.scroll_to.take() {
                 shown.view.scroll_to = Some(anchor);
             }
             shown.view.base = base;
             clicked = shown.view.show(ui, context);
+            // Double-click a block: its source, to edit where it shows.
+            if let Some(block) = shown.view.double_clicked.take()
+                && shown.view.editing.is_none()
+                && shown.revision == document.revision
+            {
+                let source = document.model.range_text(0..document.model.len());
+                if let Some(range) = shown.view.block_source(block, &source) {
+                    shown.view.editing = Some((block, source[range.clone()].to_owned(), true));
+                    state.editing = Some((range, document.revision));
+                }
+            }
+            if let Some(outcome) = shown.view.edited.take() {
+                shown.view.editing = None;
+                if let (Some(text), Some((range, revision))) = (outcome, state.editing.take()) {
+                    saved = Some((range, revision, text));
+                }
+                state.editing = None;
+            }
         }
         if let Some(link) = clicked {
             follow(world, panel, &link);
         }
+        if let Some((range, revision, text)) = saved {
+            save_block(world, panel, range, revision, text);
+        }
+    }
+}
+
+/// An edited block's text back into its source.
+fn save_block(world: &mut World, panel: Entity, range: std::ops::Range<usize>, revision: u64, text: String) {
+    let result = (|| -> Result<(), String> {
+        let document = world
+            .get::<DocumentReference>(panel)
+            .map(DocumentReference::document)
+            .ok_or("Nothing is shown")?;
+        let workbench = world.bedtime();
+        let handle = workbench.cast_document::<TextBuffer>(document).map_err(|e| e.to_string())?;
+        let now = workbench.inspect_document(document).map_err(|e| e.to_string())?.revision;
+        if now != revision {
+            return Err("The text changed meanwhile: not saved".into());
+        }
+        world
+            .bedtime_mut()
+            .edit_document(
+                handle,
+                revision,
+                bedtime_document::text::BufferEdit::new(range, text.trim_end().to_owned()),
+                bedtime_workbench::EditOptions::new("Edit in Preview"),
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })();
+    if let Err(error) = result {
+        world
+            .bedtime_mut()
+            .notify(bedtime_workbench::Notification::warning(format!("Edit in Preview: {error}")));
     }
 }
 

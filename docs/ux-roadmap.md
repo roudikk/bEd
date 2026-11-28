@@ -181,7 +181,7 @@ These came from you during the work; they're done when ticked.
 
 62. [x] **Preview beside the editor** (S, Split) with Code / Split / Preview,
     following edits and scroll.
-63. [ ] **Edit rendered Markdown** (VS Code 1.145): click into the preview to
+63. [x] **Edit rendered Markdown** (VS Code 1.145): click into the preview to
     edit text, source updated.
 64. [x] **Footnotes** (IntelliJ 2026.2), **task list checkboxes** that toggle,
     tables, admonitions.
