@@ -524,9 +524,21 @@ impl<'a> Draw<'a> {
                                 egui::pos2(rect.right() + 2.0, rect.top()),
                                 egui::vec2(20.0, 20.0),
                             );
+                            // Painted over the margin, taking no room: the
+                            // blocks after it stay where they are.
                             let response = ui
-                                .put(button, egui::Button::new("\u{270e}").small().frame_when_inactive(false))
+                                .interact(button, ui.id().with(("edit-block", index)), egui::Sense::click())
                                 .on_hover_text("Edit this block's Markdown (or double-click it)");
+                            if response.hovered() {
+                                ui.painter().rect_filled(button, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                            }
+                            ui.painter().text(
+                                button.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "\u{270e}",
+                                self.body.clone(),
+                                if response.hovered() { self.text } else { self.muted },
+                            );
                             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Edit block"));
                             if response.clicked() {
                                 self.double_clicked = Some(index);
