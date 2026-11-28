@@ -98,6 +98,13 @@ bedtime_workbench::settings! {
             description: "Colour each pair of brackets by how deeply it's nested",
             apply: |world, on| world.resource_mut::<EditorDefaults>().rainbow_brackets = *on,
         }
+        pub ShowWhitespace: bool {
+            default: false,
+            key: "editor.show_whitespace",
+            label: "Show whitespace",
+            description: "Dots for spaces and arrows for tabs everywhere (they always show where selected)",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().show_whitespace = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -130,6 +137,7 @@ pub struct EditorDefaults {
     /// The right margin's column; 0 for none.
     pub right_margin: usize,
     pub rainbow_brackets: bool,
+    pub show_whitespace: bool,
 }
 
 impl Default for EditorDefaults {
@@ -147,6 +155,7 @@ impl Default for EditorDefaults {
             inline_blame: true,
             right_margin: 120,
             rainbow_brackets: false,
+            show_whitespace: false,
         }
     }
 }
@@ -239,6 +248,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<InlineBlame>()
                 .register_setting::<RightMargin>()
                 .register_setting::<RainbowBrackets>()
+                .register_setting::<ShowWhitespace>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -734,6 +744,7 @@ fn draw(
     editor.view.settings.inline_blame = defaults.inline_blame;
     editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
+    editor.view.settings.show_whitespace = defaults.show_whitespace;
     let file = (defaults.change_marks || defaults.inline_blame)
         .then(|| world.bedtime().document_file(document))
         .flatten();

@@ -36,7 +36,7 @@ These came from you during the work; they're done when ticked.
 5. [ ] **Inlay hints** from the language server (S, on): parameter names,
    inferred types; double-click applies a hint's text edit (Zed 1.25).
 6. [ ] **Code lens** (S, off): usages counts, run/debug above declarations.
-7. [ ] **Render whitespace** (S, selection): dots and arrows, everywhere /
+7. [x] **Render whitespace** (S, selection): dots and arrows, everywhere /
    selection / trailing / off.
 8. [x] **Rainbow brackets** (S, off).
 9. [ ] **Clickable links**: URLs and file paths in code open on Ctrl+click,

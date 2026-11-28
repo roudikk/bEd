@@ -57,7 +57,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, RainbowBrackets, RightMargin, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, RainbowBrackets, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -134,6 +134,9 @@ pub struct EditorSettings {
     pub right_margin: Option<usize>,
     /// Brackets coloured by how deeply they're nested.
     pub rainbow_brackets: bool,
+    /// Spaces and tabs drawn (dots, arrows) everywhere, not only where
+    /// they're selected.
+    pub show_whitespace: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -150,6 +153,7 @@ impl Default for EditorSettings {
             inline_blame: true,
             right_margin: None,
             rainbow_brackets: false,
+            show_whitespace: false,
         }
     }
 }
@@ -1946,6 +1950,41 @@ impl EditorView {
                                     0.0,
                                     selection_fill,
                                 );
+                            }
+                            // Whitespace: dots for spaces, arrows for tabs, where
+                            // selected (as VS Code), or everywhere when asked.
+                            if body.len() <= 4096 {
+                                let ink = self.syntax_palette.indent_guide_selected;
+                                let row_text = display.slice(body.clone()).to_string();
+                                for (offset, c) in row_text.char_indices() {
+                                    if c != ' ' && c != '\t' {
+                                        continue;
+                                    }
+                                    let at = body.start + offset;
+                                    let shown = self.settings.show_whitespace
+                                        || selected_ranges
+                                            .iter()
+                                            .any(|r| r.start <= at && at < r.end);
+                                    if !shown {
+                                        continue;
+                                    }
+                                    let left = origin.x + 8.0 + line.x_at(at);
+                                    let right = origin.x + 8.0 + line.x_at(at + c.len_utf8());
+                                    let middle = y + metrics.height / 2.0;
+                                    if c == ' ' {
+                                        painter.circle_filled(
+                                            egui::pos2((left + right) / 2.0, middle),
+                                            1.2,
+                                            ink,
+                                        );
+                                    } else {
+                                        let stroke = egui::Stroke::new(1.0, ink);
+                                        let (from, to) = (left + 2.0, right - 2.0);
+                                        painter.line_segment([egui::pos2(from, middle), egui::pos2(to, middle)], stroke);
+                                        painter.line_segment([egui::pos2(to - 3.0, middle - 3.0), egui::pos2(to, middle)], stroke);
+                                        painter.line_segment([egui::pos2(to - 3.0, middle + 3.0), egui::pos2(to, middle)], stroke);
+                                    }
+                                }
                             }
                             if self.search.open
                                 && self.composition.is_none()
