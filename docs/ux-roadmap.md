@@ -60,8 +60,10 @@ These came from you during the work; they're done when ticked.
   interface no longer in the monospace font.
 - [x] **Long doc comments render from their top** (not centred in a screenful
   of blank lines).
-- [ ] **Rust struct fields in the property colour Kotlin's have** (off-white,
+- [x] **Rust struct fields in the property colour Kotlin's have** (off-white,
   not red).
+- [ ] **Rendered doc comments are selectable text**: drag to select, copy,
+  the I-beam where the text is, and no blank line's worth above and below.
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 

@@ -401,6 +401,9 @@ fn calls_and_declarations_are_told_apart_in_every_language() {
     assert_eq!(capture("purr", 0), "function.method.call");
     assert_eq!(capture("make", 0), "function.call");
     assert_eq!(capture("self", 0), "variable.builtin.self");
+    // Fields as Kotlin's properties are; a method stays a method.
+    assert_eq!(capture("x;", 0), "property.instance");
+    assert_eq!(capture("t: T", 0), "property.instance");
     assert_eq!(capture("/// Doc.", 0), "comment.documentation");
     assert_eq!(capture("42", 0), "number");
     assert_eq!(capture("Happy", 0), "constructor.enum_member");

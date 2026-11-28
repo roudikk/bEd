@@ -152,6 +152,9 @@ pub(crate) fn grammar(name: &str) -> Option<GrammarSource> {
             .replace("#lua-match?", "#match?")
             .replace("^[%u@][%u%d_]+$", "^[A-Z@][A-Z0-9_]+$");
     }
+    if name == "rust" {
+        source.highlights.push_str(RUST_ADDITIONS);
+    }
     if name == "kotlin" {
         // The whole primary constructor as `constructor` hides the types in
         // its parameters (`(val api: Api)`).
@@ -160,6 +163,23 @@ pub(crate) fn grammar(name: &str) -> Option<GrammarSource> {
     }
     Some(source)
 }
+
+/// Rust's fields as instance properties, as Kotlin's are (themes colour
+/// a struct's fields as IntelliJ colours them, not as any property); a
+/// method call stays a method call.
+const RUST_ADDITIONS: &str = r#"
+(field_declaration
+  name: (field_identifier) @property.instance)
+(field_initializer
+  field: (field_identifier) @property.instance)
+(shorthand_field_initializer
+  (identifier) @property.instance)
+(field_expression
+  field: (field_identifier) @property.instance)
+(call_expression
+  function: (field_expression
+    field: (field_identifier) @function.method.call))
+"#;
 
 const KOTLIN_ADDITIONS: &str = r#"
 (package_header
