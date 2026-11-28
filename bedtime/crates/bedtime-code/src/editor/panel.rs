@@ -835,6 +835,16 @@ fn draw(
         None => {}
     }
     let shown = editor.view.show(ui, id, &mut session, context.motion);
+    // Cmd/Ctrl-click on a web address: the browser.
+    if let Ok(output) = &shown
+        && let Some(url) = output.link_clicked.clone()
+        && let Err(error) = session.world.bedtime_mut().open_externally_from(&url, panel)
+    {
+        session
+            .world
+            .bedtime_mut()
+            .notify(Notification::warning(format!("Couldn't open {url}: {error}")));
+    }
     // Cmd/Ctrl-click without a language server, in a file something else
     // claims (a version catalog's): theirs to answer.
     if let Ok(output) = &shown

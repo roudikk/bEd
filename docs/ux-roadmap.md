@@ -39,7 +39,7 @@ These came from you during the work; they're done when ticked.
 7. [x] **Render whitespace** (S, selection): dots and arrows, everywhere /
    selection / trailing / off.
 8. [x] **Rainbow brackets** (S, off).
-9. [ ] **Clickable links**: URLs and file paths in code open on Ctrl+click,
+9. [x] **Clickable links**: URLs and file paths in code open on Ctrl+click,
    underlined on hover.
 10. [ ] **Wrapped-line marks** (S, on): a glyph in the gutter on continued
     lines when soft-wrapping (VS Code 1.145).

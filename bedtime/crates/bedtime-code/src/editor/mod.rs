@@ -323,6 +323,8 @@ pub struct EditorOutput {
     pub hovered_text: Option<SymbolHit>,
     /// Cmd/Ctrl-click on a word: its byte.
     pub definition_clicked: Option<usize>,
+    /// Cmd/Ctrl-click on a web address in the text.
+    pub link_clicked: Option<String>,
     /// Ctrl-Space.
     pub completion_requested: bool,
     /// The menu entry accepted (Enter, Tab, click).
@@ -982,6 +984,7 @@ impl EditorView {
         let mut hovered_text = None;
         let mut color_hits: Vec<colors::Hit> = Vec::new();
         let mut definition_clicked = None;
+        let mut link_clicked = None;
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
         let mut mark_clicked = None;
@@ -1555,7 +1558,37 @@ impl EditorView {
                                 matches!(projection.row(row), diff::Row::Document(_))
                             })
                         };
+                        // A web address under the pointer with Cmd/Ctrl held:
+                        // underlined, and a click opens it.
+                        let mut on_link = false;
+                        if self.composition.is_none()
+                            && response.hovered()
+                            && ui.input(|i| i.modifiers.command)
+                            && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
+                            && on_document(pointer)
+                        {
+                            let local = pointer - origin.to_vec2();
+                            let byte = geometry.hit(ui, local).min(display.len());
+                            let line = display.line_range(display.line_of(byte));
+                            let row_text = display.slice(line.clone()).to_string();
+                            if let Some(found) = url_at(&row_text, byte - line.start) {
+                                let range = line.start + found.start..line.start + found.end;
+                                let start = geometry.caret(range.start).translate(origin.to_vec2());
+                                let end = geometry.caret(range.end).translate(origin.to_vec2());
+                                hovered_symbol = Some(SymbolHit {
+                                    byte,
+                                    range: range.clone(),
+                                    rect: start.union(end),
+                                });
+                                ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if response.clicked() {
+                                    link_clicked = Some(row_text[found].to_owned());
+                                }
+                                on_link = true;
+                            }
+                        }
                         if self.language_tools
+                            && !on_link
                             && self.composition.is_none()
                             && response.hovered()
                             && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
@@ -2682,6 +2715,7 @@ impl EditorView {
             hovered_symbol,
             hovered_text,
             definition_clicked,
+            link_clicked,
             completion_requested: self.assistance.requested,
             completion_accepted: self.assistance.accepted,
             completion_replaces: self.assistance.replaces,
@@ -3280,6 +3314,43 @@ fn class(text: &TextBuffer, byte: usize) -> u8 {
     character_class(chunk[byte - start..].chars().next().unwrap())
 }
 /// Scan leaf slices rather than performing a tree lookup for every character.
+/// The web address in `line` around byte `at`: `http(s)://` to the first
+/// space, quote or bracket, without trailing punctuation.
+pub(crate) fn url_at(line: &str, at: usize) -> Option<Range<usize>> {
+    let mut search = 0;
+    while let Some(found) = line[search..].find("http") {
+        let start = search + found;
+        let rest = &line[start..];
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            // Up to a space, a quote or a bracket it didn't open.
+            let mut depth = 0i32;
+            let len = rest
+                .char_indices()
+                .find(|&(_, c)| match c {
+                    '(' | '[' => {
+                        depth += 1;
+                        false
+                    }
+                    ')' | ']' if depth > 0 => {
+                        depth -= 1;
+                        false
+                    }
+                    c => c.is_whitespace() || "\"'<>`)]}".contains(c),
+                })
+                .map_or(rest.len(), |(at, _)| at);
+            let url = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            let end = start + url.len();
+            if (start..end).contains(&at) && url.len() > "https://".len() {
+                return Some(start..end);
+            }
+            search = end.max(start + 4);
+        } else {
+            search = start + 4;
+        }
+    }
+    None
+}
+
 /// Zero-width marks inherit their surrounding run, preserving grapheme words.
 fn run_boundary(text: &TextBuffer, from: usize, category: u8, forward: bool) -> usize {
     let mut byte = from;

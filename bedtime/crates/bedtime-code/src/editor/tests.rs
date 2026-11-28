@@ -860,3 +860,15 @@ fn resizing_keeps_wrapped_text_while_new_width_is_prepared() {
     assert!(output.rendered_lines > 1);
     assert!(view.active_wrap(&snapshot, Some(60)).is_some());
 }
+
+#[test]
+fn web_addresses_are_found_where_the_pointer_is() {
+    let line = r#"// See https://kotlinlang.org/docs/home.html, or "http://x.org/a(b)"."#;
+    let at = line.find("kotlinlang").unwrap();
+    let found = super::url_at(line, at).unwrap();
+    assert_eq!(&line[found], "https://kotlinlang.org/docs/home.html");
+    let quoted = super::url_at(line, line.find("x.org").unwrap()).unwrap();
+    assert_eq!(&line[quoted], "http://x.org/a(b)");
+    assert_eq!(super::url_at(line, 2), None);
+    assert_eq!(super::url_at("https:// nothing", 3), None);
+}
