@@ -56,7 +56,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, RightMargin, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -129,6 +129,8 @@ pub struct EditorSettings {
     pub change_marks: bool,
     /// Who last changed the caret's line, after its text.
     pub inline_blame: bool,
+    /// A guide line at this column (IntelliJ's right margin).
+    pub right_margin: Option<usize>,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -143,6 +145,7 @@ impl Default for EditorSettings {
             highlight_occurrences: true,
             change_marks: true,
             inline_blame: true,
+            right_margin: None,
         }
     }
 }
@@ -1565,6 +1568,16 @@ impl EditorView {
                         ));
                         let clip = ui.clip_rect();
                         let painter = ui.painter().with_clip_rect(clip);
+                        // The right margin's guide (not while wrapping, where
+                        // lines end at the editor's width).
+                        if let Some(column) = self.settings.right_margin.filter(|_| !self.settings.wrap) {
+                            let x = (origin.x + 8.0 + column as f32 * metrics.cell).round() + 0.5;
+                            painter.vline(
+                                x,
+                                clip.y_range(),
+                                egui::Stroke::new(1.0, self.syntax_palette.indent_guide),
+                            );
+                        }
                         let first = geometry.row_at((viewport.top() - 6.0) / metrics.height);
                         let last = (geometry.row_at((viewport.bottom() + 6.0) / metrics.height)
                             + 2)

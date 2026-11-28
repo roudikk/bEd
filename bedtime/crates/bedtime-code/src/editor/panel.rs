@@ -83,6 +83,14 @@ bedtime_workbench::settings! {
             description: "Who last changed the caret's line, faint after its text",
             apply: |world, on| world.resource_mut::<EditorDefaults>().inline_blame = *on,
         }
+        pub RightMargin: f32 {
+            default: 120.0,
+            key: "editor.right_margin",
+            label: "Right margin",
+            description: "A guide line at this column; 0 for none",
+            ui: slider(0.0..=200.0).decimals(0),
+            apply: |world, column| world.resource_mut::<EditorDefaults>().right_margin = bedtime_workbench::settings::limit(*column, 0.0..=200.0, 120.0).round() as usize,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -112,6 +120,8 @@ pub struct EditorDefaults {
     pub change_marks: bool,
     /// Who last changed the caret's line, after its text.
     pub inline_blame: bool,
+    /// The right margin's column; 0 for none.
+    pub right_margin: usize,
 }
 
 impl Default for EditorDefaults {
@@ -127,6 +137,7 @@ impl Default for EditorDefaults {
             breadcrumbs: true,
             change_marks: true,
             inline_blame: true,
+            right_margin: 120,
         }
     }
 }
@@ -171,6 +182,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<Breadcrumbs>()
                 .register_setting::<ChangeMarks>()
                 .register_setting::<InlineBlame>()
+                .register_setting::<RightMargin>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -630,6 +642,7 @@ fn draw(
     editor.view.settings.highlight_occurrences = defaults.highlight_occurrences;
     editor.view.settings.change_marks = defaults.change_marks;
     editor.view.settings.inline_blame = defaults.inline_blame;
+    editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
     let file = (defaults.change_marks || defaults.inline_blame)
         .then(|| world.bedtime().document_file(document))
         .flatten();
