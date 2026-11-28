@@ -5,6 +5,7 @@ pub mod debugging;
 pub mod editor;
 pub mod everywhere;
 mod goto;
+pub mod hierarchy;
 pub mod history;
 pub mod keymap;
 pub mod lint;

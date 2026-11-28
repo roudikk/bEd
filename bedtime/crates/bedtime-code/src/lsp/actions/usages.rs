@@ -16,6 +16,7 @@ use std::{
 #[bedtime_ui::panel]
 #[derive(Default)]
 pub struct ReferencesPanel {
+    found: Found,
     of: String,
     usages: Vec<Usage>,
     /// The usage last opened from here.
@@ -29,11 +30,37 @@ pub struct ReferencesPanel {
 /// closes it; "Open in panel" keeps them in the References panel.
 pub(super) struct UsagesPopup {
     pub(super) panel: Entity,
+    found: Found,
     of: String,
     usages: Vec<Usage>,
     selected: usize,
     /// Scroll the selected row into view (it moved by key).
     reveal: bool,
+}
+
+/// What a list of places is: a name's usages, or what implements it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Found {
+    #[default]
+    Usages,
+    Implementations,
+}
+
+impl Found {
+    fn heading(self) -> &'static str {
+        match self {
+            Found::Usages => "Usages of ",
+            Found::Implementations => "Implementations of ",
+        }
+    }
+
+    fn count(self, n: usize) -> String {
+        let one = match self {
+            Found::Usages => "usage",
+            Found::Implementations => "implementation",
+        };
+        if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
+    }
 }
 
 #[derive(Clone)]
@@ -201,11 +228,23 @@ fn usage_text(line: &str, start: u32, end: Option<u32>) -> (String, Range<usize>
 /// once; more show in the popup over the editor (or, without one, in the
 /// References panel).
 pub(super) fn show_usages(world: &mut World, panel: Entity, locations: Vec<Location>) {
+    show_found(world, panel, locations, Found::Usages);
+}
+
+/// Places found for the name asked about: one opens, several list over
+/// the editor (or in the References panel).
+pub(super) fn show_found(world: &mut World, panel: Entity, locations: Vec<Location>, found: Found) {
     let here = world.resource_mut::<Asks>().references_at.take();
     let of = std::mem::take(&mut world.resource_mut::<Asks>().references_of);
     let usages = usages(world, locations, here.as_ref());
     match usages.as_slice() {
-        [] => tell(world, Notification::info(format!("No usages of {of}"))),
+        [] => tell(
+            world,
+            Notification::info(match found {
+                Found::Usages => format!("No usages of {of}"),
+                Found::Implementations => format!("Nothing implements {of}"),
+            }),
+        ),
         [only] => {
             let open = (None, only.path.clone(), only.line, only.column);
             world.resource_mut::<Asks>().open.push(open);
@@ -213,13 +252,14 @@ pub(super) fn show_usages(world: &mut World, panel: Entity, locations: Vec<Locat
         _ if world.get::<EditorPanel>(panel).is_some() => {
             world.resource_mut::<Asks>().usages = Some(UsagesPopup {
                 panel,
+                found,
                 of,
                 usages,
                 selected: 0,
                 reveal: true,
             });
         }
-        _ => show_references(world, of, usages),
+        _ => show_references(world, found, of, usages),
     }
 }
 
@@ -550,7 +590,7 @@ fn draw_usage(
 }
 
 /// "Usages of `name`" then how many, in how many files.
-fn title(ui: &mut egui::Ui, context: &UiContext<'_>, of: &str, usages: &[Usage]) {
+fn title(ui: &mut egui::Ui, context: &UiContext<'_>, found: Found, of: &str, usages: &[Usage]) {
     let palette = &context.theme.palette;
     let files = usages
         .iter()
@@ -560,12 +600,11 @@ fn title(ui: &mut egui::Ui, context: &UiContext<'_>, of: &str, usages: &[Usage])
     let body = egui::TextStyle::Body.resolve(ui.style());
     let mono = egui::TextStyle::Monospace.resolve(ui.style());
     let mut job = egui::text::LayoutJob::default();
-    job.append("Usages of ", 0.0, egui::TextFormat::simple(body.clone(), color(palette.text)));
+    job.append(found.heading(), 0.0, egui::TextFormat::simple(body.clone(), color(palette.text)));
     job.append(of, 0.0, egui::TextFormat::simple(mono, color(palette.syntax.r#type)));
     let count = match (usages.len(), files) {
-        (1, _) => "1 usage".to_owned(),
-        (n, 1) => format!("{n} usages"),
-        (n, files) => format!("{n} usages in {files} files"),
+        (n, 1) => found.count(n),
+        (n, files) => format!("{} in {files} files", found.count(n)),
     };
     job.append(&count, 10.0, egui::TextFormat::simple(body, color(palette.muted)));
     ui.label(job);
@@ -639,7 +678,7 @@ pub(super) fn draw_usages(
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(760.0_f32.min(ui.ctx().content_rect().width() - 32.0));
                 ui.horizontal(|ui| {
-                    title(ui, context, &popup.of, &popup.usages);
+                    title(ui, context, popup.found, &popup.of, &popup.usages);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         to_panel = ui
                             .small_button("Open in panel")
@@ -702,13 +741,13 @@ pub(super) fn draw_usages(
             asks.open
                 .push((None, usage.path.clone(), usage.line, usage.column));
         } else if to_panel {
-            show_references(world, popup.of, popup.usages);
+            show_references(world, popup.found, popup.of, popup.usages);
         }
     }
 }
 
 /// Show `usages` in the current layout's References panel, made if needed.
-fn show_references(world: &mut World, of: String, mut usages: Vec<Usage>) {
+fn show_references(world: &mut World, found: Found, of: String, mut usages: Vec<Usage>) {
     // By module, then file, then place; imports with the rest.
     let root = world.get_resource::<Root>().map(|root| root.0.clone());
     usages.sort_by_cached_key(|usage| {
@@ -720,6 +759,7 @@ fn show_references(world: &mut World, of: String, mut usages: Vec<Usage>) {
         )
     });
     let content = ReferencesPanel {
+        found,
         of,
         usages,
         ..default()
@@ -826,7 +866,7 @@ impl Panel for ReferencesPanel {
             .max(egui::TextStyle::Body.resolve(ui.style()).size)
             + 8.0;
         egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-            title(ui, context, &references.of, &references.usages);
+            title(ui, context, references.found, &references.of, &references.usages);
         });
         ui.painter().hline(
             ui.max_rect().x_range(),

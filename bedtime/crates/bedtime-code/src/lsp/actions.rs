@@ -37,6 +37,13 @@ impl Action for RenameSymbol {
     const LABEL: &'static str = "Rename Symbol…";
 }
 
+/// What implements the symbol at the caret (IntelliJ's Ctrl+Alt+B).
+pub struct GoToImplementation;
+impl Action for GoToImplementation {
+    const KEY: &'static str = "code.go_to_implementation";
+    const LABEL: &'static str = "Go to Implementation";
+}
+
 pub struct FindReferences;
 impl Action for FindReferences {
     const KEY: &'static str = "code.find_references";
@@ -107,6 +114,14 @@ pub(crate) fn install(app: &mut App) {
         .add_action_handler::<CodeActions>(Handler::new(code_actions).available_when(editing))
         .add_action_handler::<RenameSymbol>(Handler::new(rename).available_when(editing))
         .add_action_handler::<FindReferences>(Handler::new(find_references).available_when(editing))
+        .add_action_handler::<GoToImplementation>(
+            Handler::new(|world, invocation| {
+                let (panel, _) = editor(world, &invocation)?;
+                let byte = world.get::<EditorPanel>(panel).unwrap().view.selection().head();
+                find_implementations_at(world, panel, byte)
+            })
+            .available_when(editing),
+        )
         .add_action_handler::<FormatDocument>(Handler::new(format).available_when(editing))
         .init_resource::<related::RelatedRenames>()
         .add_modal(related::draw)
@@ -286,6 +301,24 @@ fn retry_rename(world: &mut World) {
     }
 }
 
+/// Find what implements the symbol at `byte` (IntelliJ's Go to
+/// Implementation): one opens, several list as usages do.
+pub fn find_implementations_at(world: &mut World, panel: Entity, byte: usize) -> Result<(), String> {
+    let name = world
+        .get::<DocumentReference>(panel)
+        .and_then(|r| {
+            let workbench = world.bedtime();
+            let handle = workbench.cast_document::<TextBuffer>(r.document()).ok()?;
+            let text = workbench.read_document(handle).ok()?;
+            symbol_at(text, byte).map(|word| text.range_text(word))
+        })
+        .unwrap_or_default();
+    let mut asks = world.resource_mut::<Asks>();
+    asks.references_of = name;
+    asks.references_at = None;
+    ask(world, panel, Ask::Implementations { byte })
+}
+
 /// Find where the symbol at `byte` is used; the answer opens in References.
 pub fn find_references_at(world: &mut World, panel: Entity, byte: usize) -> Result<(), String> {
     debug!("find references at byte {byte} in {panel}");
@@ -398,6 +431,7 @@ fn label(kind: AskKind) -> &'static str {
         AskKind::CodeActions | AskKind::ResolveCodeAction | AskKind::Command => "Code action",
         AskKind::Rename => "Rename",
         AskKind::References => "Find References",
+        AskKind::Implementations => "Go to Implementation",
         AskKind::Format => "Format",
         AskKind::Symbols => "Search Everywhere",
     }
@@ -545,6 +579,9 @@ fn respond(
             ),
         },
         Answer::References(locations) => show_usages(world, panel, locations),
+        Answer::Implementations(locations) => {
+            usages::show_found(world, panel, locations, usages::Found::Implementations)
+        }
         Answer::Symbols(symbols)
             if world
                 .resource::<Asks>()

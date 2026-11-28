@@ -168,6 +168,8 @@ pub const VSCODE: &Keymap = &[
         "code.find_references",
         &[keys(SHIFT, KeyCode::F12), keys(ALT, KeyCode::F7)],
     ),
+    // IntelliJ's Go to Implementation.
+    ("code.go_to_implementation", &[keys(PRIMARY_ALT, KeyCode::KeyB)]),
     // IntelliJ's Rename (Shift+F6).
     ("code.rename", &[keys(SHIFT, KeyCode::F6)]),
     // IntelliJ's Next / Previous Highlighted Error.

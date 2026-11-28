@@ -226,6 +226,7 @@ struct Capabilities {
     code_action_resolve: bool,
     rename: bool,
     references: bool,
+    implementation: bool,
     workspace_symbols: bool,
     formatting: bool,
     /// `textDocument/diagnostic`: the server's problems are asked for, not
@@ -546,7 +547,7 @@ impl Runtime {
         // longer than answering about one place.
         let patience = match &kind {
             Pending::Ask {
-                kind: AskKind::References | AskKind::Rename,
+                kind: AskKind::References | AskKind::Rename | AskKind::Implementations,
                 ..
             } => Duration::from_secs(180),
             // kotlin-lsp answers `initialize` once it has read the build's
@@ -1317,6 +1318,9 @@ impl Runtime {
                         AskKind::References => {
                             Answer::References(parse_references(value, encoding)?)
                         }
+                        AskKind::Implementations => Answer::Implementations(
+                            super::edits::parse_locations(value, encoding)?,
+                        ),
                         AskKind::Symbols => {
                             Answer::Symbols(super::edits::parse_symbols(value, encoding)?)
                         }
@@ -1351,6 +1355,7 @@ impl Runtime {
             AskKind::Command => true,
             AskKind::Rename => self.capabilities.rename,
             AskKind::References => self.capabilities.references,
+            AskKind::Implementations => self.capabilities.implementation,
             AskKind::Format => self.capabilities.formatting,
             AskKind::Symbols => self.capabilities.workspace_symbols,
         };
@@ -1402,6 +1407,10 @@ impl Runtime {
                 "textDocument/references",
                 json!({"textDocument": document, "position": encoding.position(text, byte)?,
                     "context": {"includeDeclaration": true}}),
+            ),
+            Ask::Implementations { byte } => (
+                "textDocument/implementation",
+                json!({"textDocument": document, "position": encoding.position(text, byte)?}),
             ),
             Ask::Symbols { query } => ("workspace/symbol", json!({"query": query})),
             Ask::Format { tab_size, spaces } => (
@@ -1653,6 +1662,9 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
             .is_some_and(|v| !v.is_null() && v != &Value::Bool(false)),
         references: c
             .get("referencesProvider")
+            .is_some_and(|v| v == true || v.is_object()),
+        implementation: c
+            .get("implementationProvider")
             .is_some_and(|v| v == true || v.is_object()),
         formatting: c
             .get("documentFormattingProvider")

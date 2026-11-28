@@ -357,6 +357,8 @@ pub enum GutterMarkKind {
     Run,
     Passed,
     Failed,
+    /// IntelliJ's "Is implemented by": an interface, trait or open member.
+    Implemented,
 }
 impl Navigation {
     /// Zero-based logical line. Reveal-only preserves the view's caret.
@@ -3316,6 +3318,7 @@ fn paint_mark(painter: &egui::Painter, center: egui::Pos2, line: f32, kind: Gutt
     let ink = match kind {
         GutterMarkKind::Run | GutterMarkKind::Passed => green,
         GutterMarkKind::Failed => red,
+        GutterMarkKind::Implemented => egui::Color32::from_rgb(0x4D, 0xB6, 0xAC),
     };
     let s = (line / 16.0).clamp(0.75, 3.0);
     if hovered {
@@ -3340,6 +3343,23 @@ fn paint_mark(painter: &egui::Painter, center: egui::Pos2, line: f32, kind: Gutt
                     center + egui::vec2(3.2, -2.6) * s,
                 ],
                 egui::Stroke::new(1.6 * s, ink),
+            );
+        }
+        GutterMarkKind::Implemented => {
+            // A ring with an arrow down, as IntelliJ's: implemented below.
+            painter.circle_stroke(center, 5.5 * s, egui::Stroke::new(1.3 * s, ink));
+            let stroke = egui::Stroke::new(1.5 * s, ink);
+            painter.line_segment(
+                [center + egui::vec2(0.0, -3.0) * s, center + egui::vec2(0.0, 2.8) * s],
+                stroke,
+            );
+            painter.line(
+                vec![
+                    center + egui::vec2(-2.4, 0.6) * s,
+                    center + egui::vec2(0.0, 3.0) * s,
+                    center + egui::vec2(2.4, 0.6) * s,
+                ],
+                stroke,
             );
         }
         GutterMarkKind::Failed => {

@@ -310,6 +310,7 @@ impl Plugin for CodePlugin {
             .init_resource::<ClickClaims>()
             .init_resource::<crate::runnables::TestResults>()
             .add_menu_item::<crate::structure::GoToSymbol>(Edit, "code")
+            .add_menu_item::<crate::lsp::GoToImplementation>(Edit, "code")
             .add_menu_item::<ToggleWordWrap>(View, "editor")
             .add_menu_item::<crate::lsp::GoToDefinition>(Edit, "code")
             .add_menu_item::<crate::lsp::FindReferences>(Edit, "code")
@@ -357,6 +358,10 @@ pub struct EditorPanel {
     /// What can run in the text (and its revision), for the gutter.
     #[reflect(ignore)]
     runnables: (u64, Vec<crate::runnables::Runnable>),
+    /// What can be implemented in the text (and its revision), for the
+    /// gutter's "Is implemented by" marks.
+    #[reflect(ignore)]
+    implementables: (u64, Vec<crate::hierarchy::Implementable>),
 }
 
 /// Files whose Cmd/Ctrl-clicks something other than a language server
@@ -387,7 +392,7 @@ pub struct SymbolClicked {
 
 /// The gutter's marks: what can run (found again when the text changes),
 /// each as its tests last went, if they've run.
-fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, revision: u64) {
+fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, revision: u64, server: bool) {
     use crate::{
         editor::{GutterMark, GutterMarkKind},
         runnables::{self, TestOutcome},
@@ -404,10 +409,11 @@ fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, r
             .and_then(|handle| workbench.read_document(handle).map(|text| text.to_string()))
             .unwrap_or_default();
         editor.runnables = (revision, runnables::find(language, &text));
+        editor.implementables = (revision, crate::hierarchy::find(language, &text));
     }
     let results = world.get_resource::<runnables::TestResults>();
     let all = &editor.runnables.1;
-    let marks: Vec<GutterMark> = all
+    let mut marks: Vec<GutterMark> = all
         .iter()
         .map(|runnable| {
             let outcome = results.and_then(|results| results.outcome(&file, runnable, all));
@@ -427,6 +433,25 @@ fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, r
             }
         })
         .collect();
+    // What implements interfaces, traits and open members, from the language
+    // server (where there's no Run mark on the line already).
+    if server {
+        for implementable in &editor.implementables.1 {
+            if marks.iter().any(|mark| mark.line == implementable.line) {
+                continue;
+            }
+            marks.push(GutterMark {
+                line: implementable.line,
+                kind: GutterMarkKind::Implemented,
+                tooltip: if implementable.is_type {
+                    format!("Is implemented by… (see what implements {})", implementable.name)
+                } else {
+                    format!("Is implemented in… (see what implements {})", implementable.name)
+                },
+            });
+        }
+        marks.sort_by_key(|mark| mark.line);
+    }
     if editor.view.marks != marks {
         editor.view.marks = marks;
     }
@@ -680,7 +705,8 @@ fn draw(
         None => editor.view.set_syntax(None),
     }
     editor.view.syntax_palette = syntax::SyntaxPalette::from_theme(context.theme);
-    gutter_marks(world, &mut editor, document, info.revision);
+    let server = crate::lsp::server_of(world, panel).is_some();
+    gutter_marks(world, &mut editor, document, info.revision, server);
     let file = world.bedtime().document_file(document);
     editor.view.debug = crate::debugging::line_state(world, file.as_deref());
     let server = crate::lsp::server_of(world, panel).is_some();
@@ -750,16 +776,36 @@ fn draw(
         session.world.write_message(SymbolClicked { panel, file, byte });
     }
     // A gutter mark clicked: run what's there (or, with a debugger, a menu
-    // of Run and Debug).
+    // of Run and Debug); or what implements what's there.
+    let mut implementations_at = None;
     if let Ok(output) = &shown
         && let Some(index) = output.mark_clicked
         && let Some(mark) = editor.view.marks.get(index)
-        && let Some(runnable) = editor.runnables.1.iter().find(|r| r.line == mark.line).cloned()
-        && let Some(file) = session.world.bedtime().document_file(document)
     {
-        crate::debugging::run_mark_clicked(session.world, ui, panel, file, runnable);
+        if mark.kind == crate::editor::GutterMarkKind::Implemented {
+            implementations_at = editor
+                .implementables
+                .1
+                .iter()
+                .find(|i| i.line == mark.line)
+                .and_then(|i| {
+                    let text = session.snapshot().ok()?.text;
+                    Some(text.line_start(i.line) + i.column)
+                });
+        } else if let Some(runnable) = editor.runnables.1.iter().find(|r| r.line == mark.line).cloned()
+            && let Some(file) = session.world.bedtime().document_file(document)
+        {
+            crate::debugging::run_mark_clicked(session.world, ui, panel, file, runnable);
+        }
     }
     world.entity_mut(panel).insert(editor);
+    if let Some(byte) = implementations_at
+        && let Err(error) = crate::lsp::find_implementations_at(world, panel, byte)
+    {
+        world
+            .bedtime_mut()
+            .notify(Notification::warning(format!("Go to Implementation: {error}")));
+    }
     if let Ok(output) = &shown
         && let Some(request) = output.diff_request.clone()
     {

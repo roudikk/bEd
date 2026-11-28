@@ -19,6 +19,8 @@ pub enum Ask {
     Rename { byte: usize, name: String },
     /// Every use of the symbol at `byte`.
     References { byte: usize },
+    /// What implements (or overrides) the symbol at `byte`.
+    Implementations { byte: usize },
     /// Format the whole document.
     Format { tab_size: u32, spaces: bool },
     /// The workspace's symbols matching `query` (Search Everywhere).
@@ -32,6 +34,7 @@ pub enum AskKind {
     Command,
     Rename,
     References,
+    Implementations,
     Format,
     Symbols,
 }
@@ -44,6 +47,7 @@ impl Ask {
             Self::Command(_) => AskKind::Command,
             Self::Rename { .. } => AskKind::Rename,
             Self::References { .. } => AskKind::References,
+            Self::Implementations { .. } => AskKind::Implementations,
             Self::Symbols { .. } => AskKind::Symbols,
             Self::Format { .. } => AskKind::Format,
         }
@@ -56,6 +60,7 @@ pub enum Answer {
     CodeAction(CodeAction),
     Edit(WorkspaceEdit),
     References(Vec<Location>),
+    Implementations(Vec<Location>),
     Symbols(Vec<WorkspaceSymbol>),
     /// A command ran (its edits, if any, come as `Event::ApplyEdit`).
     Done,
@@ -190,6 +195,37 @@ pub fn parse_workspace_edit(value: &Value, encoding: Encoding) -> Result<Workspa
 }
 
 /// Reference locations (up to 10,000).
+/// `textDocument/implementation`'s answer: a location, locations, or
+/// location links (their target's name).
+pub(crate) fn parse_locations(value: &Value, encoding: Encoding) -> Result<Vec<Location>, String> {
+    let values: Vec<&Value> = match value {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(values) => values.iter().collect(),
+        single => vec![single],
+    };
+    values
+        .into_iter()
+        .take(10_000)
+        .map(|v| {
+            let (uri, range) = if v.get("targetUri").is_some() {
+                let range = if v["targetSelectionRange"].is_object() {
+                    &v["targetSelectionRange"]
+                } else {
+                    &v["targetRange"]
+                };
+                (&v["targetUri"], range)
+            } else {
+                (&v["uri"], &v["range"])
+            };
+            Ok(Location {
+                uri: super::protocol::location_uri(uri.as_str().ok_or("Missing location URI")?)?,
+                range: serde_json::from_value(range.clone()).map_err(|_| "Invalid location range")?,
+                encoding,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn parse_references(value: &Value, encoding: Encoding) -> Result<Vec<Location>, String> {
     if value.is_null() {
         return Ok(Vec::new());
