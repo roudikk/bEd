@@ -936,7 +936,13 @@ fn draw(
         .get_resource::<bedtime_workbench::PowerSaveMode>()
         .is_some_and(|mode| mode.0);
     editor.view.settings.inline_blame = defaults.inline_blame && !saving;
-    editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
+    // The project's line length (.editorconfig, detekt) over the setting.
+    let project_margin = editor
+        .editorconfig
+        .as_ref()
+        .and_then(|(of, config)| (*of == document).then_some(config.max_line_length).flatten());
+    editor.view.settings.right_margin = project_margin
+        .or((defaults.right_margin > 0).then_some(defaults.right_margin));
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.minimap = defaults.minimap;
     editor.view.settings.show_whitespace = defaults.show_whitespace;

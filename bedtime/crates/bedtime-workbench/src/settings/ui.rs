@@ -373,16 +373,16 @@ pub fn matches(query: &str, label: &str, description: Option<&str>, key: &str) -
 }
 
 /// The sections with a row shown for `layer` and matching `query`, in
-/// order: each a heading and its rows. `jump` scrolls its section's heading
-/// to the top. Returns each section drawn and its heading's top on screen.
+/// order, or only `only`: each its settings in a card (under a heading
+/// when there are several). Returns the sections drawn.
 pub fn sections_matching(
     ui: &mut egui::Ui,
     world: &mut World,
     context: &UiContext<'_>,
     layer: StoreId,
     query: &str,
-    jump: Option<&str>,
-) -> Vec<(&'static str, f32)> {
+    only: Option<&str>,
+) -> Vec<&'static str> {
     let Some(registry) = world.get_resource::<SettingsUi>() else {
         return Vec::new();
     };
@@ -391,6 +391,9 @@ pub fn sections_matching(
     ui.spacing_mut().slider_width = CONTROL_WIDTH - 76.0;
     let mut drawn = Vec::new();
     for (section, rows) in sections {
+        if only.is_some_and(|only| only != section) {
+            continue;
+        }
         let shown: Vec<_> = rows
             .iter()
             .filter(|row| row.shown(world, layer))
@@ -403,30 +406,50 @@ pub fn sections_matching(
         if shown.is_empty() {
             continue;
         }
-        let top = heading(ui, section);
-        if jump == Some(section) {
-            ui.scroll_to_rect(top, Some(egui::Align::Min));
+        if only.is_none() {
+            heading(ui, section);
         }
-        drawn.push((section, top.top()));
-        for row in shown {
-            row.draw(ui, world, context, layer);
-        }
+        card(ui, context, |ui| {
+            for row in shown {
+                row.draw(ui, world, context, layer);
+            }
+        });
+        drawn.push(section);
     }
     drawn
 }
 
-/// A section's heading, large as Zed's; returns where it is.
+/// Settings grouped on a card: a rounded panel a shade off the background,
+/// its rows divided by lines.
+pub fn card<R>(ui: &mut egui::Ui, context: &UiContext<'_>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let palette = &context.theme.palette;
+    let fill = bedtime_ui::theme::color(bedtime_ui::theme::mix(palette.panel_background, palette.text, 0.035));
+    let stroke = bedtime_ui::theme::color(bedtime_ui::theme::mix(palette.panel_background, palette.text, 0.1));
+    ui.data_mut(|d| d.insert_temp(first_row_id(), true));
+    let inner = egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(18, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner;
+    ui.add_space(8.0);
+    inner
+}
+
+fn first_row_id() -> egui::Id {
+    egui::Id::new("settings-card-first-row")
+}
+
+/// A heading over a card, when several sections show (a search).
 pub fn heading(ui: &mut egui::Ui, title: &str) -> egui::Rect {
-    ui.add_space(22.0);
-    let size = ui.style().text_styles[&egui::TextStyle::Heading].size * 1.15;
+    ui.add_space(18.0);
+    let size = ui.style().text_styles[&egui::TextStyle::Body].size * 1.05;
     let response = ui.label(egui::RichText::new(title).size(size).strong());
     ui.add_space(6.0);
-    let rect = ui.available_rect_before_wrap();
-    ui.painter().hline(
-        rect.x_range(),
-        rect.top(),
-        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-    );
     response.rect
 }
 
@@ -451,7 +474,17 @@ pub fn columns<R>(
         .unwrap_or(CONTROL_WIDTH);
     let reserve = control_width.max(48.0) + 40.0;
     let text_width = (width - reserve - 24.0).max(LABEL_WIDTH * 0.8);
-    ui.add_space(10.0);
+    // A line between rows on a card (not above its first).
+    let first = ui.data_mut(|d| d.remove_temp::<bool>(first_row_id())).unwrap_or(false);
+    if !first {
+        let rect = ui.available_rect_before_wrap();
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top(),
+            egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.7)),
+        );
+    }
+    ui.add_space(12.0);
     let inner = ui
         .horizontal(|ui| {
             ui.set_min_height(row_height);
@@ -462,7 +495,7 @@ pub fn columns<R>(
                     ui.set_width(text_width);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.add(egui::Label::new(egui::RichText::new(label).strong()).truncate());
+                        ui.add(egui::Label::new(egui::RichText::new(label).color(ui.visuals().strong_text_color())).truncate());
                         marker(ui);
                     });
                     if let Some(description) = description {
@@ -494,13 +527,7 @@ pub fn columns<R>(
             .inner
         })
         .inner;
-    ui.add_space(10.0);
-    let rect = ui.available_rect_before_wrap();
-    ui.painter().hline(
-        rect.x_range(),
-        rect.top(),
-        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6)),
-    );
+    ui.add_space(12.0);
     inner
 }
 

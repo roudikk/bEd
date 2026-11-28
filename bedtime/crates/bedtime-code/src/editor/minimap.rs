@@ -14,8 +14,9 @@ pub(super) const WIDTH: f32 = 96.0;
 /// Lines longer than this are cut (the strip is only so wide).
 const COLUMNS: usize = 88;
 
-/// What the strip shows: the editor's lines from `top` to `bottom` are in
-/// view. Returns the line to bring to the middle of the view, after a click
+/// What the strip shows: the editor's rows as drawn (`rows` of them, folds
+/// folded; `row_bytes` gives each one's text), rows `top` to `bottom` in
+/// view. Returns the row to bring to the middle of the view, after a click
 /// or while dragging.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint(
@@ -23,12 +24,14 @@ pub(super) fn paint(
     id: egui::Id,
     rect: egui::Rect,
     text: &TextBuffer,
+    rows: usize,
+    row_bytes: &dyn Fn(usize) -> std::ops::Range<usize>,
     observation: Option<&crate::syntax::Observation>,
     palette: &SyntaxPalette,
     (top, bottom): (usize, usize),
     background: egui::Color32,
 ) -> Option<usize> {
-    let lines = text.line_count().max(1);
+    let lines = rows.max(1);
     let shown = ((rect.height() / LINE).floor() as usize).max(1);
     // Taller than the strip: it scrolls, as far through as the editor is.
     let first = if lines > shown {
@@ -49,7 +52,7 @@ pub(super) fn paint(
     let left = rect.left() + 6.0;
     for line in first..(first + shown).min(lines) {
         let y = rect.top() + (line - first) as f32 * LINE;
-        let range = text.line_range(line);
+        let range = row_bytes(line);
         let body = text.range_text(range.clone());
         let body = body.trim_end_matches(['\n', '\r']);
         if body.trim().is_empty() {

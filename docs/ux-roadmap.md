@@ -40,10 +40,11 @@ These came from you during the work; they're done when ticked.
 - [x] **Optimize Imports** (Ctrl+Alt+O): unused imports go, the rest
   sorted as IntelliJ does, never folded into `*` (Kotlin, Java; others by
   their server).
-- [ ] **Minimap follows folds**: folded code shows folded, and scrolling
+- [x] **Minimap follows folds**: folded code shows folded, and scrolling
   the minimap doesn't unfold anything.
-- [ ] **Right margin guide** drawn in the editor at the max line width.
-- [ ] **Settings: one page per section**: the sidebar opens its section
+- [x] **Right margin guide** drawn in the editor at the max line width:
+  `.editorconfig`'s `max_line_length`, detekt's `maxLineLength`, else the setting.
+- [x] **Settings: one page per section**: the sidebar opens its section
   alone at the right (no long scrolling list), and each page looks good.
 - [ ] **Rendered doc comments** (IntelliJ's Reader Mode): KDoc/Javadoc/Rust
   docs drawn as formatted text instead of `/** * */`, with a gutter toggle.

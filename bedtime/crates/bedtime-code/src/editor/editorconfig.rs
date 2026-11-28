@@ -11,6 +11,9 @@ pub struct EditorConfig {
     pub indentation: Option<Indentation>,
     pub trim_trailing_whitespace: Option<bool>,
     pub insert_final_newline: Option<bool>,
+    /// `max_line_length` (`off`: none), or for Kotlin detekt's
+    /// `maxLineLength`: where the right margin's guide goes.
+    pub max_line_length: Option<usize>,
 }
 
 impl EditorConfig {
@@ -41,6 +44,11 @@ impl EditorConfig {
                 .unwrap_or_default();
             apply(text, &relative, &mut style, &mut size, &mut config);
         }
+        if config.max_line_length.is_none()
+            && file.extension().is_some_and(|e| e == "kt" || e == "kts")
+        {
+            config.max_line_length = detekt_line_length(file);
+        }
         config.indentation = match (style.as_deref(), size) {
             (Some("tab"), _) => Some(Indentation::Tabs),
             (_, Some(2)) => Some(Indentation::TwoSpaces),
@@ -51,6 +59,37 @@ impl EditorConfig {
         };
         config
     }
+}
+
+/// detekt's `MaxLineLength` for a Kotlin file: from the nearest folder above
+/// it with `config/detekt/detekt.yml` (or `detekt.yml`), when it's active.
+fn detekt_line_length(file: &Path) -> Option<usize> {
+    let text = file.ancestors().skip(1).find_map(|folder| {
+        ["config/detekt/detekt.yml", "detekt.yml", "config/detekt.yml"]
+            .iter()
+            .find_map(|name| std::fs::read_to_string(folder.join(name)).ok())
+    })?;
+    detekt_max_line_length(&text)
+}
+
+/// `MaxLineLength`'s `maxLineLength` in a detekt config, unless it's off.
+fn detekt_max_line_length(text: &str) -> Option<usize> {
+    let mut lines = text.lines().skip_while(|line| line.trim() != "MaxLineLength:");
+    let header = lines.next()?;
+    let indent = header.len() - header.trim_start().len();
+    let mut length = None;
+    for line in lines {
+        let depth = line.len() - line.trim_start().len();
+        if !line.trim().is_empty() && depth <= indent {
+            break;
+        }
+        match line.trim().split_once(':') {
+            Some(("active", value)) if value.trim() == "false" => return None,
+            Some(("maxLineLength", value)) => length = value.trim().parse().ok(),
+            _ => {}
+        }
+    }
+    length
 }
 
 /// Apply one file's sections that match `relative` (a path from its folder).
@@ -90,6 +129,7 @@ fn apply(
             }
             "trim_trailing_whitespace" => config.trim_trailing_whitespace = flag,
             "insert_final_newline" => config.insert_final_newline = flag,
+            "max_line_length" => config.max_line_length = value.parse().ok(),
             _ => {}
         }
     }
@@ -187,5 +227,12 @@ mod tests {
         assert_eq!(markdown.indentation, Some(Indentation::FourSpaces));
         assert_eq!(markdown.trim_trailing_whitespace, Some(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detekt_line_length() {
+        let config = "style:\n  WildcardImport:\n    active: true\n  MaxLineLength:\n    active: true\n    maxLineLength: 140\n    excludePackageStatements: true\n  Other:\n    maxLineLength: 3\n";
+        assert_eq!(super::detekt_max_line_length(config), Some(140));
+        assert_eq!(super::detekt_max_line_length("  MaxLineLength:\n    active: false\n    maxLineLength: 99\n"), None);
     }
 }

@@ -1731,10 +1731,17 @@ impl EditorView {
                         // lines end at the editor's width).
                         if let Some(column) = self.settings.right_margin.filter(|_| !self.settings.wrap) {
                             let x = (origin.x + 8.0 + column as f32 * metrics.cell).round() + 0.5;
+                            // Plainly visible, as IntelliJ's, without
+                            // competing with the code.
                             painter.vline(
                                 x,
                                 clip.y_range(),
-                                egui::Stroke::new(1.0, self.syntax_palette.indent_guide),
+                                egui::Stroke::new(
+                                    1.0,
+                                    self.syntax_palette
+                                        .indent_guide_selected
+                                        .lerp_to_gamma(self.syntax_palette.indent_guide, 0.35),
+                                ),
                             );
                         }
                         let first = geometry.row_at((viewport.top() - 6.0) / metrics.height);
@@ -2639,31 +2646,31 @@ impl EditorView {
                 folds: &self.folding.display_map,
                 diff: None,
             };
-            let line_at = |y: f32| {
-                let rows = geometry.rows();
-                (rows > 0).then(|| {
-                    geometry
-                        .segment(geometry.row_at(y / metrics.height).min(rows - 1))
-                        .line
-                })
-            };
-            let top = line_at(scroll.state.offset.y).unwrap_or(0);
-            let bottom =
-                line_at(scroll.state.offset.y + scroll.inner_rect.height()).unwrap_or(top);
+            // Rows as drawn: folded code folded, wrapped lines wrapped.
+            let rows = geometry.rows();
+            let row_at = |y: f32| geometry.row_at(y / metrics.height).min(rows.saturating_sub(1));
+            let top = row_at(scroll.state.offset.y);
+            let bottom = row_at(scroll.state.offset.y + scroll.inner_rect.height()).max(top);
+            let row_bytes = |row: usize| geometry.segment(row).bytes;
             let observation = self.syntax_highlights.clone();
             let clicked = minimap::paint(
                 ui,
                 id.with("minimap"),
                 map,
                 &snapshot.text,
+                rows,
+                &row_bytes,
                 observation.as_deref(),
                 &self.syntax_palette,
                 (top, bottom),
                 ui.visuals().panel_fill,
             );
-            if let Some(line) = clicked {
+            if let Some(row) = clicked.filter(|_| rows > 0) {
+                // The row that goes at the top: a visible one, so nothing
+                // folded opens.
                 let half = bottom.saturating_sub(top) / 2;
-                let at = snapshot.text.line_start(line.saturating_sub(half));
+                let line = geometry.segment(row.saturating_sub(half).min(rows - 1)).line;
+                let at = snapshot.text.line_start(line);
                 self.navigation = Some(Navigation {
                     revision: snapshot.revision,
                     range: at..at,
