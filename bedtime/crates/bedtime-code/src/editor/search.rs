@@ -399,8 +399,31 @@ pub(crate) fn replace_all(
     }
 }
 
+/// What was searched for, newest first, in any editor: the Find field's
+/// Up and Down go through it.
+static HISTORY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const KEPT: usize = 20;
+
+/// `query` first in the history (once).
+pub(crate) fn remember(query: &str) {
+    if query.is_empty() {
+        return;
+    }
+    let mut history = HISTORY.lock().unwrap();
+    history.retain(|known| known != query);
+    history.insert(0, query.to_owned());
+    history.truncate(KEPT);
+}
+
+/// The history's entry `at` (0 the newest).
+pub(crate) fn recalled(at: usize) -> Option<String> {
+    HISTORY.lock().unwrap().get(at).cloned()
+}
+
 #[derive(Default)]
 pub(crate) struct Search {
+    /// Where Up and Down are in the history: `None` at what's typed.
+    pub history_at: Option<usize>,
     pub open: bool,
     pub replace: bool,
     pub query: SearchQuery,

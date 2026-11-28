@@ -91,11 +91,13 @@ impl EditorView {
                 egui::TextEdit::singleline(&mut self.search.query.text)
                     .id(id.with("find"))
                     .desired_width(180.0)
-                    .hint_text("Find text")
+                    .hint_text("Find text · ↑↓ earlier searches")
                     .char_limit(4096)
                     .event_filter(egui::EventFilter {
                         escape: true,
                         horizontal_arrows: true,
+                        // Up and Down go through earlier searches, not away.
+                        vertical_arrows: true,
                         ..Default::default()
                     }),
             );
@@ -104,10 +106,40 @@ impl EditorView {
                 response.request_focus();
                 self.search.focus = false;
             }
+            if response.changed() {
+                self.search.history_at = None;
+            }
             if response.has_focus()
                 && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
             {
                 self.search.navigation = Some(true);
+            }
+            // Up and Down: earlier searches (any editor's), and back.
+            if response.has_focus() {
+                let older = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+                let newer = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+                let at = match (older, newer, self.search.history_at) {
+                    (true, _, None) => {
+                        search::remember(&self.search.query.text);
+                        // What's typed is now the newest: the one before it.
+                        Some(Some(usize::from(!self.search.query.text.is_empty())))
+                    }
+                    (true, _, Some(at)) => Some(Some(at + 1)),
+                    (false, true, Some(0)) => Some(None),
+                    (false, true, Some(at)) => Some(Some(at - 1)),
+                    _ => None,
+                };
+                if let Some(at) = at {
+                    let text = match at {
+                        Some(at) => search::recalled(at),
+                        None => Some(String::new()),
+                    };
+                    if let Some(text) = text {
+                        self.search.history_at = at;
+                        self.search.query.text = text;
+                        query_changed = true;
+                    }
+                }
             }
             if response.has_focus()
                 && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter))
@@ -179,6 +211,11 @@ impl EditorView {
             self.selection.range().end
         };
         self.search.refresh(ui.ctx(), snapshot, anchor);
+        // Searching (Enter, Next, Previous) keeps the query for Up and Down.
+        // (Not one recalled from it: that would reorder it while browsing.)
+        if self.search.navigation.is_some() && self.search.history_at.is_none() {
+            search::remember(&self.search.query.text);
+        }
         if let Some(forward) = self.search.navigation
             && let Some(result) = &self.search.results
         {

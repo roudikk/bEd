@@ -94,7 +94,7 @@ These came from you during the work; they're done when ticked.
     match with context in one editor, edit in place.
 36. [ ] **Search scopes**: limit to a directory, file mask (`*.kt`), open
     files, or changed files.
-37. [ ] **Search history** in the find fields (↑/↓).
+37. [x] **Search history** in the find fields (↑/↓).
 38. [ ] **Find usages results panel** with grouping by module / file and
     preview (exists as a popup: add Open in Panel).
 
