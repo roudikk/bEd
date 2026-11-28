@@ -35,6 +35,8 @@ pub(crate) mod assist;
 pub use assist::{LocalCompletion, LocalCompletions};
 mod documentation;
 mod documents;
+mod quick;
+pub use quick::QuickDefinition;
 pub use documents::*;
 
 use crate::editor::Diagnostics;

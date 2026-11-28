@@ -170,6 +170,8 @@ pub const VSCODE: &Keymap = &[
         "code.find_references",
         &[keys(SHIFT, KeyCode::F12), keys(ALT, KeyCode::F7)],
     ),
+    // IntelliJ's Quick Definition.
+    ("code.quick_definition", &[keys(PRIMARY_SHIFT, KeyCode::KeyI)]),
     // IntelliJ's Go to Implementation.
     ("code.go_to_implementation", &[keys(PRIMARY_ALT, KeyCode::KeyB)]),
     // IntelliJ's Rename (Shift+F6).
@@ -183,10 +185,10 @@ pub const VSCODE: &Keymap = &[
         &[keys(ALT, KeyCode::Enter), keys(PRIMARY, KeyCode::Period)],
     ),
     // IntelliJ's Reformat Code (Cmd/Ctrl+Alt+L: with Cmd or Ctrl, Alt types
-    // nothing), and VS Code's.
+    // nothing). (VS Code's Ctrl+Shift+I is IntelliJ's Quick Definition here.)
     (
         "code.format",
-        &[keys(PRIMARY_ALT, KeyCode::KeyL), keys(PRIMARY_SHIFT, KeyCode::KeyI)],
+        &[keys(PRIMARY_ALT, KeyCode::KeyL)],
     ),
     // Structure.
     // Go to Symbol in the file: VS Code's Ctrl+Shift+O and IntelliJ's File

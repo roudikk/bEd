@@ -461,6 +461,7 @@ impl Plugin for CodePlugin {
             .init_resource::<crate::runnables::TestResults>()
             .add_menu_item::<crate::structure::GoToSymbol>(Edit, "code")
             .add_menu_item::<crate::lsp::GoToImplementation>(Edit, "code")
+            .add_menu_item::<crate::lsp::QuickDefinition>(Edit, "code")
             .add_menu_item::<ToggleWordWrap>(View, "editor")
             .add_menu_item::<crate::lsp::GoToDefinition>(Edit, "code")
             .add_menu_item::<crate::lsp::FindReferences>(Edit, "code")

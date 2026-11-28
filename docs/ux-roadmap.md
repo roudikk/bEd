@@ -84,7 +84,7 @@ These came from you during the work; they're done when ticked.
     Ctrl+Alt+H) as trees.
 32. [ ] **Go to Implementation(s)** (Ctrl+Alt+B, done) and **Go to Type
     Definition**; **Go to Super** (Ctrl+U).
-33. [ ] **Quick Definition** (Ctrl+Shift+I): the definition's code in a popup.
+33. [x] **Quick Definition** (Ctrl+Shift+I): the definition's code in a popup.
 34. [ ] **Search Everywhere scope memory** (IntelliJ 2026.2): the chosen tab
     and scope remembered.
 

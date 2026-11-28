@@ -135,6 +135,8 @@ impl Action for RestartLanguageServer {
 #[derive(Resource, Default)]
 struct Definitions {
     latest: Option<RequestOrigin>,
+    /// The latest asked for Quick Definition: shown, not gone to.
+    quick: bool,
     /// Where the latest was asked: its byte in the document.
     byte: usize,
     next_ticket: u64,
@@ -151,6 +153,7 @@ impl Plugin for LanguageServersPlugin {
 
 fn install(app: &mut App) {
     super::actions::install(app);
+    super::quick::install(app);
     app.add_systems(Update, super::status::report_activity);
     {
         use bedtime_workbench::status::StatusAppExt;
@@ -268,11 +271,20 @@ pub fn go_to_definition(world: &mut World, panel: Entity, byte: usize) -> Result
     // Only the latest request's answer is opened.
     definitions.latest = Some(origin);
     definitions.byte = byte;
+    definitions.quick = false;
     world
         .get::<LanguageServer>(server)
         .unwrap()
         .handle
         .definition(origin, byte)?;
+    Ok(())
+}
+
+/// Ask for the definition at `byte` to show it where it is (Quick
+/// Definition), not go there.
+pub(super) fn quick_definition(world: &mut World, panel: Entity, byte: usize) -> Result<(), String> {
+    go_to_definition(world, panel, byte)?;
+    world.resource_mut::<Definitions>().quick = true;
     Ok(())
 }
 
@@ -541,7 +553,11 @@ fn take_answers(world: &mut World) -> bool {
                 super::Event::Definition { origin, result } => {
                     if world.resource::<Definitions>().latest == Some(origin) {
                         world.resource_mut::<Definitions>().latest = None;
-                        open_definition(world, origin, result);
+                        if std::mem::take(&mut world.resource_mut::<Definitions>().quick) {
+                            super::quick::show(world, result);
+                        } else {
+                            open_definition(world, origin, result);
+                        }
                     }
                 }
                 super::Event::Answer {
