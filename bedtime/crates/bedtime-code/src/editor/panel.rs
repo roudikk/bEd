@@ -112,6 +112,13 @@ bedtime_workbench::settings! {
             description: "Ctrl (Cmd) with the mouse wheel over an editor zooms it",
             apply: |world, on| world.resource_mut::<EditorDefaults>().wheel_zoom = *on,
         }
+        pub StickyScroll: bool {
+            default: true,
+            key: "editor.sticky_scroll",
+            label: "Sticky scroll",
+            description: "The class and function the view's top is inside, pinned there",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().sticky_scroll = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -147,6 +154,7 @@ pub struct EditorDefaults {
     pub show_whitespace: bool,
     /// Ctrl (Cmd) and the wheel zoom an editor.
     pub wheel_zoom: bool,
+    pub sticky_scroll: bool,
 }
 
 impl Default for EditorDefaults {
@@ -166,6 +174,7 @@ impl Default for EditorDefaults {
             rainbow_brackets: false,
             show_whitespace: false,
             wheel_zoom: true,
+            sticky_scroll: true,
         }
     }
 }
@@ -280,6 +289,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<RainbowBrackets>()
                 .register_setting::<ShowWhitespace>()
                 .register_setting::<WheelZoom>()
+                .register_setting::<StickyScroll>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -828,6 +838,7 @@ fn draw(
     editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
+    editor.view.settings.sticky_scroll = defaults.sticky_scroll;
     let file = (defaults.change_marks || defaults.inline_blame)
         .then(|| world.bedtime().document_file(document))
         .flatten();

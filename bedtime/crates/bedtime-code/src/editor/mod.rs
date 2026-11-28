@@ -137,6 +137,8 @@ pub struct EditorSettings {
     /// Spaces and tabs drawn (dots, arrows) everywhere, not only where
     /// they're selected.
     pub show_whitespace: bool,
+    /// The declarations the top of the view is inside, pinned there.
+    pub sticky_scroll: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -154,6 +156,7 @@ impl Default for EditorSettings {
             right_margin: None,
             rainbow_brackets: false,
             show_whitespace: false,
+            sticky_scroll: true,
         }
     }
 }
@@ -985,6 +988,9 @@ impl EditorView {
         let mut color_hits: Vec<colors::Hit> = Vec::new();
         let mut definition_clicked = None;
         let mut link_clicked = None;
+        // Sticky scroll's pinned lines (line, screen y), and one clicked.
+        let mut sticky_rows: Vec<(usize, f32)> = Vec::new();
+        let mut sticky_clicked = None;
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
         let mut mark_clicked = None;
@@ -2313,6 +2319,102 @@ impl EditorView {
                                 }
                             }
                         }
+                        // Sticky scroll: the declarations the view's top is
+                        // inside (a class, its function), pinned over it, as
+                        // IntelliJ, VS Code and Zed pin them.
+                        if self.settings.sticky_scroll
+                            && geometry.diff.is_none()
+                            && self.composition.is_none()
+                            && let Some(observation) = self
+                                .syntax
+                                .as_ref()
+                                .filter(|o| o.key.revision == snapshot.revision)
+                        {
+                            const MOST: usize = 4;
+                            let headers_at = |slots: usize| -> Vec<usize> {
+                                let top = viewport.top() + slots as f32 * metrics.height;
+                                let row = geometry.row_at(top / metrics.height).min(geometry.rows().saturating_sub(1));
+                                let line = geometry.segment(row).line;
+                                let at = display.line_start(line);
+                                let mut lines: Vec<usize> = observation
+                                    .outline
+                                    .iter()
+                                    .filter(|node| node.range.start < at && node.range.end > at)
+                                    .map(|node| display.line_of(node.range.start))
+                                    .filter(|header| *header < line)
+                                    .collect();
+                                lines.sort_unstable();
+                                lines.dedup();
+                                if lines.len() > MOST {
+                                    lines.drain(..lines.len() - MOST);
+                                }
+                                lines
+                            };
+                            let mut headers = headers_at(0);
+                            for _ in 0..3 {
+                                let again = headers_at(headers.len());
+                                if again == headers {
+                                    break;
+                                }
+                                headers = again;
+                            }
+                            if viewport.top() > 1.0 && !headers.is_empty() {
+                                let top = origin.y + viewport.top();
+                                let strip = egui::Rect::from_min_max(
+                                    egui::pos2(clip.left(), top),
+                                    egui::pos2(clip.right(), top + headers.len() as f32 * metrics.height + 2.0),
+                                );
+                                let fill = ui.visuals().panel_fill;
+                                painter.rect_filled(strip, 0.0, fill);
+                                painter.hline(
+                                    strip.x_range(),
+                                    strip.bottom(),
+                                    egui::Stroke::new(1.0, self.syntax_palette.indent_guide_selected),
+                                );
+                                for (slot, header) in headers.iter().enumerate() {
+                                    let y = top + slot as f32 * metrics.height;
+                                    let row = geometry.visual_row_for(display.line_start(*header), false);
+                                    let mut line = geometry.line(ui, row, first_cell..last_cell);
+                                    if let (Some(observation), Some(changes)) =
+                                        (&self.syntax_highlights, &highlight_changes)
+                                    {
+                                        line.apply_syntax(
+                                            ui,
+                                            &metrics,
+                                            observation,
+                                            changes,
+                                            &self.syntax_palette,
+                                            &[],
+                                            &[],
+                                        );
+                                    }
+                                    painter.galley(
+                                        egui::pos2(origin.x + 8.0 + line.left(), y),
+                                        line.galley.clone(),
+                                        ui.visuals().text_color(),
+                                    );
+                                    let row_rect = egui::Rect::from_min_max(
+                                        egui::pos2(clip.left(), y),
+                                        egui::pos2(clip.right(), y + metrics.height),
+                                    );
+                                    let pinned = ui.interact(
+                                        row_rect,
+                                        id.with(("sticky", slot)),
+                                        egui::Sense::click(),
+                                    );
+                                    if pinned.hovered() {
+                                        painter.rect_filled(row_rect, 0.0, self.syntax_palette.current_line);
+                                    }
+                                    if pinned
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        sticky_clicked = Some(*header);
+                                    }
+                                    sticky_rows.push((*header, y));
+                                }
+                            }
+                        }
                         caret_rect = local_caret.translate(origin.to_vec2());
                         // Screen readers and scripts see the visible rows.
                         response.widget_info(|| {
@@ -2657,6 +2759,33 @@ impl EditorView {
                     );
                 }
             }
+        }
+        // The pinned lines' numbers, over the gutter's.
+        if !sticky_rows.is_empty() && self.settings.line_numbers {
+            let painter = ui.painter().with_clip_rect(gutter.intersect(ui.clip_rect()));
+            let bottom = sticky_rows.last().map_or(0.0, |(_, y)| y + metrics.height + 2.0);
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(gutter.left(), sticky_rows[0].1),
+                    egui::pos2(gutter.right(), bottom),
+                ),
+                0.0,
+                ui.visuals().panel_fill,
+            );
+            for (line, y) in &sticky_rows {
+                painter.text(
+                    egui::pos2(gutter.right() - 3.0 - if self.has_syntax { 14.0 } else { 7.0 }, *y),
+                    egui::Align2::RIGHT_TOP,
+                    (line + 1).to_string(),
+                    metrics.font.clone(),
+                    self.syntax_palette
+                        .line_number
+                        .unwrap_or(ui.visuals().weak_text_color()),
+                );
+            }
+        }
+        if let Some(line) = sticky_clicked {
+            self.scroll_to_line(&snapshot, line, Scroll::Minimal, true)?;
         }
         if let Some(error) = failure {
             return Err(error);

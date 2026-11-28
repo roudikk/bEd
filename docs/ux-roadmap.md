@@ -31,7 +31,7 @@ These came from you during the work; they're done when ticked.
    faint after the text (Zed, GitLens); the commit on hover.
 3. [ ] **Annotate with Git Blame**: the whole file's blame in the gutter
    (IntelliJ), click → that commit.
-4. [ ] **Sticky scroll** (S, on): enclosing class / function headers pinned
+4. [x] **Sticky scroll** (S, on): enclosing class / function headers pinned
    at the top, clickable (IntelliJ, VS Code, Zed).
 5. [ ] **Inlay hints** from the language server (S, on): parameter names,
    inferred types; double-click applies a hint's text edit (Zed 1.25).
