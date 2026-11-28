@@ -315,7 +315,41 @@ pub fn keybindings_section(
         .collect();
     let recording_id = ui.id().with("recording-keys");
     let mut recording: Option<ActionId> = ui.data(|data| data.get_temp(recording_id));
+    // Chords bound to more than one action: counted, and a filter to see
+    // only those.
+    let conflicts = actions
+        .iter()
+        .filter(|(command, _)| world.bedtime().actions().shared_with(command).is_some())
+        .count();
+    let only_id = ui.id().with("only-conflicts");
+    let mut only: bool = ui.data(|data| data.get_temp(only_id)).unwrap_or(false);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if conflicts == 0 {
+            ui.weak("No shortcut is bound to two actions");
+        } else {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!(
+                    "{conflicts} action{} share{} a shortcut with another",
+                    if conflicts == 1 { "" } else { "s" },
+                    if conflicts == 1 { "s" } else { "" },
+                ),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.checkbox(&mut only, "Only conflicts").changed() {
+                    ui.data_mut(|data| data.insert_temp(only_id, only));
+                }
+            });
+        }
+    });
+    let only = only && conflicts > 0;
+    ui.add_space(4.0);
+    ui.separator();
     for (command, label) in actions {
+        if only && world.bedtime().actions().shared_with(&command).is_none() {
+            continue;
+        }
         let set_here = world.bedtime().actions().keys_in(&command, layer).is_some();
         let overridden = world
             .bedtime()

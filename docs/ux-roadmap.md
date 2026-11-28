@@ -252,7 +252,8 @@ These came from you during the work; they're done when ticked.
     Others/All), preview (italic) tab that's replaced, Close Unmodified Tabs,
     tab limit (S, off).
 79b. [ ] **Tabs in multiple rows** (S).
-80. [ ] **Keymap viewer/editor** in settings, with conflicts shown.
+80. [x] **Keymap viewer/editor** in settings, with conflicts shown: their
+    count, "Also bound to" under each, and an Only conflicts filter.
 81. [x] **Notifications history** panel.
 82. [x] **Problems panel**: all diagnostics of the project, grouped by file,
     filters by severity.
