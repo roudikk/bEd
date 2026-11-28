@@ -2554,7 +2554,9 @@ impl EditorView {
                                     .outline
                                     .iter()
                                     .filter(|node| node.range.start < at && node.range.end > at)
-                                    .map(|node| display.line_of(node.range.start.min(display.len())))
+                                    // The line with its name: past its doc comment and
+                                    // attributes.
+                                    .map(|node| display.line_of(node.name_range.start.max(node.range.start).min(display.len())))
                                     .filter(|header| *header < line)
                                     .collect();
                                 lines.sort_unstable();

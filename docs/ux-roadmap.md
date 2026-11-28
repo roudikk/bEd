@@ -54,8 +54,10 @@ These came from you during the work; they're done when ticked.
 - [x] **lib.rs no longer folds whole**: documented imports and `pub use`
   re-exports aren't folded away as imports.
 - [x] **Markdown preview blocks no longer overlap** when one is hovered.
-- [ ] **Sticky headers name the declaration**, not the doc comment or
+- [x] **Sticky headers name the declaration**, not the doc comment or
   attributes above it.
+- [ ] **UI font apart from the editor font**: both chosen in Settings, the
+  interface no longer in the monospace font.
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 
