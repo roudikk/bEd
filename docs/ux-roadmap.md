@@ -182,7 +182,7 @@ These came from you during the work; they're done when ticked.
     tab limit (S, off), tabs in multiple rows (S).
 80. [ ] **Keymap viewer/editor** in settings, with conflicts shown.
 81. [x] **Notifications history** panel.
-82. [ ] **Problems panel**: all diagnostics of the project, grouped by file,
+82. [x] **Problems panel**: all diagnostics of the project, grouped by file,
     filters by severity.
 83. [ ] **TODO panel** exists: add filters and patterns (S).
 84. [ ] **Power save mode** (no background analysis) toggle.

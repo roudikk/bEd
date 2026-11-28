@@ -6,6 +6,7 @@ pub mod editor;
 pub mod everywhere;
 mod goto;
 pub mod bookmarks;
+pub mod problems;
 pub mod hierarchy;
 pub mod history;
 pub mod keymap;
@@ -29,3 +30,4 @@ pub use editor::{
 pub use goto::{GoToLine, RecentFiles};
 pub use structure::{GoToSymbol, StructurePanel};
 pub use todos::TodoPanel;
+pub use problems::ProblemsPanel;

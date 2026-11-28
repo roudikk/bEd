@@ -422,6 +422,7 @@ impl Plugin for CodePlugin {
             .init_resource::<crate::structure::StructureSource>()
             .add_plugins(crate::structure::picker::install)
             .add_plugins(crate::todos::install)
+            .add_plugins(crate::problems::install)
             .add_systems(
                 Update,
                 (
