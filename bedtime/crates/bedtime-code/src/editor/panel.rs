@@ -91,6 +91,13 @@ bedtime_workbench::settings! {
             ui: slider(0.0..=200.0).decimals(0),
             apply: |world, column| world.resource_mut::<EditorDefaults>().right_margin = bedtime_workbench::settings::limit(*column, 0.0..=200.0, 120.0).round() as usize,
         }
+        pub Minimap: bool {
+            default: true,
+            key: "editor.minimap",
+            label: "Minimap",
+            description: "The whole file in a strip at the right (VS Code's): click or drag to go there",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().minimap = *on,
+        }
         pub RainbowBrackets: bool {
             default: false,
             key: "editor.rainbow_brackets",
@@ -158,6 +165,7 @@ pub struct EditorDefaults {
     /// The right margin's column; 0 for none.
     pub right_margin: usize,
     pub rainbow_brackets: bool,
+    pub minimap: bool,
     pub show_whitespace: bool,
     /// Ctrl (Cmd) and the wheel zoom an editor.
     pub wheel_zoom: bool,
@@ -180,6 +188,7 @@ impl Default for EditorDefaults {
             inline_blame: true,
             right_margin: 120,
             rainbow_brackets: false,
+            minimap: true,
             show_whitespace: false,
             wheel_zoom: true,
             sticky_scroll: true,
@@ -316,6 +325,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<InlineBlame>()
                 .register_setting::<RightMargin>()
                 .register_setting::<RainbowBrackets>()
+                .register_setting::<Minimap>()
                 .register_setting::<ShowWhitespace>()
                 .register_setting::<WheelZoom>()
                 .register_setting::<StickyScroll>()
@@ -923,6 +933,7 @@ fn draw(
     editor.view.settings.inline_blame = defaults.inline_blame && !saving;
     editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
+    editor.view.settings.minimap = defaults.minimap;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
     editor.view.settings.wrap_marks = defaults.wrap_marks;

@@ -45,6 +45,7 @@ pub use commands::{
 mod diagnostics;
 mod document;
 mod layout;
+mod minimap;
 mod overview;
 pub use diagnostics::*;
 mod text {
@@ -59,7 +60,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, RainbowBrackets, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, Minimap, RainbowBrackets, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -138,6 +139,8 @@ pub struct EditorSettings {
     pub right_margin: Option<usize>,
     /// Brackets coloured by how deeply they're nested.
     pub rainbow_brackets: bool,
+    /// The whole file in a strip at the right.
+    pub minimap: bool,
     /// Spaces and tabs drawn (dots, arrows) everywhere, not only where
     /// they're selected.
     pub show_whitespace: bool,
@@ -164,6 +167,7 @@ impl Default for EditorSettings {
             inline_blame: true,
             right_margin: None,
             rainbow_brackets: false,
+            minimap: false,
             show_whitespace: false,
             sticky_scroll: true,
             annotate: false,
@@ -937,6 +941,11 @@ impl EditorView {
             0.0
         };
         let fold_gutter = self.has_syntax && !self.diff_active();
+        let minimap_width = if self.settings.minimap && !self.diff_active() {
+            minimap::WIDTH
+        } else {
+            0.0
+        };
         // A comparison shows old and new line numbers.
         let gutter_width = if self.diff_active() {
             gutter_width * 2.0 + metrics.cell * 2.0
@@ -1076,7 +1085,7 @@ impl EditorView {
             std::sync::Arc::default()
         };
         let mut blame_rect = None;
-        let (gutter, scroll) = ui
+        let (gutter, scroll, map) = ui
             .horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let gutter = ui
@@ -1098,7 +1107,7 @@ impl EditorView {
                     .id_salt(id.with("scroll"))
                     .wheel_scroll_multiplier(wheel)
                     .auto_shrink([false, false])
-                    .max_width((available.x - gutter_width).max(1.0))
+                    .max_width((available.x - gutter_width - minimap_width).max(1.0))
                     .max_height(available.y)
                     .scroll_source(egui::scroll_area::ScrollSource {
                         drag: egui::scroll_area::DragScroll::Never,
@@ -2589,7 +2598,14 @@ impl EditorView {
                         );
                         response
                     });
-                (gutter, scroll)
+                let map = (minimap_width > 0.0).then(|| {
+                    ui.allocate_exact_size(
+                        egui::vec2(minimap_width, available.y),
+                        egui::Sense::hover(),
+                    )
+                    .0
+                });
+                (gutter, scroll, map)
             })
             .inner;
         if self.request_focus {
@@ -2600,6 +2616,50 @@ impl EditorView {
         }
         self.scroll = scroll.state.offset;
         self.observed_revision = Some(snapshot.revision);
+        if let Some(map) = map {
+            let wrap = self.active_wrap(&snapshot, self.settings.wrap.then_some(1));
+            let geometry = layout::Geometry {
+                text: &snapshot.text,
+                metrics: &metrics,
+                wrap,
+                folds: &self.folding.display_map,
+                diff: None,
+            };
+            let line_at = |y: f32| {
+                let rows = geometry.rows();
+                (rows > 0).then(|| {
+                    geometry
+                        .segment(geometry.row_at(y / metrics.height).min(rows - 1))
+                        .line
+                })
+            };
+            let top = line_at(scroll.state.offset.y).unwrap_or(0);
+            let bottom =
+                line_at(scroll.state.offset.y + scroll.inner_rect.height()).unwrap_or(top);
+            let observation = self.syntax_highlights.clone();
+            let clicked = minimap::paint(
+                ui,
+                id.with("minimap"),
+                map,
+                &snapshot.text,
+                observation.as_deref(),
+                &self.syntax_palette,
+                (top, bottom),
+                ui.visuals().panel_fill,
+            );
+            if let Some(line) = clicked {
+                let half = bottom.saturating_sub(top) / 2;
+                let at = snapshot.text.line_start(line.saturating_sub(half));
+                self.navigation = Some(Navigation {
+                    revision: snapshot.revision,
+                    range: at..at,
+                    selection: None,
+                    reveal: Scroll::Top,
+                    focus: false,
+                });
+                ui.ctx().request_repaint();
+            }
+        }
         if let Some((needle, whole_word)) = &occurrence_shown {
             let mut marks = std::mem::take(&mut self.occurrence_marks);
             let wrap = self.active_wrap(&snapshot, self.settings.wrap.then_some(1));

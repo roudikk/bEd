@@ -27,7 +27,7 @@ These came from you during the work; they're done when ticked.
 - [x] **Sticky scroll steady while typing** (no flicker on and off).
 - [x] **The caret's word highlighted** everywhere in the file when the caret
   is on it (IntelliJ), not only on selection.
-- [ ] **Minimap** (VS Code): the whole file in a strip at the right, click
+- [x] **Minimap** (S, on) (VS Code): the whole file in a strip at the right, click
   and drag to move through it.
 - [x] **Omorfia: function declarations and interfaces coloured** as Android
   Studio shows them (declarations not white; interfaces green).
