@@ -106,6 +106,13 @@ bedtime_workbench::settings! {
             description: "Doc comments drawn as formatted text, as IntelliJ's Reader Mode; the gutter's pencil (or the caret going in) shows the source",
             apply: |world, on| world.resource_mut::<EditorDefaults>().render_docs = *on,
         }
+        pub InlayHintsShown: bool {
+            default: true,
+            key: "editor.inlay_hints",
+            label: "Inlay hints",
+            description: "The language server's inferred types and parameter names, faint after their lines",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().inlay_hints = *on,
+        }
         pub Minimap: bool {
             default: true,
             key: "editor.minimap",
@@ -182,6 +189,7 @@ pub struct EditorDefaults {
     pub rainbow_brackets: bool,
     pub minimap: bool,
     pub render_docs: bool,
+    pub inlay_hints: bool,
     /// Editors an area keeps open; 0 for any number.
     pub tab_limit: usize,
     pub show_whitespace: bool,
@@ -208,6 +216,7 @@ impl Default for EditorDefaults {
             rainbow_brackets: false,
             minimap: true,
             render_docs: true,
+            inlay_hints: true,
             tab_limit: 0,
             show_whitespace: false,
             wheel_zoom: true,
@@ -1020,6 +1029,7 @@ fn draw(
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.minimap = defaults.minimap;
     editor.view.settings.render_docs = defaults.render_docs;
+    editor.view.settings.inlay_hints = defaults.inlay_hints;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
     editor.view.settings.wrap_marks = defaults.wrap_marks;
@@ -1086,6 +1096,9 @@ fn draw(
         file.is_some_and(|file| ClickClaims::claims(world, &file, None))
     };
     editor.view.language_tools = server || claimed();
+    editor.view.inlay_hints = world
+        .get::<crate::lsp::DocumentServer>(document.entity())
+        .and_then(|server| server.inlay_hints.clone());
     editor.view.set_diagnostics(crate::lint::shown(
         world
             .get::<crate::lsp::DocumentServer>(document.entity())

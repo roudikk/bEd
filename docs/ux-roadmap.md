@@ -93,8 +93,10 @@ These came from you during the work; they're done when ticked.
    (IntelliJ), click → that commit.
 4. [x] **Sticky scroll** (S, on): enclosing class / function headers pinned
    at the top, clickable (IntelliJ, VS Code, Zed).
-5. [ ] **Inlay hints** from the language server (S, on): parameter names,
-   inferred types; double-click applies a hint's text edit (Zed 1.25).
+5. [x] **Inlay hints** from the language server (S, on): parameter names,
+   inferred types, as faint chips after their lines (the text never moves);
+   kept per line's text so typing doesn't blink them. Still to do: applying
+   a hint's text edit on double-click.
 6. [ ] **Code lens** (S, off): usages counts, run/debug above declarations.
 7. [x] **Render whitespace** (S, selection): dots and arrows, everywhere /
    selection / trailing / off.

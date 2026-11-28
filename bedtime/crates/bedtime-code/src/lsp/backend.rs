@@ -20,6 +20,8 @@ const MAX_DOCUMENTS: usize = 128;
 /// How long after an edit a document's problems are asked for (typing
 /// settles first), the other open documents', and after a refusal.
 const PULL_AFTER_EDIT: Duration = Duration::from_millis(300);
+/// Inlay hints are asked for once typing settles a little longer.
+const HINTS_AFTER_EDIT: Duration = Duration::from_millis(450);
 const PULL_OTHERS_AFTER: Duration = Duration::from_secs(2);
 const PULL_RETRY_AFTER: Duration = Duration::from_secs(1);
 const MAX_REQUESTS: usize = 128;
@@ -233,6 +235,8 @@ struct Capabilities {
     /// `textDocument/diagnostic`: the server's problems are asked for, not
     /// (or not only) sent. kotlin-lsp barely sends them unasked.
     pull_diagnostics: bool,
+    /// `textDocument/inlayHint`.
+    inlay_hints: bool,
 }
 struct SyncedDocument {
     update: DocumentUpdate,
@@ -270,6 +274,11 @@ enum Pending {
         key: DocumentKey,
         version: i32,
     },
+    /// A document's inlay hints, for this version.
+    InlayHints {
+        key: DocumentKey,
+        version: i32,
+    },
     Shutdown,
 }
 struct Request {
@@ -293,6 +302,8 @@ struct Runtime {
     /// Documents whose problems are to be asked for, and when: shortly after
     /// an edit (typing settles), later for the others (they can depend on it).
     pulls: HashMap<DocumentKey, Instant>,
+    /// Documents whose inlay hints are to be asked for, and when.
+    hint_pulls: HashMap<DocumentKey, Instant>,
 }
 impl ServerWorker {
     pub fn run(self, cancelled: impl Fn() -> bool) {
@@ -329,6 +340,7 @@ impl ServerWorker {
             stderr_copied: None,
             observed_at: Instant::now(),
             pulls: HashMap::new(),
+            hint_pulls: HashMap::new(),
         };
         runtime.activity.value.process_id = Some(runtime.io.process_id());
         runtime.publish_activity(&self.activity);
@@ -362,13 +374,13 @@ impl ServerWorker {
             "workspaceFolders":[{"uri":root_uri.as_str(),"name":self.launch.root.file_name().unwrap_or_default().to_string_lossy()}],
             "initializationOptions":initialization_options,
                 "capabilities":{"experimental":{"serverStatusNotification":true},"general":{"positionEncodings":["utf-8","utf-16"]},"window":{"workDoneProgress":true},
-                "workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
+                "workspace":{"configuration":true,"workspaceFolders":true,"inlayHint":{"refreshSupport":true},"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
                 "textDocument":{"synchronization":{"didSave":true,"dynamicRegistration":false},"definition":{"linkSupport":true},
                     "hover":{"contentFormat":["markdown","plaintext"]},
                     "completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"],"insertReplaceSupport":true,"labelDetailsSupport":true,"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}}},
                     "signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["markdown","plaintext"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"publishDiagnostics":{"versionSupport":true},"diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},
                     "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}},"resolveSupport":{"properties":["edit"]},"dataSupport":true,"disabledSupport":true},
-                    "rename":{"prepareSupport":false},"references":{},"formatting":{}}}
+                    "rename":{"prepareSupport":false},"references":{},"formatting":{},"inlayHint":{"dynamicRegistration":false}}}
         }), Pending::Initialize)?;
         let result = (|| {
             while !cancelled() {
@@ -395,6 +407,7 @@ impl ServerWorker {
                 }
                 runtime.expire(&self.events)?;
                 runtime.pull_due()?;
+                runtime.hints_due()?;
                 if runtime.observed_at.elapsed() >= Duration::from_millis(100) {
                     runtime.publish_activity(&self.activity);
                 }
@@ -837,6 +850,9 @@ impl Runtime {
     /// inter-file dependencies re-checks them too); a request for older text
     /// is dropped.
     fn schedule_pulls(&mut self, edited: DocumentKey) -> Result<(), String> {
+        if self.ready && self.capabilities.inlay_hints {
+            self.hint_pulls.insert(edited, Instant::now() + HINTS_AFTER_EDIT);
+        }
         if !self.ready || !self.capabilities.pull_diagnostics {
             return Ok(());
         }
@@ -857,6 +873,94 @@ impl Runtime {
         }
         Ok(())
     }
+    /// Ask for the inlay hints of the documents that are due (the whole
+    /// document each), after any completion on its way.
+    fn hints_due(&mut self) -> Result<(), String> {
+        if self.hint_pulls.is_empty() {
+            return Ok(());
+        }
+        let completing = self.requests.values().any(|r| {
+            matches!(r.kind, Pending::LanguageQuery { kind: QueryKind::Completion, .. })
+        });
+        if completing {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let due: Vec<DocumentKey> = self
+            .hint_pulls
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in due {
+            let asking = self
+                .requests
+                .values()
+                .any(|r| matches!(r.kind, Pending::InlayHints { key: k, .. } if k == key));
+            if asking {
+                continue;
+            }
+            self.hint_pulls.remove(&key);
+            let Some(doc) = self.documents.get(&key).filter(|doc| doc.opened) else {
+                continue;
+            };
+            let (uri, version) = (doc.update.uri.as_str().to_owned(), doc.version);
+            // To the text's very end (a line past it is an error to some).
+            let end = self.capabilities.encoding.position(&doc.update.text, doc.update.text.len())?;
+            self.request(
+                "textDocument/inlayHint",
+                json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":end}}),
+                Pending::InlayHints { key, version },
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Every open document's inlay hints asked for again soon (a server
+    /// answers none while it's loading).
+    fn refresh_hints(&mut self) {
+        if !self.ready || !self.capabilities.inlay_hints {
+            return;
+        }
+        let at = Instant::now() + HINTS_AFTER_EDIT;
+        let keys: Vec<DocumentKey> = self.documents.keys().copied().collect();
+        for key in keys {
+            self.hint_pulls.entry(key).or_insert(at);
+        }
+    }
+
+    /// The server's inlay hints for `key` as the editor draws them.
+    fn report_hints(&self, key: DocumentKey, raw: &[Value], events: &Events) -> Result<(), String> {
+        let Some(doc) = self.documents.get(&key) else {
+            return Ok(());
+        };
+        let text = &doc.update.text;
+        let mut hints = Vec::new();
+        for value in raw.iter().take(20000) {
+            let Ok(position) = serde_json::from_value(value["position"].clone()) else {
+                continue;
+            };
+            let Ok(byte) = self.capabilities.encoding.offset(text, position) else {
+                continue;
+            };
+            let label = match &value["label"] {
+                Value::String(label) => label.clone(),
+                Value::Array(parts) => parts
+                    .iter()
+                    .filter_map(|part| part["value"].as_str())
+                    .collect(),
+                _ => continue,
+            };
+            hints.push(crate::editor::InlayHint {
+                byte,
+                label,
+                parameter: value["kind"].as_u64() == Some(2),
+            });
+        }
+        let hints = crate::editor::InlayHints::new(text, doc.update.revision, hints);
+        Self::publish(events, Event::InlayHints { document: doc.update.key, hints: Arc::new(hints) })
+    }
+
     /// Ask for the problems of the documents that are due, one request each.
     fn pull_due(&mut self) -> Result<(), String> {
         if self.pulls.is_empty() {
@@ -1072,6 +1176,11 @@ impl Runtime {
                         self.activity.message(params);
                         Some(Value::Null)
                     }
+                    // The server knows more now (its project loaded).
+                    "workspace/inlayHint/refresh" => {
+                        self.refresh_hints();
+                        Some(Value::Null)
+                    }
                     // Edits the server makes itself (running a command).
                     // Applied by the app; answered as applied once handed on.
                     "workspace/applyEdit" => Some(
@@ -1088,9 +1197,14 @@ impl Runtime {
                 self.io.send(match result { Some(result) => json!({"jsonrpc":"2.0","id":id,"result":result}), None => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not supported"}}) })?;
             } else if method == "textDocument/publishDiagnostics" && self.ready {
                 self.diagnostics(&message["params"], events)?;
+                // Checked: what it infers is likely there now too.
+                self.refresh_hints();
             } else if method == "experimental/serverStatus" {
                 if let Err(error) = self.activity.project_status(&message["params"]) {
                     self.activity.log(MessageKind::Warning, &error);
+                }
+                if message["params"]["quiescent"] == true {
+                    self.refresh_hints();
                 }
             } else if method == "$/progress" {
                 if let Err(error) = self.activity.progress(&message["params"]) {
@@ -1183,6 +1297,24 @@ impl Runtime {
                     }
                     self.documents.insert(key, doc);
                     self.pulls.insert(key, Instant::now() + PULL_AFTER_EDIT);
+                    if self.capabilities.inlay_hints {
+                        self.hint_pulls.insert(key, Instant::now() + HINTS_AFTER_EDIT);
+                    }
+                }
+            }
+            Pending::InlayHints { key, version } => {
+                let current = self
+                    .documents
+                    .get(&key)
+                    .is_some_and(|doc| doc.version == version);
+                match result {
+                    Ok(Value::Array(items)) if current => self.report_hints(key, &items, events)?,
+                    Ok(_) => {}
+                    // Busy, or the text changed: asked again soon.
+                    Err(_) if current => {
+                        self.hint_pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
+                    }
+                    Err(_) => {}
                 }
             }
             Pending::PullDiagnostics { key, version } => {
@@ -1567,6 +1699,10 @@ impl Runtime {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
                     self.pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
                 }
+                Pending::InlayHints { key, .. } => {
+                    self.notify("$/cancelRequest", json!({"id":id}))?;
+                    self.hint_pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
+                }
                 Pending::Definition(origin) | Pending::LibrarySource { origin, .. } => {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
                     Self::publish(
@@ -1655,6 +1791,9 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
         encoding,
         pull_diagnostics: c
             .get("diagnosticProvider")
+            .is_some_and(|v| v == true || v.is_object()),
+        inlay_hints: c
+            .get("inlayHintProvider")
             .is_some_and(|v| v == true || v.is_object()),
         definition: c
             .get("definitionProvider")

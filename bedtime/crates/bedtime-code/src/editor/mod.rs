@@ -11,6 +11,8 @@ pub(crate) use saving::formatted;
 mod comments;
 mod completion;
 mod inline_hint;
+mod inlays;
+pub use inlays::{InlayHint, InlayHints};
 pub use inline_hint::{InlineHint, InlineHintEvent, next_word};
 pub mod diff;
 mod changes;
@@ -147,6 +149,8 @@ pub struct EditorSettings {
     pub minimap: bool,
     /// Doc comments drawn as formatted text.
     pub render_docs: bool,
+    /// The language server's inlay hints after their lines.
+    pub inlay_hints: bool,
     /// Spaces and tabs drawn (dots, arrows) everywhere, not only where
     /// they're selected.
     pub show_whitespace: bool,
@@ -175,6 +179,7 @@ impl Default for EditorSettings {
             rainbow_brackets: false,
             minimap: false,
             render_docs: false,
+            inlay_hints: false,
             show_whitespace: false,
             sticky_scroll: true,
             annotate: false,
@@ -315,6 +320,8 @@ pub struct EditorView {
     /// Text suggested at the caret, drawn as ghost text: set by whoever
     /// suggests it (`inline_hint`).
     pub inline_hint: Option<InlineHint>,
+    /// The language server's inlay hints, set by the host.
+    pub inlay_hints: Option<std::sync::Arc<InlayHints>>,
     /// What's become of hints, for `take_inline_events`.
     inline_events: Vec<InlineHintEvent>,
 }
@@ -2586,6 +2593,39 @@ impl EditorView {
                                     .galley(at, galley, style.text);
                                 for mesh in fades.drain(..) {
                                     painter.with_clip_rect(area.intersect(clip)).add(mesh);
+                                }
+                            }
+                        }
+                        // Inlay hints: chips after their lines' text.
+                        if self.settings.inlay_hints
+                            && geometry.diff.is_none()
+                            && geometry.rows() > 0
+                            && let Some(hints) = self.inlay_hints.clone()
+                        {
+                            let font = egui::FontId::new(metrics.font.size * 0.86, metrics.font.family.clone());
+                            let ink = ui.visuals().weak_text_color();
+                            let fill = ui.visuals().text_color().gamma_multiply(0.07);
+                            for row in first..=last.min(geometry.rows() - 1) {
+                                let segment = geometry.segment(row);
+                                let range = display.line_range(segment.line);
+                                if segment.bytes.end != range.end {
+                                    continue;
+                                }
+                                let line_text = display.range_text(range.clone());
+                                let Some(chips) = hints.chips(&line_text) else {
+                                    continue;
+                                };
+                                let column = geometry.column_for(range.end, true);
+                                let mut x = origin.x + 8.0 + (column as f32 + 2.0) * metrics.cell;
+                                let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
+                                for chip in chips {
+                                    let galley = painter.layout_no_wrap(chip.clone(), font.clone(), ink);
+                                    let size = galley.size();
+                                    let at = egui::pos2(x + 5.0, y + (metrics.height - size.y) / 2.0);
+                                    let back = egui::Rect::from_min_size(at, size).expand2(egui::vec2(5.0, 1.0));
+                                    painter.rect_filled(back, 4.0, fill);
+                                    painter.galley(at, galley, ink);
+                                    x += size.x + 16.0;
                                 }
                             }
                         }

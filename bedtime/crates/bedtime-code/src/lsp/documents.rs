@@ -35,6 +35,8 @@ pub struct DocumentServer {
     revision: Option<u64>,
     /// The latest diagnostics, drawn while the text is at their revision.
     pub diagnostics: Option<Arc<Diagnostics>>,
+    /// The latest inlay hints.
+    pub inlay_hints: Option<Arc<crate::editor::InlayHints>>,
     /// The latest problem with this document's connection.
     pub error: Option<String>,
 }
@@ -561,6 +563,11 @@ fn take_answers(world: &mut World) -> bool {
                         connection.error = None;
                     }
                 }
+                super::Event::InlayHints { document, hints } => {
+                    if let Some(mut connection) = connection_mut(world, document, entity) {
+                        connection.inlay_hints = Some(hints);
+                    }
+                }
                 super::Event::DocumentError { document, message } => {
                     if let Some(mut connection) = connection_mut(world, document, entity) {
                         connection.error = Some(message);
@@ -793,6 +800,7 @@ fn connect_and_sync(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'stati
                 server,
                 revision: None,
                 diagnostics: None,
+                inlay_hints: None,
                 error: None,
             });
         }

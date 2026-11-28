@@ -167,6 +167,10 @@ pub enum Event {
         document: DocumentKey,
         message: String,
     },
+    InlayHints {
+        document: DocumentKey,
+        hints: Arc<crate::editor::InlayHints>,
+    },
     Answer {
         origin: RequestOrigin,
         kind: AskKind,
