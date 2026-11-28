@@ -91,6 +91,13 @@ bedtime_workbench::settings! {
             ui: slider(0.0..=200.0).decimals(0),
             apply: |world, column| world.resource_mut::<EditorDefaults>().right_margin = bedtime_workbench::settings::limit(*column, 0.0..=200.0, 120.0).round() as usize,
         }
+        pub RainbowBrackets: bool {
+            default: false,
+            key: "editor.rainbow_brackets",
+            label: "Rainbow brackets",
+            description: "Colour each pair of brackets by how deeply it's nested",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().rainbow_brackets = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -122,6 +129,7 @@ pub struct EditorDefaults {
     pub inline_blame: bool,
     /// The right margin's column; 0 for none.
     pub right_margin: usize,
+    pub rainbow_brackets: bool,
 }
 
 impl Default for EditorDefaults {
@@ -138,6 +146,7 @@ impl Default for EditorDefaults {
             change_marks: true,
             inline_blame: true,
             right_margin: 120,
+            rainbow_brackets: false,
         }
     }
 }
@@ -183,6 +192,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<ChangeMarks>()
                 .register_setting::<InlineBlame>()
                 .register_setting::<RightMargin>()
+                .register_setting::<RainbowBrackets>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -643,6 +653,7 @@ fn draw(
     editor.view.settings.change_marks = defaults.change_marks;
     editor.view.settings.inline_blame = defaults.inline_blame;
     editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
+    editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     let file = (defaults.change_marks || defaults.inline_blame)
         .then(|| world.bedtime().document_file(document))
         .flatten();

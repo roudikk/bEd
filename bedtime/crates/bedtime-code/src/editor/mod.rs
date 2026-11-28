@@ -15,6 +15,7 @@ pub use inline_hint::{InlineHint, InlineHintEvent, next_word};
 pub mod diff;
 mod changes;
 mod transform;
+mod rainbow;
 pub use changes::{Baseline, BlameCommit, FileBlame, LineBaselines};
 mod lines;
 mod pairs;
@@ -56,7 +57,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, RightMargin, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, RainbowBrackets, RightMargin, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -131,6 +132,8 @@ pub struct EditorSettings {
     pub inline_blame: bool,
     /// A guide line at this column (IntelliJ's right margin).
     pub right_margin: Option<usize>,
+    /// Brackets coloured by how deeply they're nested.
+    pub rainbow_brackets: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -146,6 +149,7 @@ impl Default for EditorSettings {
             change_marks: true,
             inline_blame: true,
             right_margin: None,
+            rainbow_brackets: false,
         }
     }
 }
@@ -192,6 +196,8 @@ pub struct EditorView {
     /// The caret's line and since when it's been there: its blame shows
     /// once it rests.
     blame_rest: Option<(usize, f64)>,
+    /// The brackets' colours, with rainbow brackets on.
+    rainbow: rainbow::Rainbow,
     /// Where to scroll to when next drawn (`restore_scroll`).
     pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
@@ -970,6 +976,13 @@ impl EditorView {
             .unwrap_or(ui.visuals().selection.bg_fill);
         let caret_line = snapshot.text.line_of(self.selection.head.min(snapshot.text.len()));
         let blame = self.inline_blame(ui, caret_line, snapshot.revision, now);
+        let bracket_inks = if self.settings.rainbow_brackets && self.composition.is_none() {
+            self.rainbow
+                .update(&snapshot.text, snapshot.revision, self.syntax_highlights.as_deref());
+            self.rainbow.inks.clone()
+        } else {
+            std::sync::Arc::default()
+        };
         let mut blame_rect = None;
         let (gutter, scroll) = ui
             .horizontal_top(|ui| {
@@ -1741,6 +1754,7 @@ impl EditorView {
                                     changes,
                                     &self.syntax_palette,
                                     &faded,
+                                    &bracket_inks,
                                 );
                             }
                             laid_out_bytes += line.source_bytes;

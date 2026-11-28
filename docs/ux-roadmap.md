@@ -22,7 +22,7 @@ default; `[x]` is done.
 6. [ ] **Code lens** (S, off): usages counts, run/debug above declarations.
 7. [ ] **Render whitespace** (S, selection): dots and arrows, everywhere /
    selection / trailing / off.
-8. [ ] **Rainbow brackets** (S, off).
+8. [x] **Rainbow brackets** (S, off).
 9. [ ] **Clickable links**: URLs and file paths in code open on Ctrl+click,
    underlined on hover.
 10. [ ] **Wrapped-line marks** (S, on): a glyph in the gutter on continued
@@ -31,9 +31,9 @@ default; `[x]` is done.
     Title / Toggle case (Ctrl+Shift+U), camelCase / snake_case / kebab-case,
     Transpose, Duplicate selection, Join Lines exists.
 12. [ ] **Column (box) selection**: Alt+drag and Alt+Shift+arrows.
-13. [ ] **Surround with** brackets/quotes when typing one over a selection
+13. [x] **Surround with** brackets/quotes when typing one over a selection
     (S, on).
-14. [ ] **Smart Home** (S, on): Home goes to the first non-blank, again to
+14. [x] **Smart Home** (S, on): Home goes to the first non-blank, again to
     column 0.
 15. [ ] **Hard wrap / rewrap** (Ctrl+Shift+Q style "Fill Paragraph") for
     comments and Markdown at the right margin.

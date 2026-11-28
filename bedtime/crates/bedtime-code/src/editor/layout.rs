@@ -381,6 +381,8 @@ pub enum Marked {
     Unused,
     /// Struck through: the `Deprecated` tag.
     Deprecated,
+    /// In this colour (a rainbow bracket).
+    Ink(egui::Color32),
 }
 
 impl VisibleLine {
@@ -392,15 +394,24 @@ impl VisibleLine {
         changes: &[crate::editor::TextDelta],
         palette: &crate::editor::syntax::SyntaxPalette,
         marked: &[(std::ops::Range<usize>, Marked)],
+        brackets: &[(usize, egui::Color32)],
     ) {
         let spans =
             crate::editor::syntax::mapped_highlights(observation, changes, self.start..self.end);
         if spans.is_empty() {
             return;
         }
-        let marked: Vec<&(std::ops::Range<usize>, Marked)> = marked
+        let first = brackets.partition_point(|(at, _)| *at < self.start);
+        let marked: Vec<(std::ops::Range<usize>, Marked)> = marked
             .iter()
             .filter(|(range, _)| range.start < self.end && range.end > self.start)
+            .cloned()
+            .chain(
+                brackets[first..]
+                    .iter()
+                    .take_while(|(at, _)| *at < self.end)
+                    .map(|&(at, ink)| (at..at + 1, Marked::Ink(ink))),
+            )
             .collect();
         let mut job = (*self.galley.job).clone();
         let offsets: Vec<usize> = job
@@ -490,6 +501,7 @@ impl VisibleLine {
                                     palette.deprecated.unwrap_or(part.format.color),
                                 );
                             }
+                            Marked::Ink(ink) => part.format.color = ink,
                         }
                     }
                     sections.push(part);
