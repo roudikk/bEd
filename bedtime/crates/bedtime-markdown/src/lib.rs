@@ -181,9 +181,38 @@ fn draw_aside(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, edi
     let fill = ui.visuals().extreme_bg_color;
     let rect = ui.available_rect_before_wrap();
     ui.painter().rect_filled(rect, 0.0, fill);
+    // The two scroll together: whichever is scrolled leads.
+    let now = ui.input(|i| i.time);
+    let editor_top = world.get::<EditorPanel>(editor).and_then(|e| e.view.top_byte);
+    let scrolling_here = ui.rect_contains_pointer(rect)
+        && ui.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.primary_down());
+    if !scrolling_here
+        && let Some(mut state) = world.get_mut::<PreviewState>(editor)
+        && state.editor_top != editor_top
+    {
+        state.editor_top = editor_top;
+        if now >= state.quiet_until
+            && let (Some(shown), Some(top)) = (&mut state.shown, editor_top)
+        {
+            shown.view.sync_to = Some(top);
+        }
+    }
     egui::Frame::NONE
         .inner_margin(egui::Margin { left: 12, right: 8, top: 4, bottom: 4 })
         .show(ui, |ui| draw_preview(ui, world, context, editor));
+    if scrolling_here {
+        let top = world
+            .get::<PreviewState>(editor)
+            .and_then(|state| state.shown.as_ref()?.view.top_byte);
+        if let Some(top) = top
+            && Some(top) != editor_top
+        {
+            bedtime_code::scroll_line_to_top(world, editor, top);
+            if let Some(mut state) = world.get_mut::<PreviewState>(editor) {
+                state.quiet_until = now + 0.4;
+            }
+        }
+    }
 }
 
 /// How long a new revision waits for its code's colours.
@@ -204,6 +233,10 @@ struct PreviewState {
     waiting_since: Option<f64>,
     /// A heading to scroll to, by anchor.
     scroll_to: Option<String>,
+    /// Beside an editor: the editor's top as last followed, and until when
+    /// the editor's moves are its following the preview (not to follow back).
+    editor_top: Option<usize>,
+    quiet_until: f64,
 }
 
 struct Shown {

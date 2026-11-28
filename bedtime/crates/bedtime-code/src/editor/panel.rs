@@ -742,6 +742,39 @@ pub fn caret_position(world: &World, panel: Entity) -> Option<(usize, usize, usi
     Some((line, column, text.line_count()))
 }
 
+/// Scroll `panel`'s editor so the line with `byte` is at the top, the caret
+/// and folds left as they are (its Markdown preview was scrolled).
+pub fn scroll_line_to_top(world: &mut World, panel: Entity, byte: usize) -> bool {
+    let Some(document) = world.get::<DocumentReference>(panel).map(|r| r.document()) else {
+        return false;
+    };
+    let workbench = world.bedtime();
+    let Some(snapshot) = workbench
+        .cast_document::<TextBuffer>(document)
+        .and_then(|handle| {
+            Ok(TextSnapshot {
+                text: workbench.read_document(handle)?.clone(),
+                revision: workbench.inspect_document(document)?.revision,
+            })
+        })
+        .ok()
+    else {
+        return false;
+    };
+    let text = &snapshot.text;
+    let at = text.line_start(text.line_of(byte.min(text.len())));
+    let navigation = Navigation {
+        revision: snapshot.revision,
+        range: at..at,
+        selection: None,
+        reveal: Scroll::Top,
+        focus: false,
+    };
+    world
+        .get_mut::<EditorPanel>(panel)
+        .is_some_and(|mut editor| editor.view.request_navigation(&snapshot, navigation).is_ok())
+}
+
 /// Put `panel`'s caret at `line` (from 0) and `column` (characters), or
 /// without one at the line's first non-blank, centred in view.
 pub fn go_to_position(world: &mut World, panel: Entity, line: usize, column: Option<usize>) -> bool {

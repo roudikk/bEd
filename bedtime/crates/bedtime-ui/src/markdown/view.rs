@@ -39,6 +39,13 @@ pub struct MarkdownView {
     pub style: MarkdownStyle,
     /// A heading to scroll to, by anchor, when next drawn.
     pub scroll_to: Option<String>,
+    /// A place in the source to bring to the top when next drawn (a
+    /// preview following its editor).
+    pub sync_to: Option<usize>,
+    /// The place in the source at the top, as last drawn.
+    pub top_byte: Option<usize>,
+    /// Each top-level block's top in the scrolled content, as last drawn.
+    tops: Vec<f32>,
     #[cfg(feature = "syntax")]
     analysis: Option<Analysis>,
 }
@@ -65,6 +72,7 @@ impl MarkdownView {
                 link: None,
                 image: None,
             }])],
+            starts: Vec::new(),
         })
     }
 
@@ -156,8 +164,18 @@ impl MarkdownView {
         let mut draw = Draw::new(ui, theme, rounding, &mut clicked, self.scroll_to.take());
         draw.base = self.base.clone();
         draw.images = self.images;
+        // Where the source place asked for is, from the last drawing.
+        let starts = &self.markdown.starts;
+        draw.scroll_y = self
+            .sync_to
+            .take()
+            .and_then(|byte| y_of(starts, &self.tops, byte));
         match self.style {
-            MarkdownStyle::Document => draw.document(ui, &self.markdown),
+            MarkdownStyle::Document => {
+                draw.document(ui, &self.markdown);
+                self.tops = std::mem::take(&mut draw.tops);
+                self.top_byte = byte_at(starts, &self.tops, draw.offset);
+            }
             MarkdownStyle::Compact => {
                 draw.compact = true;
                 let size = draw.body.size;
@@ -217,6 +235,9 @@ impl From<Markdown> for MarkdownView {
             images: false,
             style: MarkdownStyle::Document,
             scroll_to: None,
+            sync_to: None,
+            top_byte: None,
+            tops: Vec::new(),
             #[cfg(feature = "syntax")]
             analysis: None,
         }
@@ -302,6 +323,41 @@ struct Draw<'a> {
     images: bool,
     /// The compact style: tighter, smaller headings, no rules under them.
     compact: bool,
+    /// Scroll the document there (from its top).
+    scroll_y: Option<f32>,
+    /// The top-level blocks' tops, and how far it's scrolled, once drawn.
+    tops: Vec<f32>,
+    offset: f32,
+}
+
+/// Where source byte `byte` is drawn, between its block's top and the next.
+fn y_of(starts: &[usize], tops: &[f32], byte: usize) -> Option<f32> {
+    if starts.is_empty() || starts.len() != tops.len() {
+        return None;
+    }
+    let index = starts.partition_point(|start| *start <= byte).saturating_sub(1);
+    let (start, top) = (starts[index], tops[index]);
+    Some(match (starts.get(index + 1), tops.get(index + 1)) {
+        (Some(next), Some(next_top)) if *next > start && byte >= start => {
+            top + (next_top - top) * ((byte - start) as f32 / (*next - start) as f32).min(1.0)
+        }
+        _ => top,
+    })
+}
+
+/// The source byte drawn at `y`, the inverse of `y_of`.
+fn byte_at(starts: &[usize], tops: &[f32], y: f32) -> Option<usize> {
+    if starts.is_empty() || starts.len() != tops.len() {
+        return None;
+    }
+    let index = tops.partition_point(|top| *top <= y).saturating_sub(1);
+    let (start, top) = (starts[index], tops[index]);
+    Some(match (starts.get(index + 1), tops.get(index + 1)) {
+        (Some(next), Some(next_top)) if *next_top > top && y >= top => {
+            start + ((*next - start) as f32 * ((y - top) / (next_top - top)).min(1.0)) as usize
+        }
+        _ => start,
+    })
 }
 
 
@@ -360,15 +416,20 @@ impl<'a> Draw<'a> {
             base: None,
             images: false,
             compact: false,
+            scroll_y: None,
+            tops: Vec::new(),
+            offset: 0.0,
         }
     }
 
     fn document(&mut self, ui: &mut egui::Ui, markdown: &Markdown) {
         let size = self.body.size;
-        egui::ScrollArea::vertical()
-            .id_salt("markdown")
-            .auto_shrink(false)
-            .show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().id_salt("markdown").auto_shrink(false);
+        if let Some(y) = self.scroll_y.take() {
+            area = area.vertical_scroll_offset(y.max(0.0));
+        }
+        let output = area.show(ui, |ui| {
+                let origin = ui.cursor().min.y;
                 // A readable measure, centred in wide panels.
                 let width = ui.available_width();
                 let measure = (size * 52.0).min(width - size * 3.0).max(size * 8.0);
@@ -380,10 +441,14 @@ impl<'a> Draw<'a> {
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(size * 0.4, size * 0.75);
-                    self.blocks(ui, &markdown.blocks);
+                    for block in &markdown.blocks {
+                        self.tops.push(ui.cursor().min.y - origin);
+                        self.block(ui, block);
+                    }
                 });
                 ui.add_space(size * 3.0);
             });
+        self.offset = output.state.offset.y;
     }
 
     fn blocks(&mut self, ui: &mut egui::Ui, blocks: &[Block]) {

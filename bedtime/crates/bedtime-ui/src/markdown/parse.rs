@@ -11,6 +11,9 @@ use std::{collections::HashMap, ops::Range};
 #[derive(Debug, Default, PartialEq)]
 pub struct Markdown {
     pub blocks: Vec<Block>,
+    /// Where each of `blocks` starts in the source (empty when they can't
+    /// be told apart), for scrolling a preview with its source.
+    pub starts: Vec<usize>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -432,8 +435,29 @@ pub fn parse(text: &str) -> Markdown {
     }
     // An unclosed container (there shouldn't be one) keeps its text.
     builder.flush();
+    // Where the top-level blocks start: each event that opens one outside
+    // any other (a rule stands alone).
+    let mut starts = Vec::new();
+    let mut depth = 0usize;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    starts.push(range.start);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::Rule if depth == 0 => starts.push(range.start),
+            _ => {}
+        }
+    }
+    if starts.len() != builder.root.len() {
+        starts.clear();
+    }
     Markdown {
         blocks: builder.root,
+        starts,
     }
 }
 

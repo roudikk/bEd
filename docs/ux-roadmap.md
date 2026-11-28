@@ -36,7 +36,7 @@ These came from you during the work; they're done when ticked.
   panel; that panel opens at the right, not over the editor.
 - [ ] **Run with Coverage** (Kotlin via Kover; Rust via llvm-cov where
   installed): a Test Coverage panel and coloured gutter, as IntelliJ's.
-- [ ] **Markdown preview scrolls with the editor**, both ways.
+- [x] **Markdown preview scrolls with the editor**, both ways.
 - [x] **Optimize Imports** (Ctrl+Alt+O): unused imports go, the rest
   sorted as IntelliJ does, never folded into `*` (Kotlin, Java; others by
   their server).

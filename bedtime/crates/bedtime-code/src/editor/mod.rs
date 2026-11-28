@@ -64,7 +64,7 @@ pub use panel::{
 };
 pub use panel::{
     ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
-    SymbolClicked, caret_position, draw_editor, editor_id, go_to_position, navigate_change,
+    SymbolClicked, caret_position, draw_editor, editor_id, go_to_position, navigate_change, scroll_line_to_top,
     navigate_problem,
 };
 use std::ops::Range;
@@ -107,6 +107,8 @@ pub enum Scroll {
     #[default]
     Minimal,
     Center,
+    /// Its line at the top (a preview's scroll followed), folds kept.
+    Top,
 }
 #[derive(Clone, Debug)]
 pub struct Navigation {
@@ -211,6 +213,8 @@ pub struct EditorView {
     pub debug: crate::debugging::LineState,
     /// Bookmarked lines (sorted), set by the host: a ribbon by each number.
     pub bookmarks: Vec<usize>,
+    /// Where the line at the top of the view starts, as last drawn.
+    pub top_byte: Option<usize>,
     /// The project's interfaces: types with these names are coloured as
     /// `type.interface`.
     pub interfaces: std::sync::Arc<std::collections::HashSet<String>>,
@@ -906,8 +910,10 @@ impl EditorView {
                     "Navigation became stale before presentation".into(),
                 ));
             }
-            self.folding.reveal(&snapshot.text, &nav.range);
-            self.landed = Some((nav.range.clone(), nav.reveal, now));
+            if nav.reveal != Scroll::Top {
+                self.folding.reveal(&snapshot.text, &nav.range);
+                self.landed = Some((nav.range.clone(), nav.reveal, now));
+            }
             if let Some(selection) = nav.selection {
                 self.clear_others();
                 self.selection = selection;
@@ -2365,6 +2371,12 @@ impl EditorView {
                                 }
                             }
                         }
+                        if geometry.diff.is_none() && geometry.rows() > 0 {
+                            let row = geometry
+                                .row_at(viewport.top() / metrics.height)
+                                .min(geometry.rows() - 1);
+                            self.top_byte = Some(display.line_start(geometry.segment(row).line));
+                        }
                         // Sticky scroll: the declarations the view's top is
                         // inside (a class, its function), pinned over it, as
                         // IntelliJ, VS Code and Zed pin them.
@@ -2510,10 +2522,10 @@ impl EditorView {
                             }
                             ui.scroll_to_rect_animation(
                                 target,
-                                if *alignment == Scroll::Center {
-                                    Some(egui::Align::Center)
-                                } else {
-                                    None
+                                match alignment {
+                                    Scroll::Center => Some(egui::Align::Center),
+                                    Scroll::Top => Some(egui::Align::Min),
+                                    Scroll::Minimal => None,
                                 },
                                 animation,
                             );

@@ -30,7 +30,7 @@ pub use editor::{
 pub use editor::{
     ASIDE_SWITCH_WIDTH, AsideMode, Baseline, BlameCommit, EditorAside, FileBlame, LineBaselines,
     ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
-    SymbolClicked, draw_editor, navigate_change,
+    SymbolClicked, draw_editor, navigate_change, scroll_line_to_top,
 };
 pub use goto::{GoToLine, RecentFiles, Switcher};
 pub use structure::{GoToSymbol, StructurePanel};
