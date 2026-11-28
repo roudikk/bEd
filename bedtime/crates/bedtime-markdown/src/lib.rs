@@ -5,13 +5,14 @@
 //! and `#anchors` scroll to their heading. Images beside the file show in
 //! place, at their own size or the text's width.
 //!
-//! It isn't the default for Markdown files (the editor is): it's in "Open
-//! With", and an editor's `other_viewer`.
+//! It isn't the default for Markdown files (the editor is): a Markdown
+//! editor shows it beside its text (Code, Split and Preview at the top
+//! right, as IntelliJ's), and it's in "Open With" on its own.
 //!
 //! Parsing and drawing are `bedtime_ui::markdown` (`MarkdownView`); this
 //! crate shows a document's text with it and follows its links.
 use bedtime_code::{
-    EditorPanel,
+    AsideMode, EditorAside, EditorPanel,
     syntax::{AnalysisStatus, DocumentSyntax, SyntaxViewer},
 };
 use bedtime_document::TextBuffer;
@@ -48,8 +49,92 @@ impl Plugin for MarkdownPlugin {
             .register_viewer::<TextBuffer, MarkdownPanel>("Markdown Preview")
             .formats([MARKDOWN])
             // The editor stays the default; an app can say otherwise.
-            .set_default_viewer::<EditorPanel>(MARKDOWN);
+            .set_default_viewer::<EditorPanel>(MARKDOWN)
+            .init_resource::<MarkdownDefaults>()
+            .add_systems(Update, attach_previews);
+        #[cfg(feature = "persistence")]
+        {
+            use bedtime_workbench::settings::SettingsAppExt;
+            app.register_setting::<PreviewBeside>();
+        }
     }
+}
+
+#[cfg(feature = "persistence")]
+bedtime_workbench::settings! {
+    "Markdown" {
+        /// The preview beside a Markdown file's text, in its editor.
+        pub PreviewBeside: bool {
+            default: true,
+            key: "markdown.preview_beside",
+            label: "Preview beside the text",
+            description: "Markdown files open with their preview beside the text (Code, Split and Preview switch it)",
+            apply: |world, on| world.resource_mut::<MarkdownDefaults>().preview_beside = *on,
+        }
+    }
+}
+
+/// How Markdown editors start out (`PreviewBeside`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct MarkdownDefaults {
+    pub preview_beside: bool,
+}
+
+impl Default for MarkdownDefaults {
+    fn default() -> Self {
+        Self {
+            preview_beside: true,
+        }
+    }
+}
+
+/// Whether `file` is Markdown, by its extension.
+fn is_markdown(file: &std::path::Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["md", "markdown", "mdown", "mkd", "mkdn"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Markdown editors get their preview beside them, once each: Split, or
+/// with the preview off by default Code (the switch brings it).
+fn attach_previews(world: &mut World) {
+    let editors: Vec<(Entity, bedtime_workbench::DocumentId)> = world
+        .query_filtered::<(Entity, &DocumentReference), (With<EditorPanel>, Without<EditorAside>)>()
+        .iter(world)
+        .map(|(entity, document)| (entity, document.document()))
+        .collect();
+    if editors.is_empty() {
+        return;
+    }
+    let beside = world
+        .get_resource::<MarkdownDefaults>()
+        .is_none_or(|defaults| defaults.preview_beside);
+    for (editor, document) in editors {
+        let Some(file) = world.bedtime().document_file(document) else {
+            continue;
+        };
+        if !is_markdown(&file) {
+            continue;
+        }
+        let mut aside = EditorAside::new("Preview", draw_aside);
+        aside.mode = if beside { AsideMode::Split } else { AsideMode::Code };
+        world
+            .entity_mut(editor)
+            .insert((aside, PreviewState::default(), SyntaxViewer::default()));
+    }
+}
+
+/// A Markdown editor's preview, beside its text.
+fn draw_aside(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, editor: Entity) {
+    if world.get::<PreviewState>(editor).is_none() {
+        world.entity_mut(editor).insert(PreviewState::default());
+    }
+    let fill = ui.visuals().extreme_bg_color;
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(rect, 0.0, fill);
+    egui::Frame::NONE
+        .inner_margin(egui::Margin { left: 12, right: 8, top: 4, bottom: 4 })
+        .show(ui, |ui| draw_preview(ui, world, context, editor));
 }
 
 /// How long a new revision waits for its code's colours.
@@ -59,14 +144,12 @@ const WAIT_FOR_COLOURS: f64 = 0.3;
 #[derive(Reflect, Default)]
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "persistence", reflect(Persist))]
-#[require(SyntaxViewer)]
-pub struct MarkdownPanel {
-    #[reflect(ignore)]
-    state: State,
-}
+#[require(SyntaxViewer, PreviewState)]
+pub struct MarkdownPanel {}
 
-#[derive(Default)]
-struct State {
+/// What a preview shows (on its panel, or on the editor it's beside).
+#[derive(Component, Default)]
+struct PreviewState {
     shown: Option<Shown>,
     /// When the document changed past `shown`.
     waiting_since: Option<f64>,
@@ -84,6 +167,14 @@ impl Panel for MarkdownPanel {
     const LABEL: &'static str = "Markdown Preview";
 
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
+        draw_preview(ui, world, context, panel);
+    }
+}
+
+/// The rendered document of `panel` (a preview panel, or an editor the
+/// preview is beside).
+fn draw_preview(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
+    {
         let Some(document) = viewer_document::<TextBuffer>(ui, world, panel) else {
             return;
         };
@@ -109,10 +200,10 @@ impl Panel for MarkdownPanel {
             .bedtime()
             .holder_file(panel)
             .and_then(|file| file.parent().map(PathBuf::from));
-        let Some(mut preview) = world.get_mut::<MarkdownPanel>(panel) else {
+        let Some(mut state) = world.get_mut::<PreviewState>(panel) else {
             return;
         };
-        let state = &mut preview.state;
+        let state = &mut *state;
         let stale = state
             .shown
             .as_ref()
@@ -165,8 +256,8 @@ impl Panel for MarkdownPanel {
 /// Open a clicked link: an anchor here, a web page outside, a file in the app.
 fn follow(world: &mut World, panel: Entity, link: &str) {
     if let Some(anchor) = link.strip_prefix('#') {
-        if let Some(mut preview) = world.get_mut::<MarkdownPanel>(panel) {
-            preview.state.scroll_to = Some(anchor.to_lowercase());
+        if let Some(mut state) = world.get_mut::<PreviewState>(panel) {
+            state.scroll_to = Some(anchor.to_lowercase());
         }
         return;
     }

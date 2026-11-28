@@ -130,7 +130,7 @@ default; `[x]` is done.
 
 ## Markdown
 
-62. [ ] **Preview beside the editor** (S, Split) with Code / Split / Preview,
+62. [x] **Preview beside the editor** (S, Split) with Code / Split / Preview,
     following edits and scroll.
 63. [ ] **Edit rendered Markdown** (VS Code 1.145): click into the preview to
     edit text, source updated.
