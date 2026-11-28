@@ -185,5 +185,5 @@ These came from you during the work; they're done when ticked.
 82. [x] **Problems panel**: all diagnostics of the project, grouped by file,
     filters by severity.
 83. [ ] **TODO panel** exists: add filters and patterns (S).
-84. [ ] **Power save mode** (no background analysis) toggle.
+84. [x] **Power save mode** (no background analysis) toggle.
 85. [ ] **Tip of the day / What's new** page after updates (S, on).

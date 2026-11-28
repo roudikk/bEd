@@ -198,6 +198,7 @@ impl Plugin for StandardMenusPlugin {
             .add_menu_item::<ToggleMaximizePanel>(StandardMenu::View, "panels")
             .add_menu_item::<crate::panel_actions::ToggleZenMode>(StandardMenu::View, "panels")
             .add_menu_item::<crate::notifications_ui::ShowNotifications>(StandardMenu::View, "panels")
+            .add_menu_item::<crate::panel_actions::TogglePowerSave>(StandardMenu::View, "panels")
             .add_menu_item::<ZoomIn>(StandardMenu::View, "zoom")
             .add_menu_item::<ZoomOut>(StandardMenu::View, "zoom")
             .add_menu_item::<ResetZoom>(StandardMenu::View, "zoom");

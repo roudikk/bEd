@@ -119,7 +119,11 @@ pub(super) fn update(world: &mut World) {
         .filter(|file| !reader.read.contains(*file))
         .cloned()
         .collect();
-    let due = reader.checked.is_none_or(|at| at.elapsed() >= CHECK);
+    // Power Save Mode: HEAD isn't polled (new files are still read).
+    let saving = world
+        .get_resource::<bedtime_workbench::PowerSaveMode>()
+        .is_some_and(|mode| mode.0);
+    let due = !saving && reader.checked.is_none_or(|at| at.elapsed() >= CHECK);
     if reader.task.is_none() && !wanted.is_empty() && (due || !new.is_empty()) {
         reader.checked = Some(Instant::now());
         let head = reader.head.clone();

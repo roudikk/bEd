@@ -127,6 +127,29 @@ impl Action for ToggleMaximizePanel {
     )];
 }
 
+/// IntelliJ's Power Save Mode: what runs by itself waits to be asked
+/// (completion opens on Ctrl+Space, Git isn't polled, no inline blame).
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PowerSaveMode(pub bool);
+
+pub struct TogglePowerSave;
+impl Action for TogglePowerSave {
+    const KEY: &'static str = "view.power_save";
+    const LABEL: &'static str = "Power Save Mode";
+}
+
+fn toggle_power_save(world: &mut World, _: ActionInvocation) -> ActionResult {
+    let mut mode = world.get_resource_or_init::<PowerSaveMode>();
+    mode.0 = !mode.0;
+    let on = mode.0;
+    world.bedtime_mut().notify(Notification::info(if on {
+        "Power Save Mode: on. Completion opens on Ctrl+Space; Git and blame wait to be asked"
+    } else {
+        "Power Save Mode: off"
+    }));
+    Ok(())
+}
+
 /// Zen mode (VS Code's, IntelliJ's Distraction Free): the focused panel
 /// alone, the window full screen; again, everything as it was.
 pub struct ToggleZenMode;
@@ -182,6 +205,8 @@ fn toggle_zen(world: &mut World, _: ActionInvocation) -> ActionResult {
 }
 
 pub(crate) fn install(app: &mut App) {
+    app.init_resource::<PowerSaveMode>()
+        .add_action_handler::<TogglePowerSave>(Handler::new(toggle_power_save));
     app.add_action_handler::<ToggleZenMode>(
         Handler::new(toggle_zen)
             .available_when(|world, _| world.bedtime().layouts().active().is_some()),

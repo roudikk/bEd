@@ -882,7 +882,10 @@ fn draw(
     editor.view.settings.auto_close = defaults.auto_close;
     editor.view.settings.highlight_occurrences = defaults.highlight_occurrences;
     editor.view.settings.change_marks = defaults.change_marks;
-    editor.view.settings.inline_blame = defaults.inline_blame;
+    let saving = world
+        .get_resource::<bedtime_workbench::PowerSaveMode>()
+        .is_some_and(|mode| mode.0);
+    editor.view.settings.inline_blame = defaults.inline_blame && !saving;
     editor.view.settings.right_margin = (defaults.right_margin > 0).then_some(defaults.right_margin);
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.show_whitespace = defaults.show_whitespace;

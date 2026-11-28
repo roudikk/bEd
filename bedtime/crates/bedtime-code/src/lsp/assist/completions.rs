@@ -490,7 +490,11 @@ pub(super) fn update(
     let trigger = typed.and_then(|typed| triggers.iter().find(|t| typed.ends_with(t.as_str())));
     let typed_word = typed.is_some_and(|t| !t.is_empty() && t.chars().all(is_word));
     let requested = output.completion_requested;
-    if requested || (state.completion.is_none() && (trigger.is_some() || typed_word)) {
+    // Power Save Mode: only when asked.
+    let saving = world
+        .get_resource::<bedtime_workbench::PowerSaveMode>()
+        .is_some_and(|mode| mode.0);
+    if requested || (!saving && state.completion.is_none() && (trigger.is_some() || typed_word)) {
         let anchor = if trigger.is_some() && !requested {
             caret
         } else {

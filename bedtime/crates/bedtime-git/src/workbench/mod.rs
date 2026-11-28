@@ -986,7 +986,10 @@ fn update(world: &mut World) {
                     let due = changes.should_refresh(session.seen_changes, Some(session.last_scan), interval);
                     (changes.count(), due)
                 });
-            let due = changes.map_or(session.last_scan.elapsed() >= interval, |(_, due)| due);
+            let due = changes.map_or(session.last_scan.elapsed() >= interval, |(_, due)| due)
+                && !world
+                    .get_resource::<bedtime_workbench::PowerSaveMode>()
+                    .is_some_and(|mode| mode.0);
             if session.pending.is_none()
                 && session.scan.is_none()
                 && (session.refresh || (has_panels && due))
