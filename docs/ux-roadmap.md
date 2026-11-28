@@ -110,7 +110,7 @@ These came from you during the work; they're done when ticked.
     IntelliJ and VS Code do.
 43. [ ] **Drag and drop to move** files and folders (with confirmation), and
     copy with Ctrl held.
-44. [ ] **New from template**: Kotlin class/interface/object, Rust module,
+44. [x] **New from template**: Kotlin class/interface/object, Rust module,
     Markdown, with the package filled in.
 45. [x] **Copy Path/Reference** submenu: absolute, relative, file name,
     `path:line`.
