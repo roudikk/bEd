@@ -190,6 +190,8 @@ pub const VSCODE: &Keymap = &[
         "code.format",
         &[keys(PRIMARY_ALT, KeyCode::KeyL)],
     ),
+    // IntelliJ's Optimize Imports.
+    ("code.optimize_imports", &[keys(PRIMARY_ALT, KeyCode::KeyO)]),
     // Structure.
     // Go to Symbol in the file: VS Code's Ctrl+Shift+O and IntelliJ's File
     // Structure (Ctrl+F12).

@@ -11,6 +11,9 @@ use std::{ops::Range, sync::Arc};
 pub enum Ask {
     /// What can be done at `range` (quick fixes, refactorings).
     CodeActions { range: Range<usize> },
+    /// The whole document's `source.organizeImports` actions (Optimize
+    /// Imports).
+    OrganizeImports,
     /// Fill in a code action's edit (servers send it lazily).
     ResolveCodeAction(Arc<Value>),
     /// Run a server command (from a code action).
@@ -30,6 +33,7 @@ pub enum Ask {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AskKind {
     CodeActions,
+    OrganizeImports,
     ResolveCodeAction,
     Command,
     Rename,
@@ -43,6 +47,7 @@ impl Ask {
     pub fn kind(&self) -> AskKind {
         match self {
             Self::CodeActions { .. } => AskKind::CodeActions,
+            Self::OrganizeImports => AskKind::OrganizeImports,
             Self::ResolveCodeAction(_) => AskKind::ResolveCodeAction,
             Self::Command(_) => AskKind::Command,
             Self::Rename { .. } => AskKind::Rename,

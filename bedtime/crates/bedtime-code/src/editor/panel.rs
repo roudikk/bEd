@@ -468,6 +468,7 @@ impl Plugin for CodePlugin {
             .add_menu_item::<crate::lsp::RenameSymbol>(Edit, "code")
             .add_menu_item::<crate::lsp::CodeActions>(Edit, "code")
             .add_menu_item::<crate::lsp::FormatDocument>(Edit, "code")
+            .add_menu_item::<crate::lsp::OptimizeImports>(Edit, "code")
             .init_resource::<crate::structure::StructureSource>()
             .add_plugins(crate::structure::picker::install)
             .add_plugins(crate::todos::install)

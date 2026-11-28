@@ -61,10 +61,13 @@ fn fold_commands_act_at_every_caret_and_keep_carets_visible() {
 fn occurrences_are_a_selected_word_or_a_short_selection() {
     let mut f = Fixture::new("let total = total + 1;");
     let snapshot = f.doc.snapshot().unwrap();
-    // A caret alone, in or beside a word, highlights nothing.
+    // A caret alone, in or just after a name, highlights that name (whole
+    // words), as IntelliJ does; beside nothing, nothing.
     f.at(&[(6, 6)]);
-    assert_eq!(f.view.occurrence(&snapshot), None);
+    assert_eq!(f.view.occurrence(&snapshot), Some(("total".into(), true)));
     f.at(&[(9, 9)]);
+    assert_eq!(f.view.occurrence(&snapshot), Some(("total".into(), true)));
+    f.at(&[(11, 11)]);
     assert_eq!(f.view.occurrence(&snapshot), None);
     // A selected word matches whole words; part of one, exactly.
     f.at(&[(4, 9)]);

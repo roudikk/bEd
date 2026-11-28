@@ -37,7 +37,9 @@ These came from you during the work; they're done when ticked.
 - [ ] **Run with Coverage** (Kotlin via Kover; Rust via llvm-cov where
   installed): a Test Coverage panel and coloured gutter, as IntelliJ's.
 - [ ] **Markdown preview scrolls with the editor**, both ways.
-- [ ] **Optimize Imports** (Ctrl+Alt+O).
+- [x] **Optimize Imports** (Ctrl+Alt+O): unused imports go, the rest
+  sorted as IntelliJ does, never folded into `*` (Kotlin, Java; others by
+  their server).
 - [ ] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 

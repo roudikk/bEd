@@ -1304,7 +1304,9 @@ impl Runtime {
                     .map(|doc| doc.update.uri.clone());
                 let answer = result.and_then(|value| {
                     Ok(match kind {
-                        AskKind::CodeActions => Answer::CodeActions(parse_code_actions(value)?),
+                        AskKind::CodeActions | AskKind::OrganizeImports => {
+                            Answer::CodeActions(parse_code_actions(value)?)
+                        }
                         AskKind::ResolveCodeAction => Answer::CodeAction(parse_code_action(value)?),
                         AskKind::Command => Answer::Done,
                         AskKind::Rename => Answer::Edit(if value.is_null() {
@@ -1350,7 +1352,7 @@ impl Runtime {
     fn ask(&mut self, origin: RequestOrigin, ask: Ask) -> Result<(), String> {
         let kind = ask.kind();
         let provided = match kind {
-            AskKind::CodeActions => self.capabilities.code_action,
+            AskKind::CodeActions | AskKind::OrganizeImports => self.capabilities.code_action,
             AskKind::ResolveCodeAction => self.capabilities.code_action_resolve,
             AskKind::Command => true,
             AskKind::Rename => self.capabilities.rename,
@@ -1391,6 +1393,17 @@ impl Runtime {
                     "textDocument/codeAction",
                     json!({"textDocument": document, "range": range,
                         "context": {"diagnostics": diagnostics, "triggerKind": 1}}),
+                )
+            }
+            Ask::OrganizeImports => {
+                let range = ProtocolRange {
+                    start: encoding.position(text, 0)?,
+                    end: encoding.position(text, text.len())?,
+                };
+                (
+                    "textDocument/codeAction",
+                    json!({"textDocument": document, "range": range,
+                        "context": {"diagnostics": [], "only": ["source.organizeImports"], "triggerKind": 1}}),
                 )
             }
             Ask::ResolveCodeAction(action) => ("codeAction/resolve", (*action).clone()),

@@ -50,6 +50,14 @@ impl Action for FindReferences {
     const LABEL: &'static str = "Find References";
 }
 
+/// IntelliJ's Optimize Imports (Ctrl+Alt+O): the server's organize-imports
+/// action for the file, applied.
+pub struct OptimizeImports;
+impl Action for OptimizeImports {
+    const KEY: &'static str = "code.optimize_imports";
+    const LABEL: &'static str = "Optimize Imports";
+}
+
 pub struct FormatDocument;
 impl Action for FormatDocument {
     const KEY: &'static str = "code.format";
@@ -123,6 +131,13 @@ pub(crate) fn install(app: &mut App) {
             .available_when(editing),
         )
         .add_action_handler::<FormatDocument>(Handler::new(format).available_when(editing))
+        .add_action_handler::<OptimizeImports>(
+            Handler::new(|world, invocation| {
+                let (panel, _) = editor(world, &invocation)?;
+                optimize_imports(world, panel)
+            })
+            .available_when(editing),
+        )
         .init_resource::<related::RelatedRenames>()
         .add_modal(related::draw)
         .add_systems(Update, (open_references, related::work, deferred_rename, retry_rename));
@@ -325,6 +340,46 @@ pub fn find_references_at(world: &mut World, panel: Entity, byte: usize) -> Resu
     ask(world, panel, Ask::References { byte })
 }
 
+/// Optimize Imports in `panel`'s document: Kotlin's and Java's here
+/// (`crate::imports`), other languages' by their server.
+pub fn optimize_imports(world: &mut World, panel: Entity) -> Result<(), String> {
+    let document = world.get::<DocumentReference>(panel).ok_or("No editor")?.document();
+    let file = world.bedtime().document_file(document);
+    let java = match file.as_deref().and_then(|f| f.extension()).and_then(|e| e.to_str()) {
+        Some("kt" | "kts") => false,
+        Some("java") => true,
+        _ => return ask(world, panel, Ask::OrganizeImports),
+    };
+    let workbench = world.bedtime();
+    let handle = workbench
+        .cast_document::<TextBuffer>(document)
+        .map_err(|e| e.to_string())?;
+    let text = workbench.read_document(handle).map_err(|e| e.to_string())?.to_string();
+    let revision = workbench
+        .inspect_document(document)
+        .map_err(|e| e.to_string())?
+        .revision;
+    let unused = world
+        .get::<EditorPanel>(panel)
+        .map(|editor| editor.view.unused_ranges(revision))
+        .unwrap_or_default();
+    match crate::imports::optimize(&text, java, &unused) {
+        None => tell(world, Notification::info("Optimize Imports: nothing to change")),
+        Some((range, replacement)) => {
+            world
+                .bedtime_mut()
+                .edit_document(
+                    handle,
+                    revision,
+                    BufferEdit::new(range, replacement),
+                    EditOptions::new("Optimize Imports"),
+                )
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// Format `panel`'s document with its editor's indentation.
 pub fn format_document(world: &mut World, panel: Entity) -> Result<(), String> {
     let indentation = world
@@ -433,6 +488,7 @@ fn label(kind: AskKind) -> &'static str {
         AskKind::References => "Find References",
         AskKind::Implementations => "Go to Implementation",
         AskKind::Format => "Format",
+        AskKind::OrganizeImports => "Optimize Imports",
         AskKind::Symbols => "Search Everywhere",
     }
 }
@@ -531,6 +587,12 @@ fn respond(
         }
     };
     match answer {
+        Answer::CodeActions(actions) if kind == AskKind::OrganizeImports => {
+            match actions.into_iter().find(|action| action.disabled.is_none()) {
+                Some(action) => perform(world, panel, action),
+                None => tell(world, Notification::info("Optimize Imports: nothing to change")),
+            }
+        }
         Answer::CodeActions(actions) if actions.is_empty() => {
             tell(world, Notification::info("Nothing to fix or change here"));
         }

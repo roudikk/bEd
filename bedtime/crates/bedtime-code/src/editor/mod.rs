@@ -575,6 +575,20 @@ impl EditorView {
             })
             .map_or(range, |d| d.range.clone())
     }
+    /// Where the language server says code is unused (unused imports, say),
+    /// at `revision`.
+    pub fn unused_ranges(&self, revision: u64) -> Vec<Range<usize>> {
+        self.drawn_diagnostics(revision)
+            .map(|diagnostics| {
+                diagnostics
+                    .items()
+                    .iter()
+                    .filter(|item| item.unnecessary)
+                    .map(|item| item.range.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     fn drawn_diagnostics(&self, revision: u64) -> Option<&std::sync::Arc<Diagnostics>> {
         match &self.shifted {
             Some((_, at, shifted)) if *at == revision => Some(shifted),
@@ -3446,8 +3460,8 @@ impl EditorView {
             let head = range.start.min(text.len());
             let at = if class(text, head) == 1 {
                 head
-            } else if head > 0 && class(text, head - 1) == 1 {
-                head - 1
+            } else if head > 0 && class(text, text.previous_grapheme(head)) == 1 {
+                text.previous_grapheme(head)
             } else {
                 return None;
             };
