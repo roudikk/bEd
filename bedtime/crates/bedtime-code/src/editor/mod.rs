@@ -520,6 +520,34 @@ impl EditorView {
         Ok(Some(problem.message.to_string()))
     }
 
+    /// Where to ask for fixes from `range` (IntelliJ's Alt+Enter): a caret
+    /// on a problem asks there; elsewhere on a line with problems, at the
+    /// nearest of them (the worst first).
+    pub fn fix_range(&self, text: &TextBuffer, revision: u64, range: Range<usize>) -> Range<usize> {
+        if !range.is_empty() {
+            return range;
+        }
+        let Some(diagnostics) = self.drawn_diagnostics(revision) else {
+            return range;
+        };
+        let items = diagnostics.items();
+        if items.iter().any(|d| d.range.start <= range.start && range.start <= d.range.end) {
+            return range;
+        }
+        let line = text.line_of(range.start);
+        items
+            .iter()
+            .filter(|d| text.line_of(d.range.start) == line || text.line_of(d.range.end) == line)
+            .min_by_key(|d| {
+                let distance = if range.start < d.range.start {
+                    d.range.start - range.start
+                } else {
+                    range.start.saturating_sub(d.range.end)
+                };
+                (d.severity as u8, distance)
+            })
+            .map_or(range, |d| d.range.clone())
+    }
     fn drawn_diagnostics(&self, revision: u64) -> Option<&std::sync::Arc<Diagnostics>> {
         match &self.shifted {
             Some((_, at, shifted)) if *at == revision => Some(shifted),

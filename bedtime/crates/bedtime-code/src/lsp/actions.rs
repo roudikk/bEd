@@ -183,14 +183,34 @@ fn editor(world: &World, invocation: &ActionInvocation) -> Result<(Entity, TextB
 }
 
 fn code_actions(world: &mut World, invocation: ActionInvocation) -> ActionResult {
-    let (panel, _) = editor(world, &invocation)?;
-    let range = world
-        .get::<EditorPanel>(panel)
-        .unwrap()
-        .view
-        .selection()
-        .range();
+    let (panel, text) = editor(world, &invocation)?;
+    let revision = world
+        .get::<DocumentReference>(panel)
+        .and_then(|r| world.bedtime().inspect_document(r.document()).ok())
+        .map_or(0, |info| info.revision);
+    let view = &world.get::<EditorPanel>(panel).unwrap().view;
+    let range = view.fix_range(&text, revision, view.selection().range());
     request_code_actions(world, panel, range)
+}
+
+/// Fixes first, as IntelliJ lists them: the server's preferred ones, then
+/// quick fixes, then the rest (refactorings, source actions); usable ones
+/// before those it says can't be used here.
+fn rank_actions(actions: &mut [CodeAction]) {
+    actions.sort_by_key(|action| {
+        let preferred = action.raw["isPreferred"].as_bool() == Some(true);
+        let kind = action.kind.as_deref().unwrap_or_default();
+        let group = if preferred {
+            0
+        } else if kind.starts_with("quickfix") {
+            1
+        } else if kind.is_empty() {
+            2
+        } else {
+            3
+        };
+        (action.disabled.is_some(), group)
+    });
 }
 
 /// Ask what can be done at `range` in `panel`'s document; the answer opens
@@ -478,9 +498,10 @@ fn respond(
     };
     match answer {
         Answer::CodeActions(actions) if actions.is_empty() => {
-            tell(world, Notification::info("No code actions here"));
+            tell(world, Notification::info("Nothing to fix or change here"));
         }
-        Answer::CodeActions(actions) => {
+        Answer::CodeActions(mut actions) => {
+            rank_actions(&mut actions);
             world.resource_mut::<Asks>().menu = Some(Menu {
                 panel,
                 actions,

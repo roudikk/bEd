@@ -173,7 +173,11 @@ pub const VSCODE: &Keymap = &[
     // IntelliJ's Next / Previous Highlighted Error.
     ("code.next_problem", &[keys(NONE, KeyCode::F2)]),
     ("code.previous_problem", &[keys(SHIFT, KeyCode::F2)]),
-    ("code.actions", &[keys(PRIMARY, KeyCode::Period)]),
+    // IntelliJ's Show Context Actions (Alt+Enter) and VS Code's Quick Fix.
+    (
+        "code.actions",
+        &[keys(ALT, KeyCode::Enter), keys(PRIMARY, KeyCode::Period)],
+    ),
     // IntelliJ's Reformat Code (Cmd/Ctrl+Alt+L: with Cmd or Ctrl, Alt types
     // nothing), and VS Code's.
     (
