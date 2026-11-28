@@ -52,9 +52,19 @@ settings! {
         pub FontFamily: Option<String> {
             default: None,
             key: "appearance.font_family",
-            label: "Font",
+            label: "Editor font",
             ui: custom(font_family_row),
             apply: |world, family| world.resource_mut::<AppearanceSettings>().font_family = family.clone(),
+        }
+        /// The interface's font, apart from the editor's: `None` is the
+        /// platform's (Segoe UI on Windows).
+        pub UiFontFamily: Option<String> {
+            default: None,
+            key: "appearance.ui_font_family",
+            label: "Interface font",
+            description: "Menus, panels and settings; the editor and terminal keep the editor font",
+            ui: custom(ui_font_family_row),
+            apply: |world, family| world.resource_mut::<AppearanceSettings>().ui_font_family = family.clone(),
         }
         pub FontSize: f32 {
             default: 15.5,
@@ -132,6 +142,7 @@ pub struct AppearanceSettings {
     pub editor_scheme: String,
     pub font_size: f32,
     pub font_family: Option<String>,
+    pub ui_font_family: Option<String>,
     /// Rainbow ink for the caret and selection (`MotionPolicy::rainbow`).
     pub rainbow: bool,
     /// Off: `MotionPolicy::enabled` is false everywhere.
@@ -150,6 +161,7 @@ impl Default for AppearanceSettings {
             editor_scheme: String::new(),
             font_size: FontSize::default(),
             font_family: FontFamily::default(),
+            ui_font_family: None,
             rainbow: RainbowInk::default(),
             animations: Animations::default(),
             window_opacity: WindowOpacity::default(),
@@ -173,6 +185,7 @@ impl Plugin for AppearancePlugin {
             .register_setting::<ColorTheme>()
             .register_setting::<EditorColorScheme>()
             .register_setting::<FontFamily>()
+            .register_setting::<UiFontFamily>()
             .register_setting::<FontSize>()
             .register_setting::<RainbowInk>()
             .register_setting::<Animations>()
@@ -522,6 +535,7 @@ fn apply_appearance(
         let metrics = Metrics {
             font_size: appearance.font_size,
             font_family: appearance.font_family.clone(),
+            ui_font_family: appearance.ui_font_family.clone(),
             ..default()
         };
         commands
@@ -565,6 +579,32 @@ fn font_choices(world: &World, chosen: &Option<String>) -> (Vec<String>, Option<
 #[cfg(not(feature = "system-fonts"))]
 fn font_choices(_: &World, chosen: &Option<String>) -> (Vec<String>, Option<String>) {
     (chosen.iter().cloned().collect(), None)
+}
+
+/// The platform's font, the editor's, or any installed family.
+fn ui_font_family_row(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, layer: StoreId) {
+    use bedtime_ui::fonts::SAME_AS_EDITOR;
+    #[cfg(feature = "system-fonts")]
+    let families: Vec<String> = world
+        .get_resource::<bedtime_ui::fonts::InstalledFonts>()
+        .map(|fonts| fonts.families().iter().map(|f| f.name.clone()).collect())
+        .unwrap_or_default();
+    #[cfg(not(feature = "system-fonts"))]
+    let families: Vec<String> = Vec::new();
+    row::<UiFontFamily>(ui, world, context, layer, None, |ui, family| {
+        let before = family.clone();
+        let shown = family.clone().unwrap_or("System".into());
+        combo(ui, "ui-font", shown, |ui| {
+            ui.selectable_value(family, None, "System");
+            ui.selectable_value(family, Some(SAME_AS_EDITOR.to_owned()), SAME_AS_EDITOR);
+            ui.separator();
+            for name in families {
+                let label = name.clone();
+                ui.selectable_value(family, Some(name), label);
+            }
+        });
+        before != *family
+    });
 }
 
 /// Bedfont and the installed monospaced families.

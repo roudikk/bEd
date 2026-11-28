@@ -81,6 +81,71 @@ pub fn with_primary(regular: Arc<FontData>, bold: Arc<FontData>) -> FontDefiniti
     fonts
 }
 
+/// The UI font setting's value for "the editor's font too" (monospace UI).
+pub const SAME_AS_EDITOR: &str = "Same as the editor font";
+
+/// The platform's interface fonts, the first installed one used by default.
+fn platform_ui_families() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["Segoe UI Variable Text", "Segoe UI"]
+    } else if cfg!(target_os = "macos") {
+        &["SF Pro Text", "Helvetica Neue", "Helvetica"]
+    } else {
+        &["Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans"]
+    }
+}
+
+/// Proportional text (the interface: menus, panels, labels) in `ui`'s font,
+/// apart from the editor's monospace one: `None` is the platform's, and
+/// `SAME_AS_EDITOR` leaves `fonts` as they are. `false` while installed
+/// fonts are still being found (ask again).
+pub(crate) fn apply_ui_font(
+    world: &bevy::prelude::World,
+    fonts: &mut FontDefinitions,
+    ui: Option<&str>,
+) -> bool {
+    if ui == Some(SAME_AS_EDITOR) {
+        return true;
+    }
+    #[cfg(feature = "system-fonts")]
+    let face = {
+        let Some(installed) = world.get_resource::<InstalledFonts>() else {
+            return finish_ui_font(fonts, None);
+        };
+        if installed.loading() {
+            return false;
+        }
+        let names: Vec<&str> = match ui {
+            Some(name) => vec![name],
+            None => platform_ui_families().to_vec(),
+        };
+        names.into_iter().find_map(|name| installed.face(name))
+    };
+    #[cfg(not(feature = "system-fonts"))]
+    let face = {
+        let _ = (world, platform_ui_families());
+        None
+    };
+    finish_ui_font(fonts, face)
+}
+
+fn finish_ui_font(fonts: &mut FontDefinitions, face: Option<Arc<FontData>>) -> bool {
+    let proportional = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
+    // The monospace faces out of the interface's front.
+    proportional.retain(|name| name != DEFAULT_FAMILY && name != "Primary Regular");
+    match face {
+        Some(face) => {
+            fonts.font_data.insert("UI Regular".into(), face);
+            proportional.insert(0, "UI Regular".into());
+        }
+        // egui's own proportional font first, then.
+        None => {}
+    }
+    // Bedfont still draws what the others don't have.
+    proportional.push(DEFAULT_FAMILY.into());
+    true
+}
+
 /// The definitions for `family` (`None` or Bedfont: the bundled fonts). `None`
 /// while installed fonts are still being discovered: keep the current fonts and
 /// ask again. A family that can't be found falls back to Bedfont.

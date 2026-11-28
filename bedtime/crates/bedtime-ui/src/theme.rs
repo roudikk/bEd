@@ -313,6 +313,10 @@ pub struct Metrics {
     /// An installed family (see `fonts::InstalledFonts`); `None` is Bedfont.
     #[serde(default)]
     pub font_family: Option<String>,
+    /// The interface's (proportional) font: `None` the platform's, or
+    /// `fonts::SAME_AS_EDITOR`.
+    #[serde(default)]
+    pub ui_font_family: Option<String>,
     pub padding: [f32; 2],
     pub spacing: [f32; 2],
     /// Corner radius for ordinary widgets, independent of panels and popups.
@@ -329,6 +333,7 @@ impl Default for Metrics {
         Self {
             font_size: 15.5,
             font_family: None,
+            ui_font_family: None,
             padding: [8.0, 3.0],
             spacing: [10.0, 8.0],
             rounding: 4.0,

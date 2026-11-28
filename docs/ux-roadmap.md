@@ -56,8 +56,12 @@ These came from you during the work; they're done when ticked.
 - [x] **Markdown preview blocks no longer overlap** when one is hovered.
 - [x] **Sticky headers name the declaration**, not the doc comment or
   attributes above it.
-- [ ] **UI font apart from the editor font**: both chosen in Settings, the
+- [x] **UI font apart from the editor font**: both chosen in Settings, the
   interface no longer in the monospace font.
+- [x] **Long doc comments render from their top** (not centred in a screenful
+  of blank lines).
+- [ ] **Rust struct fields in the property colour Kotlin's have** (off-white,
+  not red).
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 

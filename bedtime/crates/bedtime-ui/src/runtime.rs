@@ -10,7 +10,7 @@ pub(crate) struct Runtime {
     themes: HashMap<Entity, (Theme, Metrics)>,
     /// The font family each camera's context has. New contexts get Bedfont, so
     /// no entry means `None`.
-    fonts: HashMap<Entity, Option<String>>,
+    fonts: HashMap<Entity, (Option<String>, Option<String>)>,
 }
 
 #[derive(Component)]
@@ -161,12 +161,13 @@ pub(crate) fn draw(world: &mut World) {
         theme.apply(&metrics, &ctx);
         runtime.themes.insert(camera, style);
     }
-    let family = &metrics.font_family;
-    if runtime.fonts.get(&camera).unwrap_or(&None) != family
-        && let Some(fonts) = crate::fonts::resolve(world, family.as_deref())
+    let wanted = (metrics.font_family.clone(), metrics.ui_font_family.clone());
+    if runtime.fonts.get(&camera) != Some(&wanted)
+        && let Some(mut fonts) = crate::fonts::resolve(world, wanted.0.as_deref())
+        && crate::fonts::apply_ui_font(world, &mut fonts, wanted.1.as_deref())
     {
         ctx.set_fonts(fonts);
-        runtime.fonts.insert(camera, family.clone());
+        runtime.fonts.insert(camera, wanted);
     }
     ctx.global_style_mut(|s| {
         s.animation_time = if policy.enabled { policy.seconds } else { 0.0 };

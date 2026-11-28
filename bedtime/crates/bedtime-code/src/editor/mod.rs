@@ -2516,8 +2516,10 @@ impl EditorView {
                                     mesh.add_triangle(0, 2, 3);
                                     fades.push(mesh);
                                 }
-                                // Centred in its lines when it's shorter than them.
-                                let y = top + ((bottom - top - height) / 2.0).max(2.0);
+                                // From its first line down (a long comment's
+                                // rendering is far shorter than its source).
+                                let _ = height;
+                                let y = top + 4.0;
                                 painter
                                     .with_clip_rect(area.intersect(clip))
                                     .galley(egui::pos2(left + 14.0, y), galley, style.text);

@@ -75,6 +75,29 @@ impl InstalledFonts {
         self.families().iter().any(|f| f.name == family)
     }
 
+    /// `family`'s regular face, if it's installed.
+    pub(crate) fn face(&self, family: &str) -> Option<Arc<FontData>> {
+        let State::Ready(catalog) = &self.0 else {
+            return None;
+        };
+        let database = &catalog.database;
+        let id = database.query(&Query {
+            families: &[Family::Name(family)],
+            weight: Weight::NORMAL,
+            ..Query::default()
+        })?;
+        // Only that family, not fontdb's nearest.
+        let face = database.face(id)?;
+        if !face.families.iter().any(|(name, _)| name.eq_ignore_ascii_case(family)) {
+            return None;
+        }
+        database.with_face_data(id, |bytes, index| {
+            let mut data = FontData::from_owned(bytes.to_vec());
+            data.index = index;
+            Arc::new(data)
+        })
+    }
+
     /// `family`'s regular and bold faces in front of Bedfont, if it's installed.
     pub(crate) fn definitions(&self, family: &str) -> Option<FontDefinitions> {
         let State::Ready(catalog) = &self.0 else {
