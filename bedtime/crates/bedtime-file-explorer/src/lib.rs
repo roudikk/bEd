@@ -24,7 +24,7 @@ pub mod vcs;
 pub use bedtime_filesystem::operations::Operation;
 pub use ops::{FileOperations, copy_files, paste_files, run_file_operation};
 pub use workbench::{
-    ToggleHiddenFiles, ToggleIgnoredFiles, ViewFilesAsColumns, ViewFilesAsTree,
+    CollapseAllFolders, SelectOpenedFile, ToggleHiddenFiles, ToggleIgnoredFiles, ViewFilesAsColumns, ViewFilesAsTree,
     ViewFilesAutomatically, file_kind, open_files_factory,
 };
 /// Moved to `bedtime_ui`, where the icons are.
@@ -67,7 +67,8 @@ impl Plugin for FileExplorerPlugin {
         {
             use bedtime_workbench::settings::SettingsAppExt;
             app.register_setting::<ShowHiddenFiles>()
-                .register_setting::<ShowIgnoredFiles>();
+                .register_setting::<ShowIgnoredFiles>()
+                .register_setting::<AlwaysSelectOpened>();
         }
         bedtime_workbench::PanelsAppExt::add_panel::<FileExplorer>(app);
         workbench::install_actions(app);
@@ -95,6 +96,14 @@ bedtime_workbench::settings! {
             label: "Show ignored files",
             apply: |world, shown| world.resource_mut::<FileExplorerDefaults>().show_ignored = *shown,
         }
+        /// IntelliJ's Always Select Opened File.
+        pub AlwaysSelectOpened: bool {
+            default: false,
+            key: "files.always_select_opened",
+            label: "Follow the editor",
+            description: "Select the file of the focused editor in the tree, opening its folders",
+            apply: |world, on| world.resource_mut::<FileExplorerDefaults>().always_select_opened = *on,
+        }
     }
 }
 
@@ -106,6 +115,8 @@ pub struct FileExplorerDefaults {
     pub show_hidden: bool,
     /// Files Git ignores (`.gitignore`, `.git/info/exclude`, the global excludes).
     pub show_ignored: bool,
+    /// Select the focused editor's file in the trees as it changes.
+    pub always_select_opened: bool,
 }
 
 impl Default for FileExplorerDefaults {
@@ -113,6 +124,7 @@ impl Default for FileExplorerDefaults {
         Self {
             show_hidden: false,
             show_ignored: true,
+            always_select_opened: false,
         }
     }
 }
@@ -162,6 +174,14 @@ impl Default for FileExplorer {
 impl FileExplorer {
     pub fn is_expanded(&self, relative: &Path) -> bool {
         self.expanded.iter().any(|open| open == relative)
+    }
+
+    /// Close every folder but the root.
+    pub fn collapse_all(&mut self) {
+        if self.expanded.len() > 1 || !self.is_expanded(Path::new("")) {
+            self.expanded = vec![PathBuf::new()];
+            self.generation += 1;
+        }
     }
 
     pub fn set_expanded(&mut self, relative: &Path, expanded: bool) {

@@ -48,6 +48,77 @@ impl bedtime_workbench::Action for ViewFilesAsColumns {
     const LABEL: &'static str = "View Files as Columns";
 }
 
+/// Select the focused editor's file in the tree, opening its folders
+/// (IntelliJ's Select Opened File).
+pub struct SelectOpenedFile;
+impl bedtime_workbench::Action for SelectOpenedFile {
+    const KEY: &'static str = "files.select_opened";
+    const LABEL: &'static str = "Select Opened File";
+    const DEFAULT_KEYS: &'static [bedtime_workbench::KeyChord] = &[bedtime_workbench::KeyChord::new(
+        bedtime_workbench::Modifiers::ALT,
+        KeyCode::F1,
+    )];
+}
+
+/// Close every folder of the tree.
+pub struct CollapseAllFolders;
+impl bedtime_workbench::Action for CollapseAllFolders {
+    const KEY: &'static str = "files.collapse_all";
+    const LABEL: &'static str = "Collapse All Folders";
+}
+
+/// The file of the editor (or other document panel) focused last.
+#[derive(Resource, Default)]
+pub(crate) struct LastOpened(pub Option<PathBuf>);
+
+/// Follows the focused document's file; with Follow the Editor on, selects
+/// it in the trees.
+pub(crate) fn follow_opened(world: &mut World) {
+    let Some(layout) = world.bedtime().layouts().active() else {
+        return;
+    };
+    let Some(file) = world
+        .bedtime()
+        .layouts()
+        .focused_panel(layout)
+        .filter(|panel| world.get::<FileExplorer>(*panel).is_none())
+        .and_then(|panel| world.get::<bedtime_workbench::DocumentReference>(panel))
+        .map(bedtime_workbench::DocumentReference::document)
+        .and_then(|document| world.bedtime().document_file(document))
+    else {
+        return;
+    };
+    let mut last = world.resource_mut::<LastOpened>();
+    if last.0.as_ref() == Some(&file) {
+        return;
+    }
+    last.0 = Some(file.clone());
+    let follow = world
+        .get_resource::<FileExplorerDefaults>()
+        .is_some_and(|defaults| defaults.always_select_opened);
+    if follow {
+        let trees: Vec<Entity> = world
+            .query_filtered::<Entity, With<FileExplorer>>()
+            .iter(world)
+            .collect();
+        for tree in trees {
+            crate::ops::reveal(world, tree, &file);
+        }
+    }
+}
+
+/// The explorer an action is for: the focused one, else the first.
+fn some_tree(world: &mut World, panel: Option<Entity>) -> Option<Entity> {
+    panel
+        .filter(|&panel| world.get::<FileExplorer>(panel).is_some())
+        .or_else(|| {
+            world
+                .query_filtered::<Entity, With<FileExplorer>>()
+                .iter(world)
+                .next()
+        })
+}
+
 /// Show the focused explorer's files as a tree when it's tall, in columns
 /// when it's wide.
 pub struct ViewFilesAutomatically;
@@ -86,7 +157,20 @@ pub(crate) fn install_actions(app: &mut App) {
             toggle(world, invocation.entity, Intent::SetMode(ViewMode::Auto))
         })
         .available_when(tree),
-    );
+    )
+    .add_action_handler::<SelectOpenedFile>(Handler::new(|world, invocation| {
+        let tree = some_tree(world, invocation.entity).ok_or("No file tree is open")?;
+        apply(world, tree, Path::new(""), Intent::SelectOpened);
+        let _ = world.bedtime_mut().layouts_mut().focus_panel(tree);
+        Ok(())
+    }))
+    .add_action_handler::<CollapseAllFolders>(Handler::new(|world, invocation| {
+        let tree = some_tree(world, invocation.entity).ok_or("No file tree is open")?;
+        apply(world, tree, Path::new(""), Intent::CollapseAll);
+        Ok(())
+    }))
+    .init_resource::<LastOpened>()
+    .add_systems(Update, follow_opened);
 }
 
 fn toggle(
@@ -122,6 +206,9 @@ pub(crate) enum Intent {
     /// Select this, opening the folders above it in the tree.
     Reveal(PathBuf),
     SetMode(ViewMode),
+    /// Reveal the file of the editor focused last.
+    SelectOpened,
+    CollapseAll,
 }
 
 /// A name being typed: for a new file or folder (in a folder), or a rename.
@@ -952,6 +1039,51 @@ pub(crate) fn filter_menu(
     });
 }
 
+#[derive(Clone, Copy)]
+enum Glyph {
+    /// A crosshair: where the opened file is.
+    Locate,
+    /// Two chevrons meeting: folders closing.
+    Collapse,
+}
+
+/// A small drawn icon button for the footer.
+fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, ink: egui::Color32, hover: egui::Color32) -> egui::Response {
+    let side = 18.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    let label = match glyph {
+        Glyph::Locate => "Select Opened File",
+        Glyph::Collapse => "Collapse All Folders",
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let ink = if response.hovered() { hover } else { ink };
+    let stroke = egui::Stroke::new(1.3, ink);
+    let c = rect.center();
+    let painter = ui.painter();
+    match glyph {
+        Glyph::Locate => {
+            painter.circle_stroke(c, 4.5, stroke);
+            painter.circle_filled(c, 1.3, ink);
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let d = egui::vec2(dx, dy);
+                painter.line_segment([c + d * 5.5, c + d * 7.5], stroke);
+            }
+        }
+        Glyph::Collapse => {
+            for (top, sign) in [(c.y - 6.0, 1.0), (c.y + 6.0, -1.0)] {
+                let tip = egui::pos2(c.x, top + sign * 3.5);
+                painter.line_segment([egui::pos2(c.x - 4.0, top), tip], stroke);
+                painter.line_segment([tip, egui::pos2(c.x + 4.0, top)], stroke);
+            }
+            painter.line_segment([egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x + 5.0, c.y)], stroke);
+        }
+    }
+    response
+}
+
 /// The view modes, as the footer and menus name them.
 const MODES: [(ViewMode, &str); 3] = [
     (ViewMode::Tree, "Tree"),
@@ -1048,6 +1180,26 @@ fn footer(
         );
         menu.response.on_hover_text("How files show").rect
     };
+    // Select Opened File and Collapse All, left of the switch, in a tree
+    // wide enough for them.
+    let mut switch = switch;
+    if showing == Showing::Tree && rect.width() >= 170.0 {
+        ui.add_space(2.0);
+        let ink = color(palette.muted);
+        let hover = color(palette.text);
+        if glyph_button(&mut ui, Glyph::Collapse, ink, hover)
+            .on_hover_text("Collapse All Folders")
+            .clicked()
+        {
+            intents.push(Intent::CollapseAll);
+        }
+        let locate = glyph_button(&mut ui, Glyph::Locate, ink, hover)
+            .on_hover_text("Select Opened File (Alt+F1)");
+        if locate.clicked() {
+            intents.push(Intent::SelectOpened);
+        }
+        switch = switch.union(locate.rect);
+    }
     // The breadcrumb gets what's left of the switch.
     let crumbs_rect = egui::Rect::from_min_max(
         egui::pos2(rect.left() + 6.0, rect.top()),
@@ -1540,6 +1692,16 @@ pub(crate) fn apply(world: &mut World, panel: Entity, root: &Path, intent: Inten
             }
         }
         Intent::Reveal(path) => crate::ops::reveal(world, panel, &path),
+        Intent::SelectOpened => {
+            if let Some(file) = world.resource::<LastOpened>().0.clone() {
+                crate::ops::reveal(world, panel, &file);
+            }
+        }
+        Intent::CollapseAll => {
+            if let Some(mut tree) = world.get_mut::<FileExplorer>(panel) {
+                tree.collapse_all();
+            }
+        }
         Intent::SetMode(mode) => {
             if let Some(mut explorer) = world.get_mut::<FileExplorer>(panel)
                 && explorer.mode != mode
