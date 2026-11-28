@@ -59,7 +59,8 @@ pub use panel::{
 };
 pub use panel::{
     ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
-    SymbolClicked, draw_editor, editor_id, navigate_change, navigate_problem,
+    SymbolClicked, caret_position, draw_editor, editor_id, go_to_position, navigate_change,
+    navigate_problem,
 };
 use std::ops::Range;
 

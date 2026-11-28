@@ -4,6 +4,7 @@
 pub mod debugging;
 pub mod editor;
 pub mod everywhere;
+mod goto;
 pub mod history;
 pub mod keymap;
 pub mod lint;
@@ -23,5 +24,6 @@ pub use editor::{
     ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
     SymbolClicked, draw_editor, navigate_change,
 };
+pub use goto::{GoToLine, RecentFiles};
 pub use structure::{GoToSymbol, StructurePanel};
 pub use todos::TodoPanel;

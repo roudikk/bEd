@@ -260,6 +260,9 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::lsp::LanguageServersPlugin)
             .add_plugins(crate::history::install)
             .add_plugins(crate::everywhere::install)
+            .add_plugins(crate::goto::install)
+            .add_menu_item::<crate::goto::GoToLine>(Edit, "navigate")
+            .add_menu_item::<crate::goto::RecentFiles>(Edit, "navigate")
             .add_message::<crate::runnables::RunRequest>()
             .add_message::<SymbolClicked>()
             .init_resource::<ClickClaims>()
@@ -447,6 +450,64 @@ pub fn navigate_change(world: &mut World, panel: Entity, forward: bool) -> bool 
     world
         .get_mut::<EditorPanel>(panel)
         .is_some_and(|mut editor| editor.view.navigate_change(&snapshot, forward).is_ok())
+}
+
+/// The caret of `panel`'s editor: its line and column (characters, from
+/// 0), and how many lines the text has.
+pub fn caret_position(world: &World, panel: Entity) -> Option<(usize, usize, usize)> {
+    let document = world.get::<DocumentReference>(panel)?.document();
+    let workbench = world.bedtime();
+    let text = workbench
+        .cast_document::<TextBuffer>(document)
+        .and_then(|handle| workbench.read_document(handle).cloned())
+        .ok()?;
+    let head = world.get::<EditorPanel>(panel)?.view.selection().head.min(text.len());
+    let line = text.line_of(head);
+    let column = text.range_text(text.line_start(line)..head).chars().count();
+    Some((line, column, text.line_count()))
+}
+
+/// Put `panel`'s caret at `line` (from 0) and `column` (characters), or
+/// without one at the line's first non-blank, centred in view.
+pub fn go_to_position(world: &mut World, panel: Entity, line: usize, column: Option<usize>) -> bool {
+    let Some(document) = world.get::<DocumentReference>(panel).map(|r| r.document()) else {
+        return false;
+    };
+    let workbench = world.bedtime();
+    let Some(snapshot) = workbench
+        .cast_document::<TextBuffer>(document)
+        .and_then(|handle| {
+            Ok(TextSnapshot {
+                text: workbench.read_document(handle)?.clone(),
+                revision: workbench.inspect_document(document)?.revision,
+            })
+        })
+        .ok()
+    else {
+        return false;
+    };
+    let text = &snapshot.text;
+    let line = line.min(text.line_count() - 1);
+    let range = text.line_range(line);
+    let row = text.range_text(range.clone());
+    let offset = match column {
+        Some(column) => row.char_indices().nth(column).map_or(row.len(), |(at, _)| at),
+        None => row.len() - row.trim_start().len(),
+    };
+    let byte = range.start + offset;
+    let Ok(caret) = TextSelection::caret(text, byte) else {
+        return false;
+    };
+    let navigation = Navigation {
+        revision: snapshot.revision,
+        range: byte..byte,
+        selection: Some(caret),
+        reveal: Scroll::Center,
+        focus: true,
+    };
+    world
+        .get_mut::<EditorPanel>(panel)
+        .is_some_and(|mut editor| editor.view.request_navigation(&snapshot, navigation).is_ok())
 }
 
 /// Go to the next (or previous) problem in `panel`'s file: its message, or

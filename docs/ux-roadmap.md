@@ -54,8 +54,8 @@ default; `[x]` is done.
 
 ## Navigation
 
-25. [ ] **Go to Line:Column** (Ctrl+G).
-26. [ ] **Recent Files** (Ctrl+E) with a preview of where you were, and
+25. [x] **Go to Line:Column** (Ctrl+G).
+26. [ ] **Recent Files** (Ctrl+E, done) with a preview of where you were, and
     **Recent Locations** (Ctrl+Shift+E): code snippets of recent places.
 27. [ ] **Ctrl+Tab switcher**: open tabs and tool windows, hold to cycle.
 28. [ ] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with

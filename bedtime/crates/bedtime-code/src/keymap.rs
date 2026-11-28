@@ -180,6 +180,10 @@ pub const VSCODE: &Keymap = &[
     ),
     // Structure.
     ("code.go_to_symbol", &[keys(PRIMARY_SHIFT, KeyCode::KeyO)]),
+    // Go to Line (IntelliJ's and VS Code's Ctrl+G) and IntelliJ's Recent
+    // Files (Ctrl+E).
+    ("code.go_to_line", &[keys(PRIMARY, KeyCode::KeyG)]),
+    ("code.recent_files", &[keys(PRIMARY, KeyCode::KeyE)]),
     // Back and Forward: IntelliJ's keys and VS Code's. The keyboard's own
     // Back and Forward keys and the mouse's side buttons go there too.
     ("code.navigate_back", BACK),
