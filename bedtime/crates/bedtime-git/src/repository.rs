@@ -534,7 +534,7 @@ impl Repository {
         if result.is_empty() {
             result.push(".".into());
         }
-        Ok(result)
+        Ok(covering(&status.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), result))
     }
 
     fn done(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output> {
@@ -743,6 +743,64 @@ fn lock_held(stderr: &[u8]) -> bool {
 
 /// Whether a file being resolved still holds a conflict: a line opening one
 /// and a line closing it. A `=======` line alone is also a heading underline.
+/// The fewest pathspecs that name exactly `chosen` among the `changed`
+/// paths: a folder where every change under it is chosen, `.` when all of
+/// them are. Git matches each pathspec against every file, so thousands of
+/// file paths (Stage All) take it seconds where a few folders take
+/// milliseconds.
+fn covering(changed: &[&str], chosen: Vec<String>) -> Vec<String> {
+    use std::collections::{BTreeMap, HashSet};
+    if chosen.iter().any(|path| path == ".") {
+        return vec![".".into()];
+    }
+    let picked: HashSet<&str> = chosen.iter().map(String::as_str).collect();
+    // Per folder (and the root, ""): how many changes it holds, how many picked.
+    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for path in changed.iter().copied().chain(chosen.iter().map(String::as_str)) {
+        if !seen.insert(path) {
+            continue;
+        }
+        let is_picked = picked.contains(path);
+        let mut end = path.len();
+        loop {
+            let folder = &path[..end];
+            let folder = folder.rfind('/').map_or("", |at| &path[..at]);
+            let entry = counts.entry(folder).or_default();
+            entry.0 += 1;
+            if is_picked {
+                entry.1 += 1;
+            }
+            if folder.is_empty() {
+                break;
+            }
+            end = folder.len();
+        }
+    }
+    let whole = |folder: &str| counts.get(folder).is_some_and(|(all, picked)| all == picked);
+    if whole("") {
+        return vec![".".into()];
+    }
+    let mut out: Vec<String> = Vec::new();
+    for path in &chosen {
+        // The outermost folder above it that's wholly chosen, else the path.
+        let mut best: Option<&str> = None;
+        let mut at = 0;
+        while let Some(slash) = path[at..].find('/') {
+            let folder = &path[..at + slash];
+            if whole(folder) {
+                best = Some(folder);
+                break;
+            }
+            at += slash + 1;
+        }
+        out.push(best.unwrap_or(path).to_owned());
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn has_conflict_markers(bytes: &[u8]) -> bool {
     let line = |prefix: &[u8]| bytes.split(|b| *b == b'\n').any(|l| l.starts_with(prefix));
     !bytes.contains(&0) && line(b"<<<<<<<") && line(b">>>>>>>")
@@ -1037,15 +1095,22 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
                 }
             }
             let paths = repo.paths(&status, &paths)?;
+            // The paths go on stdin, NUL-separated: thousands of them
+            // (Stage All on a big change) overflow Windows' command line.
             let mut args = if stage {
-                vec!["add", "-A", "--"]
+                vec!["add", "-A"]
             } else if repo.head()?.is_some() {
-                vec!["reset", "-q", "HEAD", "--"]
+                vec!["reset", "-q", "HEAD"]
             } else {
-                vec!["rm", "--cached", "--force", "--ignore-unmatch", "-r", "--"]
+                vec!["rm", "--cached", "--force", "--ignore-unmatch", "-r"]
             };
-            args.extend(paths.iter().map(String::as_str));
-            repo.done(&args, None)
+            args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+            let mut input = Vec::new();
+            for path in &paths {
+                input.extend_from_slice(path.as_bytes());
+                input.push(0);
+            }
+            repo.done(&args, Some(&input))
         }
         Operation::StageHunk {
             path,
@@ -1218,5 +1283,22 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
                 "No Git operation to abort",
             )),
         },
+    }
+}
+
+#[cfg(test)]
+mod covering_tests {
+    use super::covering;
+
+    #[test]
+    fn whole_folders_are_named_once_and_everything_is_a_dot() {
+        let changed = ["a/1", "a/2", "a/b/3", "c/4", "d"];
+        let all: Vec<String> = changed.iter().map(|s| s.to_string()).collect();
+        assert_eq!(covering(&changed, all), ["."]);
+        let some = vec!["a/1".into(), "a/2".into(), "a/b/3".into(), "c/4".into()];
+        assert_eq!(covering(&changed, some), ["a", "c"]);
+        let part = vec!["a/1".into(), "a/b/3".into()];
+        assert_eq!(covering(&changed, part), ["a/1", "a/b"]);
+        assert_eq!(covering(&changed, vec!["d".into()]), ["d"]);
     }
 }

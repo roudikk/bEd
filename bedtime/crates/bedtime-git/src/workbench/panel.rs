@@ -147,10 +147,20 @@ impl Panel for GitPanel {
         let view = session.view.clone();
         let count = view.as_ref().map_or(0, |v| v.staged_count);
         composer.horizontal(|ui| {
-            ui.label("Commit message");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("{count} staged"));
-            });
+            // The count first (it's short), the label cut short before it:
+            // they never overlap, however narrow the panel.
+            let staged = format!("{count} staged");
+            let staged_width = ui
+                .painter()
+                .layout_no_wrap(staged.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE)
+                .size()
+                .x;
+            let room = (ui.available_width() - staged_width - ui.spacing().item_spacing.x).max(0.0);
+            ui.add_sized(
+                [room, ui.spacing().interact_size.y],
+                egui::Label::new("Commit message").truncate().halign(egui::Align::LEFT),
+            );
+            ui.weak(staged);
         });
         let suggestion = view.as_ref().and_then(|v| v.suggested_message.clone());
         let amend = session.commit_mode == CommitMode::Amend;

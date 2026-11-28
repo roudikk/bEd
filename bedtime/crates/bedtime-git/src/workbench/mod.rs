@@ -378,6 +378,88 @@ fn begin(world: &mut World, session: &mut GitSession, operation: Operation) -> R
 /// Run a request now, or after what's running and the refresh that follows
 /// it: a click while Git is busy waits its turn rather than failing.
 fn submit(world: &mut World, session: &mut GitSession, request: Request) -> Result<(), String> {
+    let presumed = match &request {
+        Request::Operation(operation @ (Operation::Stage { .. } | Operation::Unstage { .. })) => {
+            Some(operation.clone())
+        }
+        _ => None,
+    };
+    queue_request(world, session, request)?;
+    if let Some(operation) = presumed {
+        presume(session, &operation);
+    }
+    Ok(())
+}
+
+/// Shows a stage or unstage as done while Git is still at it: thousands of
+/// new files take Git seconds to write, the panel answers the click at once.
+/// The scan that follows the operation brings the real state back.
+fn presume(session: &mut GitSession, operation: &Operation) {
+    let Some(view) = &session.view else {
+        return;
+    };
+    let mut status = (*view.status).clone();
+    if !presume_status(&mut status, operation) {
+        return;
+    }
+    session.view = Some(Arc::new(RepositoryView::prepare(
+        Arc::new(status),
+        session.options,
+        session.collapsed.clone(),
+    )));
+}
+
+/// `status` as it will be after staging or unstaging; whether anything moved.
+fn presume_status(status: &mut crate::Status, operation: &Operation) -> bool {
+    let (stage, paths) = match operation {
+        Operation::Stage { paths } => (true, paths),
+        Operation::Unstage { paths } => (false, paths),
+        _ => return false,
+    };
+    let named = |entry: &StatusEntry| {
+        paths.is_empty()
+            || paths.iter().any(|path| {
+                let folder = path.trim_end_matches('/');
+                entry.path == *path
+                    || entry
+                        .path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| folder.is_empty() || rest.starts_with('/'))
+            })
+    };
+    let mut moved = false;
+    for entry in status.entries.iter_mut().filter(|entry| !entry.conflicted && named(entry)) {
+        let before = (entry.index_status, entry.worktree_status);
+        if stage {
+            entry.index_status = match (entry.index_status, entry.worktree_status) {
+                ('?', _) => 'A',
+                (_, 'D') => 'D',
+                (' ' | '.', worktree) => worktree,
+                (index, _) => index,
+            };
+            entry.worktree_status = ' ';
+        } else {
+            match entry.index_status {
+                ' ' | '.' | '?' => {}
+                'A' => (entry.index_status, entry.worktree_status) = ('?', '?'),
+                index => {
+                    if matches!(entry.worktree_status, ' ' | '.') {
+                        entry.worktree_status = if index == 'R' { 'M' } else { index };
+                    }
+                    entry.index_status = ' ';
+                }
+            }
+        }
+        moved |= before != (entry.index_status, entry.worktree_status);
+    }
+    moved
+}
+
+fn queue_request(
+    world: &mut World,
+    session: &mut GitSession,
+    request: Request,
+) -> Result<(), String> {
     if session.writable() && session.queue.is_empty() {
         return start(world, session, request);
     }
@@ -877,5 +959,64 @@ fn update(world: &mut World) {
             }
         }
         world.insert_resource(session);
+    }
+}
+
+#[cfg(test)]
+mod presume_tests {
+    use super::*;
+
+    fn entry(path: &str, index: char, worktree: char) -> StatusEntry {
+        StatusEntry {
+            path: path.into(),
+            old_path: None,
+            index_status: index,
+            worktree_status: worktree,
+            conflicted: false,
+        }
+    }
+
+    fn states(status: &crate::Status) -> Vec<(char, char)> {
+        status.entries.iter().map(|e| (e.index_status, e.worktree_status)).collect()
+    }
+
+    #[test]
+    fn staging_and_unstaging_show_at_once() {
+        let mut status = crate::Status {
+            root: String::new(),
+            writable: true,
+            branch: String::new(),
+            head: None,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            operation: Default::default(),
+            entries: vec![
+                entry("new.txt", '?', '?'),
+                entry("src/a.rs", ' ', 'M'),
+                entry("src/b.rs", ' ', 'D'),
+                entry("other/c.rs", 'M', 'M'),
+                entry("srcx/d.rs", ' ', 'M'),
+            ],
+            branches: Vec::new(),
+            snapshot: String::new(),
+        };
+        let stage = Operation::Stage { paths: vec!["src".into()] };
+        assert!(presume_status(&mut status, &stage));
+        assert_eq!(
+            states(&status),
+            [('?', '?'), ('M', ' '), ('D', ' '), ('M', 'M'), (' ', 'M')]
+        );
+        assert!(presume_status(&mut status, &Operation::Stage { paths: Vec::new() }));
+        assert_eq!(
+            states(&status),
+            [('A', ' '), ('M', ' '), ('D', ' '), ('M', ' '), ('M', ' ')]
+        );
+        assert!(presume_status(&mut status, &Operation::Unstage { paths: Vec::new() }));
+        assert_eq!(
+            states(&status),
+            [('?', '?'), (' ', 'M'), (' ', 'D'), (' ', 'M'), (' ', 'M')]
+        );
+        assert!(!presume_status(&mut status, &Operation::Unstage { paths: Vec::new() }));
     }
 }

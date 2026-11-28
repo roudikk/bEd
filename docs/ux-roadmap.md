@@ -105,7 +105,7 @@ default; `[x]` is done.
 
 ## Git
 
-49. [ ] **Instant staging**: Stage All and selections update the panel at once,
+49. [x] **Instant staging**: Stage All and selections update the panel at once,
     one git call, no full status first. (The current click is slow.)
 50. [ ] **Branch mode** (Zed 1.29): every file changed since a base branch,
     with its diff.
