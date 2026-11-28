@@ -8,7 +8,7 @@ default; `[x]` is done.
 
 ## Editor
 
-1. [ ] **Git change markers in the gutter** (S, on): added / modified / deleted
+1. [x] **Git change markers in the gutter** (S, on): added / modified / deleted
    bars against HEAD (IntelliJ, Zed, VS Code); clicking one shows the old
    text with Revert, Stage and Show Diff; Next/Previous Change (Ctrl+Alt+↓/↑).
 2. [ ] **Inline blame** (S, on): the caret line's author, age and summary,

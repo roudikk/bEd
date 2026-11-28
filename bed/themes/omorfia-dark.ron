@@ -53,6 +53,9 @@
             matched_brace: "#b174d9", // MATCHED_BRACE_ATTRIBUTES
             indent_guide: "#2e3036", // INDENT_GUIDE
             indent_guide_selected: "#4e5055", // SELECTED_INDENT_GUIDE
+            added_lines: "#14835e", // ADDED_LINES_COLOR
+            modified_lines: "#0870e4", // MODIFIED_LINES_COLOR
+            deleted_lines: "#d73251", // DELETED_LINES_COLOR
             function_declaration: "#f0baaa", // DEFAULT_FUNCTION_DECLARATION
             function_call: "#64b5f6", // DEFAULT_FUNCTION_CALL
             method_call: "#90caf9", // DEFAULT_INSTANCE_METHOD

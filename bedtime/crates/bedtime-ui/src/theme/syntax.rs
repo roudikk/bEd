@@ -294,6 +294,10 @@ pub struct SyntaxPalette {
     pub deprecated: Option<Color32>,
     pub diff_inserted: Option<Color32>,
     pub diff_deleted: Option<Color32>,
+    /// The gutter's marks of lines added, changed and deleted since the last commit.
+    pub added_lines: Color32,
+    pub modified_lines: Color32,
+    pub deleted_lines: Color32,
 }
 
 impl Default for SyntaxPalette {
@@ -369,6 +373,9 @@ impl SyntaxPalette {
             deprecated: option(syntax.deprecated),
             diff_inserted: option(syntax.diff_inserted),
             diff_deleted: option(syntax.diff_deleted),
+            added_lines: color(syntax.added_lines.unwrap_or(theme.palette.success)),
+            modified_lines: color(syntax.modified_lines.unwrap_or(theme.palette.terminal[4])),
+            deleted_lines: color(syntax.deleted_lines.unwrap_or(theme.palette.error)),
         }
     }
 

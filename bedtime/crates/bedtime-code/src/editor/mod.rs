@@ -13,6 +13,8 @@ mod completion;
 mod inline_hint;
 pub use inline_hint::{InlineHint, InlineHintEvent, next_word};
 pub mod diff;
+mod changes;
+pub use changes::{Baseline, LineBaselines};
 mod lines;
 mod pairs;
 pub use completion::*;
@@ -33,7 +35,7 @@ pub use commands::{
     DeleteLine, EditorAction, EditorCommand, ExpandSelection, Fold, FoldAll, IndentLines,
     InsertLineAbove, InsertLineBelow, JoinLines, JumpToBracket, MoveLineDown, MoveLineUp,
     OutdentLines, SelectAllOccurrences, SelectLine, ShrinkSelection, ToggleBlockComment,
-    ToggleFold, ToggleLineComment, Unfold, UnfoldAll,
+    ToggleFold, ToggleLineComment, Unfold, UnfoldAll, NextChange, PreviousChange, RevertChange,
 };
 mod diagnostics;
 mod document;
@@ -52,7 +54,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -120,6 +122,8 @@ pub struct EditorSettings {
     pub auto_close: bool,
     /// Highlight the other occurrences of the selected text.
     pub highlight_occurrences: bool,
+    /// Mark lines changed since the last commit in the gutter.
+    pub change_marks: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -132,6 +136,7 @@ impl Default for EditorSettings {
             indentation: Indentation::default(),
             auto_close: true,
             highlight_occurrences: true,
+            change_marks: true,
         }
     }
 }
@@ -173,6 +178,8 @@ pub struct EditorView {
     /// What a debugger shows (breakpoints, the line it's suspended at,
     /// values), set by the host.
     pub debug: crate::debugging::LineState,
+    /// Lines changed since the last commit, for the gutter.
+    pub(crate) line_changes: changes::LineChanges,
     /// Where to scroll to when next drawn (`restore_scroll`).
     pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
@@ -751,6 +758,9 @@ impl EditorView {
         }
         self.prepare_assistance(id, session, &mut snapshot)?;
         self.follow_inline_hint(session, &snapshot);
+        if self.settings.change_marks {
+            self.line_changes.prepare(ui.ctx(), &snapshot);
+        }
         if let Some((revision, selection, job)) = &self.indent_job {
             let (revision, selection) = (*revision, *selection);
             match job.poll() {
@@ -849,8 +859,19 @@ impl EditorView {
         } else {
             (metrics.height + 2.0).max(18.0).round()
         };
+        // The change marks' lane, between the marks and the folds, kept
+        // while the file has a committed text so nothing shifts as it changes.
+        let change_lane = if self.settings.change_marks
+            && self.line_changes.tracked()
+            && !self.diff_active()
+        {
+            7.0
+        } else {
+            0.0
+        };
         let gutter_width = gutter_width
             + marks_width
+            + change_lane
             + if fold_gutter {
                 14.0
             } else if self.settings.line_numbers && !self.diff_active() {
@@ -911,6 +932,8 @@ impl EditorView {
         let mut laid_out_bytes = 0;
         let mut mark_clicked = None;
         let mut breakpoint_clicked = None;
+        let mut change_clicked = None;
+        let mut change_anchor = None;
         // Unnecessary (unused) code, at this revision, drawn faded; and
         // deprecated code, struck through.
         let faded: Vec<(std::ops::Range<usize>, layout::Marked)> = self
@@ -2359,6 +2382,19 @@ impl EditorView {
                 } else {
                     0.0
                 };
+                if change_lane > 0.0 {
+                    let lane = egui::Rect::from_min_max(
+                        egui::pos2(gutter.right() - after_lane - change_lane, y),
+                        egui::pos2(gutter.right() - after_lane, y + height),
+                    );
+                    if let Some(clicked) = self.paint_change_mark(ui, &painter, id, lane, row) {
+                        change_clicked = Some(clicked);
+                    }
+                    if self.line_changes.open.is_some_and(|(line, _)| line == row) {
+                        change_anchor = Some(egui::pos2(lane.right(), y + height));
+                    }
+                }
+                let after_lane = after_lane + change_lane;
                 let lane = egui::Rect::from_min_max(
                     egui::pos2(gutter.right() - after_lane - marks_width, y),
                     egui::pos2(gutter.right() - after_lane, y + metrics.height),
@@ -2396,7 +2432,7 @@ impl EditorView {
                             if marks_width > 0.0 {
                                 lane.left()
                             } else {
-                                gutter.right() - if fold_gutter { 14.0 } else { 0.0 }
+                                gutter.right() - change_lane - if fold_gutter { 14.0 } else { 0.0 }
                             },
                             y + height,
                         ),
@@ -2408,7 +2444,11 @@ impl EditorView {
                 if self.settings.line_numbers && !hides_number {
                     painter.text(
                         egui::pos2(
-                            gutter.right() - 3.0 - marks_width - if fold_gutter { 14.0 } else { 7.0 },
+                            gutter.right()
+                                - 3.0
+                                - marks_width
+                                - change_lane
+                                - if fold_gutter { 14.0 } else { 7.0 },
                             y,
                         ),
                         egui::Align2::RIGHT_TOP,
@@ -2432,6 +2472,22 @@ impl EditorView {
         if let Some(error) = failure {
             return Err(error);
         }
+        if let Some(line) = change_clicked {
+            self.line_changes.open = match self.line_changes.open {
+                Some((open, _)) if open == line => None,
+                _ => Some((line, snapshot.revision)),
+            };
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        self.change_popup(
+            ui,
+            id,
+            session,
+            &mut snapshot,
+            change_anchor,
+            change_clicked.is_some(),
+            now,
+        )?;
         if self.color_picker(ui, id, session, &mut snapshot, &color_hits, now)? {
             // The picker is what's hovered, not a symbol to ask the server about.
             hovered_symbol = None;

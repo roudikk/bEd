@@ -2,6 +2,7 @@
 //! branches, remotes, conflicts) and diff panels, over the workbench's
 //! `Root`. One `GitSession` owns the repository's state and the operation in
 //! flight; panels only show it. All Git and file I/O runs on workers.
+mod baselines;
 pub mod diff;
 mod history;
 mod panel;
@@ -49,7 +50,7 @@ impl Plugin for GitPlugin {
             .register_type::<HistoryPanel>()
             .register_type::<CommitDiffPanel>()
             .add_panel::<HistoryPanel>()
-            .add_systems(Update, (update, history::update_diffs))
+            .add_systems(Update, (update, history::update_diffs, baselines::update))
             // The session is the workspace folder's; the next one makes its own.
             .add_systems(OnWorkspaceClose, |world: &mut World| {
                 world.remove_resource::<GitSession>();

@@ -66,6 +66,12 @@ pub enum EditorCommand {
     ToggleFold,
     FoldAll,
     UnfoldAll,
+    /// To the next line changed since the last commit.
+    NextChange,
+    /// To the previous one.
+    PreviousChange,
+    /// Put back the committed lines of the change at the caret.
+    RevertChange,
 }
 
 impl EditorCommand {
@@ -85,6 +91,7 @@ impl EditorCommand {
                 | EditorCommand::OutdentLines
                 | EditorCommand::ToggleLineComment
                 | EditorCommand::ToggleBlockComment
+                | EditorCommand::RevertChange
         )
     }
 }
@@ -138,6 +145,9 @@ editor_actions! {
     ToggleFold, "editor.toggle_fold", "Toggle Fold", ToggleFold;
     FoldAll, "editor.fold_all", "Fold All", FoldAll;
     UnfoldAll, "editor.unfold_all", "Unfold All", UnfoldAll;
+    NextChange, "editor.next_change", "Next Change", NextChange;
+    PreviousChange, "editor.previous_change", "Previous Change", PreviousChange;
+    RevertChange, "editor.revert_change", "Revert Lines", RevertChange;
 }
 
 /// How each editor action is handled on a panel.
@@ -235,6 +245,9 @@ impl EditorView {
             EditorCommand::ToggleFold => self.fold_at_carets(snapshot, folding::FoldAction::Toggle),
             EditorCommand::FoldAll => self.fold_everything(snapshot),
             EditorCommand::UnfoldAll => self.unfold_all(),
+            EditorCommand::NextChange => self.navigate_change(snapshot, true)?,
+            EditorCommand::PreviousChange => self.navigate_change(snapshot, false)?,
+            EditorCommand::RevertChange => self.revert_change_at_caret(id, session, snapshot, now)?,
             EditorCommand::DeleteLine
             | EditorCommand::CopyLineUp
             | EditorCommand::CopyLineDown

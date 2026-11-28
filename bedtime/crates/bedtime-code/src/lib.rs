@@ -19,7 +19,7 @@ pub use editor::{
     TrimTrailingWhitespace, WrapLines,
 };
 pub use editor::{
-    ASIDE_SWITCH_WIDTH, AsideMode, EditorAside,
+    ASIDE_SWITCH_WIDTH, AsideMode, Baseline, EditorAside, LineBaselines,
     ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
     SymbolClicked, draw_editor, navigate_change,
 };

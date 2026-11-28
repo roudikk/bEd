@@ -216,6 +216,15 @@ pub struct Syntax {
     /// Behind deleted lines in a diff; without one, a faint tint of the error color.
     #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
     pub diff_deleted: Option<Rgba>,
+    /// The gutter's bar by lines added since the last commit; without one, the success color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub added_lines: Option<Rgba>,
+    /// The gutter's bar by lines changed since the last commit; without one, the terminal's blue.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub modified_lines: Option<Rgba>,
+    /// The gutter's mark where lines were deleted; without one, the error color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub deleted_lines: Option<Rgba>,
 }
 
 impl Syntax {
@@ -257,6 +266,9 @@ impl Syntax {
             self.deprecated,
             self.diff_inserted,
             self.diff_deleted,
+            self.added_lines,
+            self.modified_lines,
+            self.deleted_lines,
             self.current_line,
             self.matched_brace,
             self.indent_guide,

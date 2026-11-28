@@ -122,11 +122,21 @@ pub fn compare(
         return Some(Vec::new());
     }
     let (n, m) = (oe - prefix, ne - prefix);
-    if n.saturating_mul(m) > 1_000_000 || n == 0 || m == 0 {
-        return Some(vec![ChangeRange {
+    let whole = || {
+        vec![ChangeRange {
             old: prefix..oe,
             new: prefix..ne,
-        }]);
+        }]
+    };
+    if n == 0 || m == 0 {
+        return Some(whole());
+    }
+    // Big files changed in several places: Myers' walk costs the edits, not
+    // the lines; past `MAX_EDITS` it's one chunk.
+    if n.saturating_mul(m) > 1_000_000 {
+        return Some(
+            myers(&old[prefix..oe], &new[prefix..ne], prefix, cancel)?.unwrap_or_else(whole),
+        );
     }
     let cols = m + 1;
     let mut dp = vec![0u32; (n + 1) * cols];
@@ -171,6 +181,96 @@ pub fn compare(
         });
     }
     Some(ranges)
+}
+
+/// How many line edits Myers' walk takes on before calling it one chunk
+/// (its trail grows with their square).
+const MAX_EDITS: usize = 1500;
+
+/// The changes between `old` and `new` (lines from `offset` on) by Myers'
+/// shortest edit script; `Some(None)` when they take more than `MAX_EDITS`.
+fn myers(
+    old: &[String],
+    new: &[String],
+    offset: usize,
+    cancel: &AtomicBool,
+) -> Option<Option<Vec<ChangeRange>>> {
+    let (n, m) = (old.len() as isize, new.len() as isize);
+    let max = (n + m) as usize;
+    let limit = MAX_EDITS.min(max);
+    let zero = max + 1;
+    let mut v = vec![0isize; 2 * max + 3];
+    // `trail[d]`: the furthest reach on diagonals -(d+1)..=d+1 before step d.
+    let mut trail: Vec<Vec<isize>> = Vec::new();
+    let mut found = None;
+    'walk: for d in 0..=limit as isize {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        trail.push(v[zero - d as usize - 1..=zero + d as usize + 1].to_vec());
+        for k in (-d..=d).step_by(2) {
+            let at = |k: isize| (zero as isize + k) as usize;
+            let mut x = if k == -d || (k != d && v[at(k - 1)] < v[at(k + 1)]) {
+                v[at(k + 1)]
+            } else {
+                v[at(k - 1)] + 1
+            };
+            let mut y = x - k;
+            while x < n && y < m && old[x as usize] == new[y as usize] {
+                x += 1;
+                y += 1;
+            }
+            v[at(k)] = x;
+            if x >= n && y >= m {
+                found = Some(d);
+                break 'walk;
+            }
+        }
+    }
+    let Some(edits) = found else {
+        return Some(None);
+    };
+    // Back from the end: each step is a line deleted or inserted.
+    let (mut x, mut y) = (n, m);
+    let mut steps = Vec::with_capacity(edits as usize);
+    for d in (1..=edits).rev() {
+        let reach = &trail[d as usize];
+        let get = |k: isize| reach[(k + d + 1) as usize];
+        let k = x - y;
+        let previous = if k == -d || (k != d && get(k - 1) < get(k + 1)) {
+            k + 1
+        } else {
+            k - 1
+        };
+        let px = get(previous);
+        let py = px - previous;
+        x = px;
+        y = py;
+        // Inserted `new[py]` at `px`, or deleted `old[px]` at `py`.
+        steps.push((previous == k + 1, px as usize, py as usize));
+    }
+    steps.reverse();
+    let mut ranges: Vec<ChangeRange> = Vec::new();
+    for (inserted, o, a) in steps {
+        let (o, a) = (o + offset, a + offset);
+        if let Some(last) = ranges.last_mut()
+            && last.old.end == o
+            && last.new.end == a
+        {
+            if inserted {
+                last.new.end += 1;
+            } else {
+                last.old.end += 1;
+            }
+            continue;
+        }
+        ranges.push(if inserted {
+            ChangeRange { old: o..o, new: a..a + 1 }
+        } else {
+            ChangeRange { old: o..o + 1, new: a..a }
+        });
+    }
+    Some(Some(ranges))
 }
 
 struct Insertion {
@@ -599,7 +699,7 @@ impl EditorView {
             snapshot.revision,
             self.active_wrap(snapshot, self.settings.wrap.then_some(1)),
         ) else {
-            return Ok(());
+            return self.go_to_line_change(snapshot, forward);
         };
         let line = snapshot.text.line_of(self.selection.head);
         let range = if forward {
@@ -654,6 +754,34 @@ mod tests {
             &cancel,
         )
         .unwrap()
+    }
+    #[test]
+    fn big_files_changed_in_several_places_keep_each_change_apart() {
+        let old: String = (0..3000).map(|i| format!("line {i}
+")).collect();
+        let mut lines: Vec<String> = (0..3000).map(|i| format!("line {i}
+")).collect();
+        lines[2] = "changed
+".into();
+        lines.insert(1500, "added
+".into());
+        lines.remove(2900);
+        let new: String = lines.concat();
+        let cancel = AtomicBool::new(false);
+        let ranges = compare(&TextBuffer::from(old.as_str()), &TextBuffer::from(new.as_str()), &cancel).unwrap();
+        assert_eq!(
+            ranges,
+            [
+                ChangeRange { old: 2..3, new: 2..3 },
+                ChangeRange { old: 1500..1500, new: 1500..1501 },
+                ChangeRange { old: 2899..2900, new: 2900..2900 },
+            ]
+        );
+        let (o, n) = (lines_of(&old), lines_of(&new));
+        assert!(valid_ranges(&o, &n, &ranges));
+    }
+    fn lines_of(text: &str) -> Vec<String> {
+        lines(&TextBuffer::from(text), &AtomicBool::new(false)).unwrap()
     }
     #[test]
     fn changes_cover_unicode_empty_eof_crlf_and_bom_without_changing_bytes() {

@@ -105,6 +105,23 @@ pub const VSCODE: &Keymap = &[
         &[keys(SHIFT_ALT, KeyCode::ArrowDown)],
     ),
     ("editor.move_line_up", &[keys(ALT, KeyCode::ArrowUp)]),
+    // Changes since the last commit: VS Code's Alt+F5 and IntelliJ's
+    // Ctrl+Alt+Shift+arrows; IntelliJ's Rollback Lines.
+    (
+        "editor.next_change",
+        &[
+            keys(ALT, KeyCode::F5),
+            keys(PRIMARY_ALT.union(SHIFT), KeyCode::ArrowDown),
+        ],
+    ),
+    (
+        "editor.previous_change",
+        &[
+            keys(SHIFT_ALT, KeyCode::F5),
+            keys(PRIMARY_ALT.union(SHIFT), KeyCode::ArrowUp),
+        ],
+    ),
+    ("editor.revert_change", &[keys(PRIMARY_ALT, KeyCode::KeyZ)]),
     ("editor.move_line_down", &[keys(ALT, KeyCode::ArrowDown)]),
     (
         "editor.insert_line_above",

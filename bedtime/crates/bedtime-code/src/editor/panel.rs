@@ -69,6 +69,13 @@ bedtime_workbench::settings! {
             description: "Where the caret is in the file's structure, above the text",
             apply: |world, shown| world.resource_mut::<EditorDefaults>().breadcrumbs = *shown,
         }
+        pub ChangeMarks: bool {
+            default: true,
+            key: "editor.change_marks",
+            label: "Change marks",
+            description: "Mark lines changed since the last commit in the gutter",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().change_marks = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -94,6 +101,8 @@ pub struct EditorDefaults {
     pub insert_final_newline: bool,
     /// A strip above the text naming the entries around the caret.
     pub breadcrumbs: bool,
+    /// Lines changed since the last commit, marked in the gutter.
+    pub change_marks: bool,
 }
 
 impl Default for EditorDefaults {
@@ -107,6 +116,7 @@ impl Default for EditorDefaults {
             trim_trailing_whitespace: false,
             insert_final_newline: false,
             breadcrumbs: true,
+            change_marks: true,
         }
     }
 }
@@ -149,6 +159,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<LineNumbers>()
                 .register_setting::<AutoCloseBrackets>()
                 .register_setting::<Breadcrumbs>()
+                .register_setting::<ChangeMarks>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -192,7 +203,10 @@ impl Plugin for CodePlugin {
             .add_editor_command::<Unfold>()
             .add_editor_command::<ToggleFold>()
             .add_editor_command::<FoldAll>()
-            .add_editor_command::<UnfoldAll>();
+            .add_editor_command::<UnfoldAll>()
+            .add_editor_command::<NextChange>()
+            .add_editor_command::<PreviousChange>()
+            .add_editor_command::<RevertChange>();
         // Their menu items: a Selection menu while an editor is open (as VS
         // Code's), comments in Edit, folding in View.
         let selection = StandardMenu::Custom("Selection");
@@ -222,7 +236,10 @@ impl Plugin for CodePlugin {
             .add_menu_item::<Unfold>(View, "editor")
             .add_menu_item::<ToggleFold>(View, "editor")
             .add_menu_item::<FoldAll>(View, "editor")
-            .add_menu_item::<UnfoldAll>(View, "editor");
+            .add_menu_item::<UnfoldAll>(View, "editor")
+            .add_menu_item::<NextChange>(Edit, "navigate")
+            .add_menu_item::<PreviousChange>(Edit, "navigate")
+            .add_menu_item::<RevertChange>(Edit, "code");
         app.register_type::<EditorPanel>()
             .register_viewer::<TextBuffer, EditorPanel>("Text Editor")
             .formats([bedtime_workbench::TEXT])
@@ -510,6 +527,7 @@ fn draw(
         };
     }
     editor.view.settings.read_only = !info.writable;
+    world.get_resource_or_init::<LineBaselines>();
     let defaults = world
         .get_resource::<EditorDefaults>()
         .copied()
@@ -518,6 +536,15 @@ fn draw(
     editor.view.settings.line_numbers = defaults.line_numbers;
     editor.view.settings.auto_close = defaults.auto_close;
     editor.view.settings.highlight_occurrences = defaults.highlight_occurrences;
+    editor.view.settings.change_marks = defaults.change_marks;
+    let baseline = defaults
+        .change_marks
+        .then(|| {
+            let file = world.bedtime().document_file(document)?;
+            world.get_resource::<LineBaselines>()?.files.get(&file).cloned()
+        })
+        .flatten();
+    editor.view.line_changes.set_baseline(baseline);
     editor.view.language = crate::syntax::document_language(world, document, &info.title);
     editor.view.has_syntax = editor.view.language.is_some();
     match world.get::<crate::syntax::DocumentSyntax>(document.entity()) {
