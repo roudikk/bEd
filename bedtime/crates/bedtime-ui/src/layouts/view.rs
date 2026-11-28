@@ -1299,7 +1299,7 @@ fn draw(
             .unwrap();
         let show_tabs = shows_tab_bar(settings.tab_bar, group.tabs.len(), areas);
         let bar_height = if show_tabs {
-            frame.metrics.font_size + 15.0
+            frame.metrics.font_size + 19.0
         } else {
             0.0
         };
@@ -1383,7 +1383,7 @@ fn draw(
             .iter()
             .map(|t| {
                 // Measure and paint the same shaped label, including italics.
-                let extra = 37.0
+                let extra = 45.0
                     + if t.dirty { 8.0 } else { 0.0 }
                     + if t.icon.is_some() {
                         frame.metrics.font_size + 5.0
@@ -1453,7 +1453,7 @@ fn draw(
             state.tab_bounds.insert(tab.entity, clipped);
             on_tab |= clipped.contains(mouse);
             let close = Rect::from_corners(
-                Vec2::new((position.max.x - 21.0).max(tabs_min.x), position.min.y),
+                Vec2::new((position.max.x - 25.0).max(tabs_min.x), position.min.y),
                 position.max.min(bar.max),
             );
             let (close_hover, close_pressed) = if settings.panel_closure && !tab.pinned {
@@ -1498,21 +1498,24 @@ fn draw(
                 hovered || close_hover,
                 hover_seconds,
             );
-            if hover > 0.0 {
+            // Each tab a rounded chip inset in the bar: the open one filled
+            // (and, in the focused area, underlined in the accent), the one
+            // under the pointer tinted.
+            let chip = Rect::from_corners(
+                Vec2::new(position.min.x + 2.0, bar.min.y + 4.0),
+                Vec2::new(position.max.x - 1.0, bar.max.y - 4.0),
+            );
+            let fill = if selected { 0.10 } else { 0.0 } + 0.06 * hover;
+            if fill > 0.0 {
                 let mut tint = p.text;
-                tint[3] = 0.12;
-                let mut background = position;
-                background.min.x = clipped.min.x;
-                background.max.x = clipped.max.x;
-                background.min.y = background.max.y - background.height() * hover;
-                tabs_painter.rect_filled(
-                    er(background),
-                    egui::CornerRadius {
-                        sw: 0,
-                        se: 0,
-                        ..egui::CornerRadius::from(settings.rounding)
-                    },
-                    crate::theme::color(tint),
+                tint[3] = fill;
+                tabs_painter.rect_filled(er(chip), 6.0, crate::theme::color(tint));
+            }
+            if selected && focused == Some(group.entity) {
+                let y = bar.max.y - 1.5;
+                tabs_painter.line_segment(
+                    [egui::pos2(chip.min.x + 8.0, y), egui::pos2(chip.max.x - 8.0, y)],
+                    egui::Stroke::new(2.0, crate::theme::color(p.accent)),
                 );
             }
             let emphasis = frame.animate_bool_with_duration(
@@ -1522,7 +1525,7 @@ fn draw(
             );
             let text = crate::theme::color(crate::theme::mix(p.muted, p.text, emphasis));
             let text_x = position.min.x
-                + 8.0
+                + 12.0
                 + if tab.icon.is_some() {
                     frame.metrics.font_size + 5.0
                 } else {
@@ -1530,7 +1533,7 @@ fn draw(
                 };
             tabs_painter
                 .with_clip_rect(er(Rect::from_corners(
-                    Vec2::new(position.min.x + 8.0, bar.min.y),
+                    Vec2::new(position.min.x + 12.0, bar.min.y),
                     Vec2::new(close.min.x - 3.0, bar.max.y),
                 )))
                 .galley(
@@ -1545,7 +1548,7 @@ fn draw(
                 frame.icon_at(
                     icon,
                     [
-                        position.min.x + 8.0,
+                        position.min.x + 12.0,
                         bar.center().y - frame.metrics.font_size * 0.5,
                     ],
                     frame.metrics.font_size,

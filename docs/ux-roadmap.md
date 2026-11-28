@@ -67,7 +67,7 @@ These came from you during the work; they're done when ticked.
   without line numbers (Android Studio's), the caret staying put.
 - [x] **Settings' Keyboard Shortcuts page keeps the sidebar**: its list
   covered the sections, and long shortcut lists pushed rows' names aside.
-- [ ] **Area tabs redesigned**: roomier tabs, a clear hover, and an active tab
+- [x] **Area tabs redesigned**: roomier tabs, a clear hover, and an active tab
   that stands out (not just whiter text).
 - [ ] **Status bar redesigned**: sections set apart, items vertically centred,
   the left and right groups tidy.
