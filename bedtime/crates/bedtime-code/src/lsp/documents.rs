@@ -137,6 +137,8 @@ struct Definitions {
     latest: Option<RequestOrigin>,
     /// The latest asked for Quick Definition: shown, not gone to.
     quick: bool,
+    /// The latest is Go to Super's: this member is looked for in it.
+    member: Option<String>,
     /// Where the latest was asked: its byte in the document.
     byte: usize,
     next_ticket: u64,
@@ -272,11 +274,26 @@ pub fn go_to_definition(world: &mut World, panel: Entity, byte: usize) -> Result
     definitions.latest = Some(origin);
     definitions.byte = byte;
     definitions.quick = false;
+    definitions.member = None;
     world
         .get::<LanguageServer>(server)
         .unwrap()
         .handle
         .definition(origin, byte)?;
+    Ok(())
+}
+
+/// Go to Super: the definition of the supertype at `byte`, then `member`
+/// in it, if one's wanted.
+pub(super) fn super_definition(
+    world: &mut World,
+    panel: Entity,
+    byte: usize,
+    member: Option<String>,
+) -> Result<(), String> {
+    go_to_definition(world, panel, byte)?;
+    let mut definitions = world.resource_mut::<Definitions>();
+    definitions.member = member;
     Ok(())
 }
 
@@ -614,6 +631,25 @@ fn open_definition(
     origin: RequestOrigin,
     result: Result<Vec<Location>, String>,
 ) {
+    // Go to Super: the supertype's file, at the member overridden.
+    let member = world.resource_mut::<Definitions>().member.take();
+    if let Some(member) = member {
+        let opened = result.and_then(|locations| {
+            let location = locations.first().ok_or("No supertype found")?;
+            let at = super::supers::member_location(location, &member)
+                .unwrap_or((location.range.start.line, location.range.start.character));
+            world
+                .bedtime_mut()
+                .open_path(&location.uri.path(), PathOptions { line: Some(at), ..default() })
+                .map(|_| ())
+        });
+        if let Err(error) = opened {
+            world
+                .bedtime_mut()
+                .notify(Notification::warning(format!("Go to Super: {error}")));
+        }
+        return;
+    }
     // On the declaration itself, as IntelliJ has it: its usages instead.
     // Some servers (kotlin-lsp) answer a declaration with no definition.
     if let Ok(locations) = &result

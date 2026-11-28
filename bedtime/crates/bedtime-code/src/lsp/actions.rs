@@ -44,6 +44,22 @@ impl Action for GoToImplementation {
     const LABEL: &'static str = "Go to Implementation";
 }
 
+/// IntelliJ's Go to Type Declaration (Ctrl+Shift+B): where the type of
+/// the name at the caret is declared.
+pub struct GoToTypeDefinition;
+impl Action for GoToTypeDefinition {
+    const KEY: &'static str = "code.go_to_type_definition";
+    const LABEL: &'static str = "Go to Type Definition";
+}
+
+/// IntelliJ's Go to Super Method (Ctrl+U): the type a class extends, the
+/// member an override overrides.
+pub struct GoToSuper;
+impl Action for GoToSuper {
+    const KEY: &'static str = "code.go_to_super";
+    const LABEL: &'static str = "Go to Super";
+}
+
 pub struct FindReferences;
 impl Action for FindReferences {
     const KEY: &'static str = "code.find_references";
@@ -131,6 +147,32 @@ pub(crate) fn install(app: &mut App) {
             .available_when(editing),
         )
         .add_action_handler::<FormatDocument>(Handler::new(format).available_when(editing))
+        .add_action_handler::<GoToTypeDefinition>(
+            Handler::new(|world, invocation| {
+                let (panel, _) = editor(world, &invocation)?;
+                let byte = world.get::<EditorPanel>(panel).unwrap().view.selection().head();
+                ask(world, panel, Ask::TypeDefinition { byte })
+            })
+            .available_when(editing),
+        )
+        .add_action_handler::<GoToSuper>(
+            Handler::new(|world, invocation| {
+                let (panel, _) = editor(world, &invocation)?;
+                let byte = world.get::<EditorPanel>(panel).unwrap().view.selection().head();
+                let text = world
+                    .get::<DocumentReference>(panel)
+                    .and_then(|r| {
+                        let workbench = world.bedtime();
+                        let handle = workbench.cast_document::<TextBuffer>(r.document()).ok()?;
+                        Some(workbench.read_document(handle).ok()?.to_string())
+                    })
+                    .ok_or("No text")?;
+                let (at, member) = super::supers::target(&text, byte)
+                    .ok_or("Nothing here extends or overrides anything")?;
+                super::documents::super_definition(world, panel, at, member)
+            })
+            .available_when(editing),
+        )
         .add_action_handler::<OptimizeImports>(
             Handler::new(|world, invocation| {
                 let (panel, _) = editor(world, &invocation)?;
@@ -487,6 +529,7 @@ fn label(kind: AskKind) -> &'static str {
         AskKind::Rename => "Rename",
         AskKind::References => "Find References",
         AskKind::Implementations => "Go to Implementation",
+        AskKind::TypeDefinition => "Go to Type Definition",
         AskKind::Format => "Format",
         AskKind::OrganizeImports => "Optimize Imports",
         AskKind::Symbols => "Search Everywhere",
@@ -641,6 +684,9 @@ fn respond(
             ),
         },
         Answer::References(locations) => show_usages(world, panel, locations),
+        Answer::Implementations(locations) if kind == AskKind::TypeDefinition => {
+            usages::show_found(world, panel, locations, usages::Found::TypeDefinitions)
+        }
         Answer::Implementations(locations) => {
             usages::show_found(world, panel, locations, usages::Found::Implementations)
         }

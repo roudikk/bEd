@@ -179,6 +179,9 @@ pub const VSCODE: &Keymap = &[
     ("code.quick_definition", &[keys(PRIMARY_SHIFT, KeyCode::KeyI)]),
     // IntelliJ's Go to Implementation.
     ("code.go_to_implementation", &[keys(PRIMARY_ALT, KeyCode::KeyB)]),
+    // IntelliJ's Go to Type Declaration and Go to Super Method.
+    ("code.go_to_type_definition", &[keys(PRIMARY_SHIFT, KeyCode::KeyB)]),
+    ("code.go_to_super", &[keys(PRIMARY, KeyCode::KeyU)]),
     // IntelliJ's Rename (Shift+F6).
     ("code.rename", &[keys(SHIFT, KeyCode::F6)]),
     // IntelliJ's Next / Previous Highlighted Error.

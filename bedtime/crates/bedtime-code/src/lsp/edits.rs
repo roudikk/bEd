@@ -24,6 +24,8 @@ pub enum Ask {
     References { byte: usize },
     /// What implements (or overrides) the symbol at `byte`.
     Implementations { byte: usize },
+    /// The type of the symbol at `byte`, where it's declared.
+    TypeDefinition { byte: usize },
     /// Format the whole document.
     Format { tab_size: u32, spaces: bool },
     /// The workspace's symbols matching `query` (Search Everywhere).
@@ -39,6 +41,7 @@ pub enum AskKind {
     Rename,
     References,
     Implementations,
+    TypeDefinition,
     Format,
     Symbols,
 }
@@ -53,6 +56,7 @@ impl Ask {
             Self::Rename { .. } => AskKind::Rename,
             Self::References { .. } => AskKind::References,
             Self::Implementations { .. } => AskKind::Implementations,
+            Self::TypeDefinition { .. } => AskKind::TypeDefinition,
             Self::Symbols { .. } => AskKind::Symbols,
             Self::Format { .. } => AskKind::Format,
         }

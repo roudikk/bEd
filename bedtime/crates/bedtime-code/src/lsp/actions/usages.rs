@@ -44,6 +44,7 @@ pub enum Found {
     #[default]
     Usages,
     Implementations,
+    TypeDefinitions,
 }
 
 impl Found {
@@ -51,6 +52,7 @@ impl Found {
         match self {
             Found::Usages => "Usages of ",
             Found::Implementations => "Implementations of ",
+            Found::TypeDefinitions => "Type of ",
         }
     }
 
@@ -58,6 +60,7 @@ impl Found {
         let one = match self {
             Found::Usages => "usage",
             Found::Implementations => "implementation",
+            Found::TypeDefinitions => "type",
         };
         if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
     }
@@ -243,6 +246,7 @@ pub(super) fn show_found(world: &mut World, panel: Entity, locations: Vec<Locati
             Notification::info(match found {
                 Found::Usages => format!("No usages of {of}"),
                 Found::Implementations => format!("Nothing implements {of}"),
+                Found::TypeDefinitions => format!("No type found for {of}"),
             }),
         ),
         [only] => {

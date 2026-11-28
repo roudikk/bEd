@@ -227,6 +227,7 @@ struct Capabilities {
     rename: bool,
     references: bool,
     implementation: bool,
+    type_definition: bool,
     workspace_symbols: bool,
     formatting: bool,
     /// `textDocument/diagnostic`: the server's problems are asked for, not
@@ -1320,7 +1321,7 @@ impl Runtime {
                         AskKind::References => {
                             Answer::References(parse_references(value, encoding)?)
                         }
-                        AskKind::Implementations => Answer::Implementations(
+                        AskKind::Implementations | AskKind::TypeDefinition => Answer::Implementations(
                             super::edits::parse_locations(value, encoding)?,
                         ),
                         AskKind::Symbols => {
@@ -1358,6 +1359,7 @@ impl Runtime {
             AskKind::Rename => self.capabilities.rename,
             AskKind::References => self.capabilities.references,
             AskKind::Implementations => self.capabilities.implementation,
+            AskKind::TypeDefinition => self.capabilities.type_definition,
             AskKind::Format => self.capabilities.formatting,
             AskKind::Symbols => self.capabilities.workspace_symbols,
         };
@@ -1423,6 +1425,10 @@ impl Runtime {
             ),
             Ask::Implementations { byte } => (
                 "textDocument/implementation",
+                json!({"textDocument": document, "position": encoding.position(text, byte)?}),
+            ),
+            Ask::TypeDefinition { byte } => (
+                "textDocument/typeDefinition",
                 json!({"textDocument": document, "position": encoding.position(text, byte)?}),
             ),
             Ask::Symbols { query } => ("workspace/symbol", json!({"query": query})),
@@ -1678,6 +1684,9 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
             .is_some_and(|v| v == true || v.is_object()),
         implementation: c
             .get("implementationProvider")
+            .is_some_and(|v| v == true || v.is_object()),
+        type_definition: c
+            .get("typeDefinitionProvider")
             .is_some_and(|v| v == true || v.is_object()),
         formatting: c
             .get("documentFormattingProvider")
