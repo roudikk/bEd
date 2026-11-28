@@ -101,6 +101,13 @@ pub(crate) fn newline(
         Some(b'(') => Some(b')'),
         _ => None,
     };
+    // After a statement ended on a continuation line (`.run();` under
+    // `App::new()`), the next line goes back to where the statement began.
+    let indent = if smart && previous == Some(b';') {
+        statement_indent(text, range.start - 1).unwrap_or(indent)
+    } else {
+        indent
+    };
     let mut replacement = TextBuffer::from(eol).concat(&indent);
     if smart && closing.is_some() {
         replacement = replacement.concat(&TextBuffer::from(style.unit()));
@@ -110,6 +117,51 @@ pub(crate) fn newline(
         replacement = replacement.concat(&TextBuffer::from(eol)).concat(&indent);
     }
     (BufferEdit::new(range, replacement), head)
+}
+
+/// The indentation of the line a statement ending at `end` (its `;`)
+/// starts on: back past balanced brackets to the previous `;` or an opening
+/// `{`, then the first character after it. `None` when that's the line
+/// `end` is on, or it's too far back to look.
+fn statement_indent(text: &TextBuffer, end: usize) -> Option<TextBuffer> {
+    const LOOK_BACK: usize = 20_000;
+    let mut depth = 0usize;
+    let mut boundary = None;
+    for at in (end.saturating_sub(LOOK_BACK)..end).rev() {
+        match text.byte(at)? {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' if depth > 0 => depth -= 1,
+            b'{' | b';' => {
+                boundary = Some(at + 1);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let boundary = boundary.or((end <= LOOK_BACK).then_some(0))?;
+    // The statement's first character: past whitespace, and past lines that
+    // are only comments.
+    let mut at = boundary;
+    loop {
+        while at < end && matches!(text.byte(at), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            at += 1;
+        }
+        let line = text.line_of(at);
+        let line_end = text.line_range(line).end;
+        let starts_comment = text.byte(at) == Some(b'/') && text.byte(at + 1) == Some(b'/')
+            || text.byte(at) == Some(b'#') && text.byte(at + 1) != Some(b'[');
+        if starts_comment && line_end < end {
+            at = line_end;
+            continue;
+        }
+        break;
+    }
+    let line = text.line_of(at);
+    if line == text.line_of(end) {
+        return None;
+    }
+    let start = text.line_start(line);
+    Some(text.slice(start..leading_end(text, line, at)))
 }
 
 /// Tab/Shift+Tab on a selection replace one contiguous span, producing one
@@ -184,4 +236,34 @@ pub(crate) fn indent_cancellable(
         shift += insert.len() as isize - remove as isize;
     }
     Some((BufferEdit::new(start..end, replacement.finish()), mapped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enter_after(text: &str, after: &str) -> String {
+        let buffer = TextBuffer::from(text);
+        let at = text.find(after).unwrap() + after.len();
+        let selection = TextSelection::caret(&buffer, at).unwrap();
+        let (edit, _) = newline(&buffer, selection, Indentation::FourSpaces, true);
+        let mut out = text.to_owned();
+        out.replace_range(edit.range(), &edit.replacement().to_string());
+        out
+    }
+
+    #[test]
+    fn a_statement_ended_on_a_continuation_line_goes_back_to_its_start() {
+        let chained = "fn main() {\n    App::new()\n        // First\n        .add_plugins(app::AppPlugin)\n        .add_plugins((\n            a::A,\n        ))\n        .run();\n}\n";
+        assert!(enter_after(chained, ".run();").contains(".run();\n    \n}"));
+        // A call's closing parenthesis on its own line.
+        let call = "fn f() {\n    let x = foo(\n        a,\n    );\n}\n";
+        assert!(enter_after(call, "    );").contains("    );\n    \n}"));
+        // A statement on one line keeps its indentation.
+        let plain = "fn f() {\n    if x {\n        y();\n    }\n}\n";
+        assert!(enter_after(plain, "y();").contains("        y();\n        \n"));
+        // Kotlin chain.
+        let kotlin = "fun f() {\n    val s = list\n        .map { it }\n        .size;\n}\n";
+        assert!(enter_after(kotlin, ".size;").contains(".size;\n    \n}"));
+    }
 }
