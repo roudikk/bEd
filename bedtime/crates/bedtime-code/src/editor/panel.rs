@@ -519,6 +519,9 @@ pub struct EditorPanel {
     /// gutter's "Is implemented by" marks.
     #[reflect(ignore)]
     implementables: (u64, Vec<crate::hierarchy::Implementable>),
+    /// The document's `.editorconfig` properties, read when it opens.
+    #[reflect(ignore)]
+    editorconfig: Option<(DocumentId, super::EditorConfig)>,
 }
 
 /// Files whose Cmd/Ctrl-clicks something other than a language server
@@ -881,6 +884,17 @@ fn draw(
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
     editor.view.settings.wrap_marks = defaults.wrap_marks;
     editor.view.settings.annotate = editor.annotate;
+    if editor.editorconfig.as_ref().is_none_or(|(of, _)| *of != document) {
+        let config = world
+            .bedtime()
+            .document_file(document)
+            .map(|file| super::EditorConfig::of(&file))
+            .unwrap_or_default();
+        editor.editorconfig = Some((document, config));
+    }
+    if let Some(indentation) = editor.editorconfig.as_ref().and_then(|(_, c)| c.indentation) {
+        editor.view.settings.indentation = indentation;
+    }
     let file = (defaults.change_marks || defaults.inline_blame || editor.annotate)
         .then(|| world.bedtime().document_file(document))
         .flatten();

@@ -16,6 +16,8 @@ pub mod diff;
 mod changes;
 mod transform;
 mod rainbow;
+mod editorconfig;
+pub use editorconfig::EditorConfig;
 pub use changes::{Baseline, BlameCommit, FileBlame, LineBaselines};
 mod lines;
 mod pairs;

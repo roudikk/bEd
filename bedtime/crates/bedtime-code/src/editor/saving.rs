@@ -181,7 +181,15 @@ fn tidy(world: &mut World, document: DocumentId) -> Result<(), String> {
         .get_resource::<EditorDefaults>()
         .copied()
         .unwrap_or_default();
-    if !defaults.trim_trailing_whitespace && !defaults.insert_final_newline {
+    // The file's .editorconfig says first.
+    let config = world
+        .bedtime()
+        .document_file(document)
+        .map(|file| super::EditorConfig::of(&file))
+        .unwrap_or_default();
+    let trim = config.trim_trailing_whitespace.unwrap_or(defaults.trim_trailing_whitespace);
+    let final_newline = config.insert_final_newline.unwrap_or(defaults.insert_final_newline);
+    if !trim && !final_newline {
         return Ok(());
     }
     let info = world
@@ -200,8 +208,8 @@ fn tidy(world: &mut World, document: DocumentId) -> Result<(), String> {
         .clone();
     let edits = tidy_edits(
         &text,
-        defaults.trim_trailing_whitespace && !markdown,
-        defaults.insert_final_newline,
+        trim && (!markdown || config.trim_trailing_whitespace == Some(true)),
+        final_newline,
     );
     if edits.is_empty() {
         return Ok(());

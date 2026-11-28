@@ -62,7 +62,7 @@ These came from you during the work; they're done when ticked.
     `.let`, `.val`, `.for`, `.return`, `.println`).
 21. [ ] **Live templates / snippets**: user snippets per language with tab
     stops, a settings editor, and `sout`/`main`/`fn`… defaults.
-22. [ ] **EditorConfig** support: indent, line ending, final newline,
+22. [x] **EditorConfig** support: indent, line ending, final newline,
     trailing whitespace from `.editorconfig`.
 23. [x] **Line endings and encoding** switchers in the status bar (LF/CRLF,
     UTF-8…) and Convert.
