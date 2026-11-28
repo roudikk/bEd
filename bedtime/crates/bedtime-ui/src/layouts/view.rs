@@ -13,6 +13,10 @@ use std::{collections::HashMap, sync::Arc};
 
 const PANEL_BORDER_WIDTH: f32 = 1.0;
 /// Longer titles are shortened in the middle.
+/// A tab pill's gap above and below in its bar.
+const TAB_INSET: f32 = 5.0;
+/// The gap between two tab pills.
+const TAB_GAP: f32 = 4.0;
 const MAX_TAB_WIDTH: f32 = 210.0;
 
 fn allows_panel_edit(settings: LayoutSurface, edit: &LayoutEdit) -> bool {
@@ -1376,7 +1380,8 @@ fn draw(
         } else {
             bar
         };
-        let tabs_min = bar.min;
+        // The first pill as far from the area's edge as from the bar's top.
+        let tabs_min = bar.min + Vec2::X * (TAB_INSET - TAB_GAP * 0.5);
         let font = egui::FontId::proportional(frame.metrics.font_size);
         let labels: Vec<_> = group
             .tabs
@@ -1498,46 +1503,34 @@ fn draw(
                 hovered || close_hover,
                 hover_seconds,
             );
-            // Flat tabs, as IntelliJ's new UI and Android Studio draw them:
-            // each fills its whole slot of the bar (top to the bar's rule,
-            // edge to edge), the open one tinted and underlined across its
-            // full width (the accent in the focused area, quieter elsewhere),
-            // the one under the pointer lightly tinted. Only a tab against
-            // the area's rounded corner takes that corner.
-            let slot = Rect::from_corners(
-                Vec2::new(position.min.x, bar.min.y),
-                Vec2::new(position.max.x + 1.0, bar.max.y),
+            // Each tab a pill, inset evenly in the bar (the same gap above,
+            // below and between them, and from the area's edge). The open one
+            // is filled: with the accent in the focused area, so it stands
+            // out without an underline, and a neutral tint elsewhere; the one
+            // under the pointer is tinted lightly.
+            let pill = Rect::from_corners(
+                Vec2::new(position.min.x + TAB_GAP * 0.5, bar.min.y + TAB_INSET),
+                Vec2::new(position.max.x + 1.0 - TAB_GAP * 0.5, bar.max.y - TAB_INSET),
             );
-            let corner = if slot.min.x <= s.min.x + 0.5 {
-                egui::CornerRadius {
-                    nw: settings.rounding.min(255.0) as u8,
-                    ..Default::default()
-                }
-            } else {
-                egui::CornerRadius::ZERO
+            let radius = pill.height() * 0.5;
+            let tint = |color: [f32; 4], alpha: f32| {
+                let mut color = color;
+                color[3] = alpha;
+                crate::theme::color(color)
             };
-            let fill = if selected { 0.07 } else { 0.0 } + 0.045 * hover;
-            if fill > 0.0 {
-                let mut tint = p.text;
-                tint[3] = fill;
-                tabs_painter.rect_filled(er(slot), corner, crate::theme::color(tint));
-            }
-            if selected {
-                let line = if focused == Some(group.entity) {
-                    p.accent
-                } else {
-                    let mut line = p.muted;
-                    line[3] *= 0.55;
-                    line
-                };
-                tabs_painter.rect_filled(
-                    er(Rect::from_corners(
-                        Vec2::new(slot.min.x, bar.max.y - 2.0),
-                        Vec2::new(slot.max.x, bar.max.y),
-                    )),
-                    0.0,
-                    crate::theme::color(line),
+            if selected && focused == Some(group.entity) {
+                tabs_painter.rect_filled(er(pill), radius, tint(p.accent, 0.20 + 0.06 * hover));
+                tabs_painter.rect_stroke(
+                    er(pill),
+                    radius,
+                    egui::Stroke::new(1.0, tint(p.accent, 0.45)),
+                    egui::StrokeKind::Inside,
                 );
+            } else {
+                let fill = if selected { 0.11 } else { 0.0 } + 0.06 * hover;
+                if fill > 0.0 {
+                    tabs_painter.rect_filled(er(pill), radius, tint(p.text, fill));
+                }
             }
             let emphasis = frame.animate_bool_with_duration(
                 response.id.with("text-color"),
