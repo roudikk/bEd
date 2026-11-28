@@ -77,6 +77,14 @@ impl Action for RefreshRunTargets {
     const LABEL: &'static str = "Refresh Run Targets";
 }
 
+/// Open the workspace's shared run targets (`.bed/run.toml`), written
+/// first with an example when there's none.
+pub struct EditRunTargets;
+impl Action for EditRunTargets {
+    const KEY: &'static str = "gradle.edit_run_targets";
+    const LABEL: &'static str = "Edit Run Targets";
+}
+
 /// Boot the first Android virtual device.
 pub struct StartAndroidEmulator;
 impl Action for StartAndroidEmulator {
@@ -128,6 +136,10 @@ impl Plugin for GradlePlugin {
                     Ok(())
                 })
                 .available_when(|world, _| world.resource::<RunTargets>().has_targets()),
+            )
+            .add_action_handler::<EditRunTargets>(
+                Handler::new(edit_run_targets)
+                    .available_when(|world, _| world.resource::<RunTargets>().workspace.is_some()),
             )
             .add_action_handler::<StartAndroidEmulator>(
                 Handler::new(start_emulator).available_when(|world, _| {
@@ -640,6 +652,49 @@ fn run_again(world: &mut World, _: ActionInvocation) -> ActionResult {
         .map(|target| target.id.clone())
         .ok_or("Nothing has run yet")?;
     run(world, &id)
+}
+
+/// The example a new `.bed/run.toml` starts with.
+const RUN_TOML_EXAMPLE: &str = "# Run targets shared with everyone who checks out this project: each
+# shows in the Run menu beside the ones bEd finds. Check this file in.
+#
+# [[target]]
+# name = \"Dev server\"          # what the Run menu calls it
+# command = \"npm run dev\"      # run by the shell (cmd on Windows, sh elsewhere)
+# cwd = \"web\"                  # optional: from the project's root
+# env = { PORT = \"3000\" }      # optional
+";
+
+fn edit_run_targets(world: &mut World, _: ActionInvocation) -> ActionResult {
+    open_run_targets(world).map_err(Into::into)
+}
+
+/// Open `.bed/run.toml`, written first with an example when there's none.
+pub fn open_run_targets(world: &mut World) -> Result<(), String> {
+    let root = world
+        .resource::<RunTargets>()
+        .workspace
+        .clone()
+        .ok_or("No workspace is open")?;
+    let path = root.join(workspace_targets::FILE);
+    if !path.exists() {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        }
+        std::fs::write(&path, RUN_TOML_EXAMPLE).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    world
+        .bedtime_mut()
+        .open_path(
+            &path,
+            // With the code, not in a narrow side panel that has the focus.
+            bedtime_workbench::PathOptions {
+                place: Some(bedtime_workbench::Placement::Largest),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// The shared targets, read again if their file changed.

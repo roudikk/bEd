@@ -151,6 +151,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     let mut picked = None;
     let mut stop = false;
     let mut refresh = false;
+    let mut edit_targets = false;
     // Stop (rightmost, as IntelliJ's) while anything runs: the selected
     // target if it's running, else all of them.
     let selected_running = selected.as_ref().is_some_and(|target| {
@@ -356,12 +357,20 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
             if ui.button(<gradle::RefreshRunTargets as Action>::LABEL).clicked() {
                 refresh = true;
             }
+            if ui
+                .button(<gradle::EditRunTargets as Action>::LABEL)
+                .on_hover_text("The project's own targets, in .bed/run.toml: a name and a command each, checked in for everyone")
+                .clicked()
+            {
+                edit_targets = true;
+            }
         });
 
     if chosen.is_none()
         && picked.is_none()
         && !stop
         && !refresh
+        && !edit_targets
         && !list_devices
         && device_picked.is_none()
         && debug.is_none()
@@ -372,6 +381,11 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     world.commands().queue(move |world: &mut World| {
         if stop {
             gradle::stop(world);
+        }
+        if edit_targets {
+            if let Err(error) = gradle::open_run_targets(world) {
+                world.bedtime_mut().notify(bedtime::workbench::Notification::error(format!("Edit Run Targets: {error}")));
+            }
         }
         if refresh {
             gradle::refresh(world);
