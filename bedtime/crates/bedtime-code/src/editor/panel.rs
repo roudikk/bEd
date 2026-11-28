@@ -119,6 +119,13 @@ bedtime_workbench::settings! {
             description: "The class and function the view's top is inside, pinned there",
             apply: |world, on| world.resource_mut::<EditorDefaults>().sticky_scroll = *on,
         }
+        pub WrapMarks: bool {
+            default: true,
+            key: "editor.wrap_marks",
+            label: "Wrapped-line marks",
+            description: "A mark in the gutter by a wrapped line's continued rows",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().wrap_marks = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -155,6 +162,7 @@ pub struct EditorDefaults {
     /// Ctrl (Cmd) and the wheel zoom an editor.
     pub wheel_zoom: bool,
     pub sticky_scroll: bool,
+    pub wrap_marks: bool,
 }
 
 impl Default for EditorDefaults {
@@ -175,6 +183,7 @@ impl Default for EditorDefaults {
             show_whitespace: false,
             wheel_zoom: true,
             sticky_scroll: true,
+            wrap_marks: true,
         }
     }
 }
@@ -310,6 +319,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<ShowWhitespace>()
                 .register_setting::<WheelZoom>()
                 .register_setting::<StickyScroll>()
+                .register_setting::<WrapMarks>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -869,6 +879,7 @@ fn draw(
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
+    editor.view.settings.wrap_marks = defaults.wrap_marks;
     editor.view.settings.annotate = editor.annotate;
     let file = (defaults.change_marks || defaults.inline_blame || editor.annotate)
         .then(|| world.bedtime().document_file(document))

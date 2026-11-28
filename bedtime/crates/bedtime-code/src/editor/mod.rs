@@ -142,6 +142,8 @@ pub struct EditorSettings {
     /// Each line's commit (day, author) in the gutter: Annotate with Git
     /// Blame.
     pub annotate: bool,
+    /// A mark in the gutter by each wrapped line's continued rows.
+    pub wrap_marks: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -161,6 +163,7 @@ impl Default for EditorSettings {
             show_whitespace: false,
             sticky_scroll: true,
             annotate: false,
+            wrap_marks: true,
         }
     }
 }
@@ -1002,6 +1005,8 @@ impl EditorView {
         let mut link_clicked = None;
         // Sticky scroll's pinned lines (line, screen y), and one clicked.
         let mut sticky_rows: Vec<(usize, f32)> = Vec::new();
+        // Wrapped lines' continued rows (their y), for the gutter's marks.
+        let mut continued_rows: Vec<f32> = Vec::new();
         let mut sticky_clicked = None;
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
@@ -1847,6 +1852,9 @@ impl EditorView {
                             laid_out_bytes += line.source_bytes;
                             rendered_lines += 1;
                             let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
+                            if segment.part > 0 && self.settings.wrap_marks {
+                                continued_rows.push(y);
+                            }
                             if segment.part == 0 {
                                 number_rows.push((
                                     segment.line,
@@ -2799,6 +2807,24 @@ impl EditorView {
                         },
                     );
                 }
+            }
+        }
+        // A wrapped line's continued rows: a faint ↪ where a number would be.
+        if !continued_rows.is_empty() && self.settings.line_numbers {
+            let painter = ui.painter().with_clip_rect(gutter.intersect(ui.clip_rect()));
+            let ink = self
+                .syntax_palette
+                .line_number
+                .unwrap_or(ui.visuals().weak_text_color())
+                .gamma_multiply(0.45);
+            for y in &continued_rows {
+                painter.text(
+                    egui::pos2(gutter.right() - 3.0 - if self.has_syntax { 14.0 } else { 7.0 }, *y),
+                    egui::Align2::RIGHT_TOP,
+                    "↪",
+                    metrics.font.clone(),
+                    ink,
+                );
             }
         }
         // The pinned lines' numbers, over the gutter's.
