@@ -61,7 +61,7 @@ default; `[x]` is done.
 28. [ ] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with
     Ctrl+number to jump, a Bookmarks list/picker (Zed 1.29, IntelliJ), gutter
     marks, kept per project.
-29. [ ] **File Structure popup** (Ctrl+F12): the file's outline, type to
+29. [x] **File Structure popup** (Ctrl+F12): the file's outline, type to
     filter, Enter to go.
 30. [ ] **Outline panel** (Zed): a dockable symbol tree that follows the caret.
 31. [ ] **Type / Call hierarchy** from the language server (Ctrl+H,

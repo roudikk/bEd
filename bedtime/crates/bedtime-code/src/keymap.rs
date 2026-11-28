@@ -181,7 +181,12 @@ pub const VSCODE: &Keymap = &[
         &[keys(PRIMARY_ALT, KeyCode::KeyL), keys(PRIMARY_SHIFT, KeyCode::KeyI)],
     ),
     // Structure.
-    ("code.go_to_symbol", &[keys(PRIMARY_SHIFT, KeyCode::KeyO)]),
+    // Go to Symbol in the file: VS Code's Ctrl+Shift+O and IntelliJ's File
+    // Structure (Ctrl+F12).
+    (
+        "code.go_to_symbol",
+        &[keys(PRIMARY_SHIFT, KeyCode::KeyO), keys(PRIMARY, KeyCode::F12)],
+    ),
     // Go to Line (IntelliJ's and VS Code's Ctrl+G) and IntelliJ's Recent
     // Files (Ctrl+E).
     ("code.go_to_line", &[keys(PRIMARY, KeyCode::KeyG)]),
