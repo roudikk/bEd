@@ -69,7 +69,7 @@ These came from you during the work; they're done when ticked.
   covered the sections, and long shortcut lists pushed rows' names aside.
 - [x] **Area tabs redesigned**: roomier tabs, a clear hover, and an active tab
   that stands out (not just whiter text).
-- [ ] **Status bar redesigned**: sections set apart, items vertically centred,
+- [x] **Status bar redesigned**: sections set apart, items vertically centred,
   the left and right groups tidy.
 - [x] **Rerun the last run with Ctrl+T** (rebindable in the keymap): the
   last run target, test or task, again.

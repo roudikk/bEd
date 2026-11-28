@@ -32,7 +32,7 @@ use bevy::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
 /// Room above and below the status bar's text.
-const STATUS_PADDING: f32 = 5.0;
+const STATUS_PADDING: f32 = 7.0;
 
 /// How long a notification stays in the status bar.
 const SHOWN_FOR: Duration = Duration::from_secs(8);
@@ -1007,7 +1007,15 @@ fn draw(
                     .selectable(false),
             );
             right = at.left() - gap * 2.0;
+            if updates_width > 0.0 {
+                divider(ui, at.left() - gap, at);
+            }
         }
+    }
+    // The global items, then the panel's own status: set apart.
+    if left > content.left() && !panel_shapes[p].bits.is_empty() {
+        divider(ui, left - gap * 0.5, row(left, panel_width));
+        left += gap * 0.5;
     }
     paint(
         ui,
@@ -1070,6 +1078,10 @@ fn draw_global(
         .windows(2)
         .map(|pair| measure.between(&pair[0], &pair[1]))
         .collect();
+    let interactive = !item.menu.is_empty() || item.click.is_some() || !item.lines.is_empty();
+    if interactive && ui.rect_contains_pointer(rect) {
+        hover_chip(ui, rect);
+    }
     let mut x = left;
     for (i, bit) in bits.iter().enumerate() {
         if i > 0 {
@@ -1083,7 +1095,8 @@ fn draw_global(
         match bit {
             Bit::Text(piece) => {
                 let galley = Measure { ui, context }.galley(piece, None);
-                let top = at.center().y - galley.size().y / 2.0;
+                // A point up: the line's room below the glyphs is deeper.
+                let top = at.center().y - galley.size().y / 2.0 - 1.0;
                 let color = piece.tone.color(ui, context);
                 ui.painter()
                     .galley(egui::pos2(at.left(), top), galley, color);
@@ -1229,9 +1242,13 @@ fn paint(
         );
         match bit {
             Bit::Text(piece) => {
+                if (piece.action.is_some() || piece.tooltip.is_some()) && ui.rect_contains_pointer(at) {
+                    hover_chip(ui, at);
+                }
                 let cut = (Some(i) == shape.cut).then_some(width);
                 let galley = Measure { ui, context }.galley(piece, cut);
-                let top = at.center().y - galley.size().y / 2.0;
+                // A point up: the line's room below the glyphs is deeper.
+                let top = at.center().y - galley.size().y / 2.0 - 1.0;
                 let color = piece.tone.color(ui, context);
                 ui.painter()
                     .galley(egui::pos2(at.left(), top), galley, color);
@@ -1261,12 +1278,7 @@ fn paint(
                     context.frame(ui).tooltip(&response, tooltip.clone());
                 }
             }
-            Bit::Separator => {
-                let dot = Measure { ui, context }.separator();
-                let color = ui.visuals().weak_text_color();
-                ui.painter()
-                    .galley(at.center() - dot.size() / 2.0, dot, color);
-            }
+            Bit::Separator => divider(ui, at.center().x, rect),
             bit => {
                 let side = context.metrics.font_size;
                 let square = egui::Rect::from_center_size(at.center(), egui::vec2(side, side));
@@ -1288,6 +1300,24 @@ fn paint(
             }
         });
     }
+}
+
+/// A section's divider: a short faint rule at `x`, as tall as most of the
+/// row `rect`.
+fn divider(ui: &egui::Ui, x: f32, rect: egui::Rect) {
+    let color = ui.visuals().weak_text_color().gamma_multiply(0.3);
+    let half = rect.height() * 0.26;
+    let x = x.round() + 0.5;
+    ui.painter()
+        .vline(x, (rect.center().y - half)..=(rect.center().y + half), egui::Stroke::new(1.0, color));
+}
+
+/// A soft rounded highlight behind something under the pointer that does
+/// something (a click, a tooltip).
+fn hover_chip(ui: &egui::Ui, rect: egui::Rect) {
+    let mut tint = ui.visuals().text_color();
+    tint = tint.gamma_multiply(0.08);
+    ui.painter().rect_filled(rect.expand2(egui::vec2(5.0, 2.0)), 5.0, tint);
 }
 
 /// A spinner or an icon, `rect` square.
