@@ -3138,6 +3138,7 @@ mod tests {
                             entity,
                             title: String::new(),
                             dirty: false,
+                            pinned: false,
                             style: PanelTabStyle::default(),
                             icon: None,
                         })

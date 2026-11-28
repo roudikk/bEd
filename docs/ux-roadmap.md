@@ -185,7 +185,8 @@ These came from you during the work; they're done when ticked.
     edit text, source updated.
 64. [x] **Footnotes** (IntelliJ 2026.2), **task list checkboxes** that toggle,
     tables, admonitions.
-65. [ ] **Mermaid diagrams** rendered in the preview.
+65. [x] **Mermaid diagrams** rendered in the preview: flowcharts and sequence
+    diagrams (other kinds show their source).
 66. [x] **Paste image** into Markdown: saved next to the file, link inserted.
 67. [x] **Table formatting** on Tab, and Markdown toolbar actions (bold,
     italic, link, code).

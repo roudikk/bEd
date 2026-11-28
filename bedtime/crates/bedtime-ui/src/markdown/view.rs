@@ -687,6 +687,22 @@ impl<'a> Draw<'a> {
     fn code(&mut self, ui: &mut egui::Ui, code: &Code) {
         self.counter += 1;
         let id = ui.id().with(("code", self.counter));
+        // A Mermaid diagram drawn, sideways scrolling if it's wide.
+        if code.language.eq_ignore_ascii_case("mermaid")
+            && let Some(diagram) = super::mermaid::parse(&code.text)
+        {
+            let ink = super::mermaid::Ink {
+                text: self.text,
+                line: self.muted,
+                fill: self.code_fill,
+                accent: self.accent,
+                font: egui::FontId::new(self.body.size * 0.92, self.body.family.clone()),
+            };
+            egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+                super::mermaid::show(ui, &diagram, &ink);
+            });
+            return;
+        }
         let mut job = egui::text::LayoutJob::default();
         let plain = |job: &mut egui::text::LayoutJob, text: &str, color| {
             job.append(
