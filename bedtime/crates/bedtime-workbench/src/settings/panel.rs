@@ -170,6 +170,8 @@ impl Panel for SettingsPanel {
             egui::vec2(width, inner.height()),
         );
         let mut main = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        // Nothing on the page paints over the sidebar.
+        main.set_clip_rect(content.intersect(ui.clip_rect()));
         let main = &mut main;
         let title = if searching { "Search".to_owned() } else { page.clone() };
         let size = main.style().text_styles[&egui::TextStyle::Heading].size * 1.25;

@@ -65,7 +65,7 @@ These came from you during the work; they're done when ticked.
 - [x] **Rendered doc comments are selectable text**: drag (or double/triple
   click) to select, Ctrl+C copies; they take only their rendering's height,
   without line numbers (Android Studio's), the caret staying put.
-- [ ] **Settings' Keyboard Shortcuts page keeps the sidebar**: its list
+- [x] **Settings' Keyboard Shortcuts page keeps the sidebar**: its list
   covered the sections, and long shortcut lists pushed rows' names aside.
 - [ ] **Rerun the last run with Ctrl+T** (rebindable in the keymap): the
   last run target, test or task, again.

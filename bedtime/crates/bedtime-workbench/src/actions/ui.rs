@@ -324,10 +324,12 @@ pub fn keybindings_section(
         let marks = Marks::new(world.bedtime().settings(), layer, overridden);
         let shared = world.bedtime().actions().shared_with(&command);
         let mut reset = false;
+        // A shared chord's note goes under the name: beside the control,
+        // a long one pushed the row past the card's left edge.
         columns(
             ui,
             label,
-            None,
+            shared.as_deref(),
             |ui| marks.overridden(ui, context),
             |ui| {
                 let size = egui::vec2(CONTROL_WIDTH, 0.0);
@@ -353,15 +355,25 @@ pub fn keybindings_section(
                 } else {
                     // The layer's own view, without the layers above it.
                     let keys = world.bedtime().actions().keys_at(&command, layer);
+                    let labels: Vec<_> = keys.iter().map(|chord| chord.label()).collect();
+                    let all = labels.join(", ");
                     let text = if keys.is_empty() {
                         egui::RichText::new("Not set").weak()
                     } else {
-                        let labels: Vec<_> = keys.iter().map(|chord| chord.label()).collect();
-                        egui::RichText::new(labels.join(", "))
+                        egui::RichText::new(&all)
                     };
+                    // Its column's width at most: a long list is cut short
+                    // (all of it on hover) rather than pushing the row aside.
+                    let height = ui.spacing().interact_size.y;
                     let response = ui
-                        .add(egui::Button::new(text).min_size(size))
-                        .on_hover_text("Click, then press the new keys");
+                        .add_sized(egui::vec2(CONTROL_WIDTH, height), egui::Button::new(text).truncate())
+                        .on_hover_text(if keys.is_empty() {
+                            "Click, then press the new keys".to_owned()
+                        } else {
+                            format!("{all}
+
+Click, then press the new keys")
+                        });
                     if response.clicked() {
                         recording = Some(command.clone());
                     }
@@ -369,9 +381,6 @@ pub fn keybindings_section(
             },
             |ui| {
                 reset = set_here && marks.reset(ui, context);
-                if let Some(note) = shared {
-                    ui.weak(note);
-                }
             },
         );
         if reset {
