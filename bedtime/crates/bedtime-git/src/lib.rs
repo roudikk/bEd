@@ -133,6 +133,9 @@ pub enum Operation {
         force: bool,
     },
     Fetch,
+    /// Fetch on its own, every few minutes: quietly, never asking for
+    /// credentials (a failure just stops it for the session).
+    AutoFetch,
     /// As Git is configured to pull. It stops when the branch and its upstream
     /// have both moved and nothing says how to combine them.
     Pull,

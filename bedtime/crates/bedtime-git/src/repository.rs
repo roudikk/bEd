@@ -1253,6 +1253,8 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
             repo.done(&["branch", if *force { "-D" } else { "-d" }, name], None)
         }
         Operation::Fetch => repo.done(&["fetch"], None),
+        // No dialog from a credential helper either.
+        Operation::AutoFetch => repo.done(&["-c", "credential.interactive=never", "fetch", "--quiet"], None),
         Operation::Stash => repo.done(&["stash", "push", "--include-untracked"], None),
         Operation::StashApply { index, drop } => {
             let stash = format!("stash@{{{index}}}");

@@ -165,7 +165,7 @@ These came from you during the work; they're done when ticked.
     commit (S per check).
 55. [ ] **Resolve conflicts**: three-way merge view, Accept Yours/Theirs,
     **Resolve All Simple Conflicts** (IntelliJ 2026.2).
-56. [ ] **Automatic fetch** (S, every 5 min) (Zed 1.28) with behind/ahead in the
+56. [x] **Automatic fetch** (S, every 5 min) (Zed 1.28) with behind/ahead in the
     status bar.
 57. [x] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).
 58. [ ] **Drag files from the Git panel** into the terminal or an editor

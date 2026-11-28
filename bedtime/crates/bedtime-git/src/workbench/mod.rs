@@ -56,6 +56,15 @@ bedtime_workbench::settings! {
             description: "History shows how long ago (3d) rather than the date",
             apply: |_world, on| history::RELATIVE_DATES.store(*on, Ordering::Relaxed),
         }
+        /// Zed's and IntelliJ's background fetch: how far behind shows.
+        pub AutoFetch: f32 {
+            default: 5.0,
+            key: "git.auto_fetch",
+            label: "Fetch automatically",
+            description: "Minutes between fetches on their own (quiet, never asking for credentials); 0 for never",
+            ui: bedtime_workbench::settings::ui::editors::slider(0.0..=60.0).decimals(0),
+            apply: |_world, minutes| AUTO_FETCH_SECONDS.store((bedtime_workbench::settings::limit(*minutes, 0.0..=600.0, 5.0) * 60.0) as u64, Ordering::Relaxed),
+        }
     }
 }
 
@@ -69,6 +78,7 @@ impl Plugin for GitPlugin {
         {
             use bedtime_workbench::settings::SettingsAppExt;
             app.register_setting::<RelativeDates>();
+            app.register_setting::<AutoFetch>();
         }
         app.register_type::<GitPanel>()
             .add_panel::<GitPanel>()
@@ -159,7 +169,15 @@ pub struct GitSession {
     remedies: Vec<(&'static str, Operation)>,
     /// `error` is a failed status scan's: the next good scan clears it.
     scan_failed: bool,
+    /// When it last fetched on its own (or started); it stops for good
+    /// after a fetch fails (no network, credentials needed).
+    last_auto_fetch: Instant,
+    auto_fetch_failed: bool,
 }
+
+/// Fetch on its own every this many seconds (0: never): the `git.auto_fetch`
+/// setting's minutes.
+pub static AUTO_FETCH_SECONDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(300);
 
 /// Something asked of Git from the panel.
 #[derive(Clone, PartialEq, Eq)]
@@ -182,6 +200,9 @@ impl GitSession {
             epoch: 0,
             refresh: true,
             last_scan: Instant::now(),
+            // The first fetch a little after it starts.
+            last_auto_fetch: Instant::now() - Duration::from_secs(AUTO_FETCH_SECONDS.load(Ordering::Relaxed)).saturating_sub(Duration::from_secs(30)),
+            auto_fetch_failed: false,
             seen_changes: None,
             pending: None,
             confirmation: None,
@@ -240,7 +261,7 @@ impl GitSession {
             Pending::Saving { .. } => Some("Saving documents…"),
             Pending::Review { .. } => Some("Reading changes…"),
             Pending::Running { operation, .. } => Some(match operation {
-                Operation::Fetch => "Fetching…",
+                Operation::Fetch | Operation::AutoFetch => "Fetching…",
                 Operation::Stash => "Stashing…",
                 Operation::CherryPick { .. } => "Cherry-picking…",
                 Operation::RevertCommit { .. } => "Reverting…",
@@ -820,6 +841,11 @@ fn poll_pending(world: &mut World, session: &mut GitSession) -> Result<(), Strin
                         }
                         session.output = output;
                     }
+                    Err(error) if operation == Operation::AutoFetch => {
+                        // Quietly: it stops trying this session.
+                        warn!("Automatic fetch failed, not trying again: {error}");
+                        session.auto_fetch_failed = true;
+                    }
                     Err(error) => {
                         let remedies = remedies(&operation, &error);
                         session.fail(error);
@@ -971,6 +997,23 @@ fn update(world: &mut World) {
             if let Err(error) = poll_pending(world, &mut session) {
                 session.fail(error);
                 session.invalidate();
+            }
+            // Fetch on its own now and then (not in Power Save Mode), when
+            // the branch has somewhere to fetch from.
+            let every = AUTO_FETCH_SECONDS.load(Ordering::Relaxed);
+            let saving = world
+                .get_resource::<bedtime_workbench::PowerSaveMode>()
+                .is_some_and(|mode| mode.0);
+            if every > 0
+                && !saving
+                && !session.auto_fetch_failed
+                && session.writable()
+                && session.queue.is_empty()
+                && session.last_auto_fetch.elapsed() >= Duration::from_secs(every)
+                && session.view.as_ref().is_some_and(|view| view.status.upstream.is_some())
+            {
+                session.last_auto_fetch = Instant::now();
+                session.queue.push_back(Request::Operation(Operation::AutoFetch));
             }
             // What was asked for meanwhile, once the status is current again.
             if session.writable()
