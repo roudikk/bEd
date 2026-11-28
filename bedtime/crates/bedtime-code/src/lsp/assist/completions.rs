@@ -20,6 +20,8 @@ use std::{collections::HashSet, time::Duration};
 /// How long an accepted item waits for its resolved details (an import it
 /// adds) before it's inserted as it is.
 const ACCEPT_PATIENCE: f64 = 1.5;
+/// How long an item chosen from a remembered list waits for the server's.
+const REMEMBERED_PATIENCE: f64 = 6.0;
 /// How long an inserted item waits for its edit to be in before its command
 /// (or its parameters) follows.
 const AFTER_ACCEPT_PATIENCE: f64 = 3.0;
@@ -59,6 +61,58 @@ pub(super) struct CompletionSession {
     resolving: Option<(RequestOrigin, Option<usize>)>,
     resolved: HashSet<usize>,
     accepting: Option<Accepting>,
+    /// What's being completed, for `Memory`: the receiver before the `.`.
+    remember_as: Option<String>,
+    /// `list` is a remembered one, shown while the server's comes: an item
+    /// chosen from it waits for that.
+    remembered: bool,
+}
+
+/// The lists a server gave after a receiver (`listState.`), at most
+/// `MEMORY_LISTS` of them: the next completion of the same receiver shows
+/// its last list at once (filtered as typed), as IntelliJ's appears to,
+/// while the server works out the new one (kotlin-lsp takes over a second
+/// after every edit) — which replaces it when it comes.
+#[derive(Default)]
+pub(super) struct Memory {
+    lists: std::collections::HashMap<String, Vec<CompletionEntry>>,
+    order: std::collections::VecDeque<String>,
+}
+
+const MEMORY_LISTS: usize = 256;
+
+impl Memory {
+    fn remember(&mut self, key: &str, items: &[CompletionEntry]) {
+        if items.is_empty() {
+            return;
+        }
+        if self.lists.insert(key.to_owned(), items.to_vec()).is_none() {
+            self.order.push_back(key.to_owned());
+            while self.order.len() > MEMORY_LISTS {
+                if let Some(old) = self.order.pop_front() {
+                    self.lists.remove(&old);
+                }
+            }
+        }
+    }
+}
+
+/// The receiver a completion at `anchor` is for: the chain before its `.`
+/// (`state.links.`), or `None` when there's no `.` (a name on its own,
+/// whose list depends on where it's typed).
+fn receiver(text: &TextBuffer, anchor: usize) -> Option<String> {
+    let line = text.line_start(text.line_of(anchor));
+    let before = text.range_text(line..anchor);
+    let chain: Vec<char> = before
+        .chars()
+        .rev()
+        .take_while(|c| is_word(*c) || matches!(c, '.' | '?' | '!' | ':'))
+        .collect();
+    let chain: String = chain.into_iter().rev().collect();
+    let receiver = chain.trim_start_matches(['.', ':']);
+    (receiver.ends_with('.') || receiver.ends_with("::"))
+        .then(|| receiver.to_owned())
+        .filter(|r| r.trim_end_matches(['.', ':', '?', '!']).chars().any(is_word))
 }
 
 /// An item chosen, waiting for a newer list (the server's own may know
@@ -146,13 +200,22 @@ pub(super) fn clear(world: &mut World, panel: Entity, state: &mut Assist) {
 
 /// A list arrived for the session.
 pub(super) fn listed(state: &mut Assist, origin: RequestOrigin, list: Completions) {
-    let Some(session) = &mut state.completion else {
+    let Assist { completion, memory, .. } = state;
+    let Some(session) = completion else {
         return;
     };
     if session.pending != Some(origin) {
         return;
     }
     session.pending = None;
+    // Asked before anything of the word was typed: the receiver's whole
+    // list, worth remembering.
+    if let Some(key) = &session.remember_as
+        && session.asked.is_empty()
+    {
+        memory.remember(key, &list.items);
+    }
+    session.remembered = false;
     // The chosen item, as this list has it: the server may only know its
     // latest list's items.
     if let Some(accepting) = &mut session.accepting
@@ -452,10 +515,12 @@ pub(super) fn update(
                 resolving: None,
                 resolved: HashSet::new(),
                 accepting: None,
+                remember_as: None,
+                remembered: false,
             });
             session.open_empty |= requested || trigger.is_some();
             let context = completion_context(trigger.map(String::as_str), false);
-            if !ask(world, panel, session, &text, caret, context, requested, now) {
+            if !ask(world, panel, session, &state.memory, &text, caret, context, requested, now) {
                 clear(world, panel, state);
                 return;
             }
@@ -480,7 +545,7 @@ pub(super) fn update(
         } else {
             completion_context(session.trigger.as_deref(), false)
         };
-        ask(world, panel, session, &text, caret, context, false, now);
+        ask(world, panel, session, &state.memory, &text, caret, context, false, now);
     }
     // The server's taking its time: the file's own names meanwhile, so the
     // list is there at once (the server's replaces them when it comes).
@@ -551,6 +616,7 @@ fn ask(
     world: &mut World,
     panel: Entity,
     session: &mut CompletionSession,
+    memory: &Memory,
     text: &TextBuffer,
     caret: usize,
     context: Value,
@@ -570,6 +636,25 @@ fn ask(
     if has_local {
         session.list = Some(Completions { items, ..interim });
         session.filtered = None;
+    }
+    // The last list for this receiver, at once, until the server's comes.
+    if session.remember_as.is_none() {
+        session.remember_as = receiver(text, session.anchor);
+        if let Some(items) = session
+            .remember_as
+            .as_ref()
+            .and_then(|key| memory.lists.get(key))
+            && (session.list.is_none() || has_local)
+        {
+            session.list = Some(Completions {
+                incomplete: true,
+                byte: caret,
+                source: text.clone(),
+                items: items.clone(),
+            });
+            session.remembered = true;
+            session.filtered = None;
+        }
     }
     session.asked = text.range_text(session.anchor..caret);
     session.asked_at = now;
@@ -771,6 +856,11 @@ fn accept(
     let session = state.completion.as_mut().unwrap();
     let ready = |session: &CompletionSession| session.accepting.as_ref().unwrap().resolved;
     let since = session.accepting.as_ref().unwrap().since;
+    // Chosen from a remembered list: what the server inserts comes with its
+    // own list, so that's waited for (up to REMEMBERED_PATIENCE).
+    if session.remembered && session.pending.is_some() && now - since < REMEMBERED_PATIENCE {
+        return;
+    }
     let patient = now - since < ACCEPT_PATIENCE;
     // Not waiting for a newer list (kotlin-lsp can take seconds): the entry
     // chosen is the one shown.
@@ -912,6 +1002,16 @@ pub(super) fn rebase(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_receiver_is_the_chain_before_its_dot() {
+        let text = TextBuffer::from("    val x = state.links.\n    listState.\n    foo\n    a::\n");
+        let at = |needle: &str| text.to_string().find(needle).unwrap() + needle.len();
+        assert_eq!(receiver(&text, at("state.links.")).as_deref(), Some("state.links."));
+        assert_eq!(receiver(&text, at("listState.")).as_deref(), Some("listState."));
+        assert_eq!(receiver(&text, at("foo") - 3), None);
+        assert_eq!(receiver(&text, at("a::")).as_deref(), Some("a::"));
+    }
 
     #[test]
     fn a_server_inserted_item_replaces_what_was_typed_since_it_was_asked() {

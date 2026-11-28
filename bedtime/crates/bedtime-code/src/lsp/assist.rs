@@ -35,6 +35,8 @@ pub(crate) struct Assist {
     error: Option<String>,
     completion_rect: Option<egui::Rect>,
     documentation_rect: Option<egui::Rect>,
+    /// The lists the server gave after `receiver.`, shown at once next time.
+    memory: completions::Memory,
 }
 
 /// Whether `panel`'s queries are the editor's own (its answers come here).
