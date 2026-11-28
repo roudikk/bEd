@@ -187,7 +187,7 @@ These came from you during the work; they're done when ticked.
     tables, admonitions.
 65. [ ] **Mermaid diagrams** rendered in the preview.
 66. [ ] **Paste image** into Markdown: saved next to the file, link inserted.
-67. [ ] **Table formatting** on Tab, and Markdown toolbar actions (bold,
+67. [x] **Table formatting** on Tab, and Markdown toolbar actions (bold,
     italic, link, code).
 68. [x] **Outline of headings** for Markdown in the Structure view.
 

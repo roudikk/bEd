@@ -197,6 +197,55 @@ fn draw_aside(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, edi
             shown.view.sync_to = Some(top);
         }
     }
+    // Formatting for the text beside it, at the preview's top left (its
+    // Code/Split/Preview switch is at the right).
+    let mut invoke: Option<bedtime_workbench::ActionId> = None;
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        use bedtime_code::editor::{MarkdownBold, MarkdownCode, MarkdownItalic, MarkdownLink, MarkdownStrikethrough};
+        use bedtime_workbench::ActionId;
+        let buttons = [
+            (egui::RichText::new("B").strong(), "Bold", ActionId::of::<MarkdownBold>()),
+            (egui::RichText::new("I").italics(), "Italic", ActionId::of::<MarkdownItalic>()),
+            (egui::RichText::new("</>").monospace(), "Code", ActionId::of::<MarkdownCode>()),
+            (egui::RichText::new("S").strikethrough(), "Strikethrough", ActionId::of::<MarkdownStrikethrough>()),
+            (egui::RichText::new("Link"), "Link", ActionId::of::<MarkdownLink>()),
+        ];
+        for (text, tip, action) in buttons {
+            if ui.small_button(text).on_hover_text(tip).clicked() {
+                invoke = Some(action);
+            }
+        }
+    });
+    // The text gets the keyboard back (its commands run while it has it),
+    // then the command runs for it.
+    if let Some(action) = invoke {
+        if let Some(document) = world.get::<DocumentReference>(editor).map(DocumentReference::document) {
+            ui.memory_mut(|memory| memory.request_focus(bedtime_code::editor::editor_id(editor, document)));
+        }
+        if let Some(mut state) = world.get_mut::<PreviewState>(editor) {
+            state.format = Some((action, 10));
+        }
+        ui.ctx().request_repaint();
+    }
+    let pending = world.get::<PreviewState>(editor).and_then(|state| state.format.clone());
+    if let Some((action, frames)) = pending {
+        let ready = world.get::<EditorPanel>(editor).is_some_and(|e| e.view.has_keyboard());
+        if let Some(mut state) = world.get_mut::<PreviewState>(editor) {
+            state.format = (!ready && frames > 0).then(|| (action.clone(), frames - 1));
+        }
+        if ready {
+            world
+                .resource_mut::<bedtime_workbench::ActionRequests>()
+                .submit(bedtime_workbench::ActionRequest {
+                    action,
+                    context: bedtime_workbench::InvocationContext::Entity(editor),
+                    source: None,
+                });
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
     egui::Frame::NONE
         .inner_margin(egui::Margin { left: 12, right: 8, top: 4, bottom: 4 })
         .show(ui, |ui| draw_preview(ui, world, context, editor));
@@ -237,6 +286,9 @@ struct PreviewState {
     /// the editor's moves are its following the preview (not to follow back).
     editor_top: Option<usize>,
     quiet_until: f64,
+    /// A toolbar button's command, run once the text has the keyboard
+    /// again (the click took it), and for how many more frames to wait.
+    format: Option<(bedtime_workbench::ActionId, u8)>,
 }
 
 struct Shown {

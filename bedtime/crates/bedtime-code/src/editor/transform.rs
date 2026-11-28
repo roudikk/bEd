@@ -341,6 +341,29 @@ impl super::EditorView {
         Ok(())
     }
 
+    /// Markdown's emphasis around the selection (or the word at the caret),
+    /// or off again when it's there: `marker` before and after; a link
+    /// wraps it as `[text](url)`, `url` selected.
+    pub(super) fn run_markdown_wrap(
+        &mut self,
+        id: bedtime_ui::egui::Id,
+        session: &mut dyn super::TextSession,
+        snapshot: &mut TextSnapshot,
+        marker: &str,
+        now: f64,
+    ) -> Result<(), super::EditorError> {
+        if self.settings.read_only {
+            return Ok(());
+        }
+        let Some((edit, selection)) = markdown_wrap(&snapshot.text, self.selection, marker) else {
+            return Ok(());
+        };
+        session.end_undo_group();
+        self.apply_edit(id, session, snapshot, edit, selection, now)?;
+        session.end_undo_group();
+        Ok(())
+    }
+
     pub(super) fn run_transform(
         &mut self,
         id: bedtime_ui::egui::Id,
@@ -362,9 +385,81 @@ impl super::EditorView {
     }
 }
 
+/// `markdown_wrap`'s edit: the selection (or the caret's word) wrapped in
+/// `marker`, or unwrapped when it's wrapped already; `marker` "[]" makes a
+/// link.
+pub(super) fn markdown_wrap(
+    text: &TextBuffer,
+    selection: TextSelection,
+    marker: &str,
+) -> Option<(TextEdit, TextSelection)> {
+    let mut range = selection.range();
+    if range.is_empty() {
+        range = super::word_at(text, range.start);
+    }
+    let inner = text.range_text(range.clone());
+    if marker == "[]" {
+        let replacement = format!("[{inner}](url)");
+        let url = range.start + inner.len() + 3;
+        return Some((
+            TextEdit { range, replacement: replacement },
+            TextSelection { anchor: url, head: url + 3 },
+        ));
+    }
+    let n = marker.len();
+    // Wrapped already, around it or inside it: off again.
+    let around = range.start >= n
+        && range.end + n <= text.len()
+        && text.range_text(range.start - n..range.start) == marker
+        && text.range_text(range.end..range.end + n) == marker;
+    if around {
+        let replaced = range.start - n..range.end + n;
+        let start = range.start - n;
+        return Some((
+            TextEdit { range: replaced, replacement: inner.clone() },
+            TextSelection { anchor: start, head: start + inner.len() },
+        ));
+    }
+    if inner.len() >= 2 * n && inner.starts_with(marker) && inner.ends_with(marker) {
+        let unwrapped = inner[n..inner.len() - n].to_owned();
+        let len = unwrapped.len();
+        return Some((
+            TextEdit { range: range.clone(), replacement: unwrapped },
+            TextSelection { anchor: range.start, head: range.start + len },
+        ));
+    }
+    let start = range.start + n;
+    Some((
+        TextEdit { range, replacement: format!("{marker}{inner}{marker}") },
+        TextSelection { anchor: start, head: start + inner.len() },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_emphasis_wraps_and_unwraps() {
+        let text = TextBuffer::from("make it bold now");
+        let at = 8;
+        let (edit, selection) = markdown_wrap(&text, TextSelection { anchor: at, head: at }, "**").unwrap();
+        let mut wrapped = text.to_string();
+        wrapped.replace_range(edit.range.clone(), &edit.replacement);
+        assert_eq!(wrapped, "make it **bold** now");
+        assert_eq!(&wrapped[selection.range()], "bold");
+        // Again: off.
+        let again = TextBuffer::from(wrapped.as_str());
+        let (edit, _) = markdown_wrap(&again, selection, "**").unwrap();
+        let mut unwrapped = wrapped.clone();
+        unwrapped.replace_range(edit.range.clone(), &edit.replacement);
+        assert_eq!(unwrapped, "make it bold now");
+        let (edit, selection) = markdown_wrap(&text, TextSelection { anchor: 8, head: 12 }, "[]").unwrap();
+        let mut linked = text.to_string();
+        linked.replace_range(edit.range.clone(), &edit.replacement);
+        assert_eq!(linked, "make it [bold](url) now");
+        assert_eq!(&linked[selection.range()], "url");
+    }
 
     #[test]
     fn lines_sort_naturally_reverse_and_lose_repeats() {

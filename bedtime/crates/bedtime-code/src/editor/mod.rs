@@ -40,6 +40,7 @@ pub use commands::{
     InsertLineAbove, InsertLineBelow, JoinLines, JumpToBracket, MoveLineDown, MoveLineUp,
     OutdentLines, SelectAllOccurrences, SelectLine, ShrinkSelection, ToggleBlockComment,
     ColumnSelectDown, ColumnSelectLeft, ColumnSelectRight, ColumnSelectUp,
+    MarkdownBold, MarkdownCode, MarkdownItalic, MarkdownLink, MarkdownStrikethrough,
     ToggleFold, ToggleLineComment, Unfold, UnfoldAll, NextChange, PreviousChange, RevertChange, FillParagraph,
     SortLines, ReverseLines, UniqueLines, ToUpperCase, ToLowerCase, ToggleCase, ToTitleCase, ToCamelCase, ToSnakeCase, ToKebabCase,
 };
@@ -47,6 +48,7 @@ mod diagnostics;
 mod document;
 mod layout;
 mod docs;
+mod md_table;
 mod minimap;
 mod overview;
 pub use diagnostics::*;
@@ -3651,6 +3653,30 @@ impl EditorView {
                         Ok(true)
                     }
                     egui::Key::Enter | egui::Key::Tab if !primary && !modifiers.alt => {
+                        // A Markdown table: lined up, and on to the next cell.
+                        if *key == egui::Key::Tab
+                            && !self.settings.read_only
+                            && self.language == Some("markdown")
+                            && self.selection.range().is_empty()
+                        {
+                            let whole = snapshot.text.to_string();
+                            if let Some((range, replacement, at)) =
+                                md_table::tab(&whole, self.selection.head, modifiers.shift)
+                            {
+                                let caret = range.start + at;
+                                session.end_undo_group();
+                                self.apply_edit(
+                                    id,
+                                    session,
+                                    snapshot,
+                                    TextEdit { range, replacement },
+                                    TextSelection { anchor: caret, head: caret },
+                                    now,
+                                )?;
+                                session.end_undo_group();
+                                return Ok(true);
+                            }
+                        }
                         if !self.settings.read_only {
                             if *key == egui::Key::Enter {
                                 let (edit, head) = whitespace::newline(

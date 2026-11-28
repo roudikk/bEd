@@ -74,6 +74,13 @@ pub enum EditorCommand {
     RevertChange,
     /// Rewrap the caret's paragraph (or comment) at the right margin.
     FillParagraph,
+    /// Markdown: bold, italic, code, strikethrough and link around the
+    /// selection (or the caret's word); again, off.
+    MarkdownBold,
+    MarkdownItalic,
+    MarkdownCode,
+    MarkdownStrikethrough,
+    MarkdownLink,
     /// Grow a box selection from the caret, a line or a column at a time
     /// (VS Code's Ctrl+Shift+Alt+arrows).
     ColumnSelectUp,
@@ -112,6 +119,11 @@ impl EditorCommand {
                 | EditorCommand::ToggleBlockComment
                 | EditorCommand::RevertChange
                 | EditorCommand::FillParagraph
+                | EditorCommand::MarkdownBold
+                | EditorCommand::MarkdownItalic
+                | EditorCommand::MarkdownCode
+                | EditorCommand::MarkdownStrikethrough
+                | EditorCommand::MarkdownLink
                 | EditorCommand::SortLines
                 | EditorCommand::ReverseLines
                 | EditorCommand::UniqueLines
@@ -179,6 +191,11 @@ editor_actions! {
     PreviousChange, "editor.previous_change", "Previous Change", PreviousChange;
     RevertChange, "editor.revert_change", "Revert Lines", RevertChange;
     FillParagraph, "editor.fill_paragraph", "Fill Paragraph", FillParagraph;
+    MarkdownBold, "markdown.bold", "Markdown: Bold", MarkdownBold;
+    MarkdownItalic, "markdown.italic", "Markdown: Italic", MarkdownItalic;
+    MarkdownCode, "markdown.code", "Markdown: Code", MarkdownCode;
+    MarkdownStrikethrough, "markdown.strikethrough", "Markdown: Strikethrough", MarkdownStrikethrough;
+    MarkdownLink, "markdown.link", "Markdown: Link", MarkdownLink;
     ColumnSelectUp, "editor.column_select_up", "Column Select Up", ColumnSelectUp;
     ColumnSelectDown, "editor.column_select_down", "Column Select Down", ColumnSelectDown;
     ColumnSelectLeft, "editor.column_select_left", "Column Select Left", ColumnSelectLeft;
@@ -277,6 +294,11 @@ impl EditorView {
                 }
                 self.set_carets(carets, snapshot.revision);
             }
+            EditorCommand::MarkdownBold => self.run_markdown_wrap(id, session, snapshot, "**", now)?,
+            EditorCommand::MarkdownItalic => self.run_markdown_wrap(id, session, snapshot, "_", now)?,
+            EditorCommand::MarkdownCode => self.run_markdown_wrap(id, session, snapshot, "`", now)?,
+            EditorCommand::MarkdownStrikethrough => self.run_markdown_wrap(id, session, snapshot, "~~", now)?,
+            EditorCommand::MarkdownLink => self.run_markdown_wrap(id, session, snapshot, "[]", now)?,
             EditorCommand::ColumnSelectUp => self.column_select(snapshot, (-1, 0)),
             EditorCommand::ColumnSelectDown => self.column_select(snapshot, (1, 0)),
             EditorCommand::ColumnSelectLeft => self.column_select(snapshot, (0, -1)),
