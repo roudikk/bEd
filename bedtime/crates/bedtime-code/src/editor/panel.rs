@@ -91,6 +91,14 @@ bedtime_workbench::settings! {
             ui: slider(0.0..=200.0).decimals(0),
             apply: |world, column| world.resource_mut::<EditorDefaults>().right_margin = bedtime_workbench::settings::limit(*column, 0.0..=200.0, 120.0).round() as usize,
         }
+        pub TabLimit: f32 {
+            default: 0.0,
+            key: "editor.tab_limit",
+            label: "Tab limit",
+            description: "Editors in an area before opening another closes the leftmost unmodified, unpinned one; 0 for no limit",
+            ui: slider(0.0..=40.0).decimals(0),
+            apply: |world, limit| world.resource_mut::<EditorDefaults>().tab_limit = bedtime_workbench::settings::limit(*limit, 0.0..=40.0, 0.0).round() as usize,
+        }
         pub RenderDocComments: bool {
             default: true,
             key: "editor.render_doc_comments",
@@ -174,6 +182,8 @@ pub struct EditorDefaults {
     pub rainbow_brackets: bool,
     pub minimap: bool,
     pub render_docs: bool,
+    /// Editors an area keeps open; 0 for any number.
+    pub tab_limit: usize,
     pub show_whitespace: bool,
     /// Ctrl (Cmd) and the wheel zoom an editor.
     pub wheel_zoom: bool,
@@ -198,6 +208,7 @@ impl Default for EditorDefaults {
             rainbow_brackets: false,
             minimap: true,
             render_docs: true,
+            tab_limit: 0,
             show_whitespace: false,
             wheel_zoom: true,
             sticky_scroll: true,
@@ -336,6 +347,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<RainbowBrackets>()
                 .register_setting::<Minimap>()
                 .register_setting::<RenderDocComments>()
+                .register_setting::<TabLimit>()
                 .register_setting::<ShowWhitespace>()
                 .register_setting::<WheelZoom>()
                 .register_setting::<StickyScroll>()
@@ -500,6 +512,7 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::templates::install)
             .add_plugins(crate::postfix::install)
             .add_plugins(crate::coverage::install)
+            .add_systems(Update, keep_tab_limit)
             .add_plugins(crate::interfaces::install)
             .add_plugins(crate::snippets::install)
             .add_systems(
@@ -798,6 +811,49 @@ pub fn scroll_line_to_top(world: &mut World, panel: Entity, byte: usize) -> bool
     world
         .get_mut::<EditorPanel>(panel)
         .is_some_and(|mut editor| editor.view.request_navigation(&snapshot, navigation).is_ok())
+}
+
+/// The tab limit: an editor placed in an area holding more than the limit
+/// closes the area's leftmost editor that's unmodified and not pinned.
+fn keep_tab_limit(world: &mut World) {
+    let limit = world.resource::<EditorDefaults>().tab_limit;
+    let placed: Vec<(Entity, Entity)> = world
+        .query_filtered::<(Entity, &bedtime_workbench::InArea), (With<EditorPanel>, Added<bedtime_workbench::InArea>)>()
+        .iter(world)
+        .map(|(panel, area)| (panel, area.0))
+        .collect();
+    if limit == 0 {
+        return;
+    }
+    let modified = world
+        .get_resource::<bedtime_ui::layouts::PanelModified>()
+        .map(|m| m.0);
+    for (new, area) in placed {
+        let editors: Vec<Entity> = world
+            .bedtime()
+            .layouts()
+            .panels_in_area(area)
+            .iter()
+            .copied()
+            .filter(|p| world.get::<EditorPanel>(*p).is_some())
+            .collect();
+        if editors.len() <= limit {
+            continue;
+        }
+        let closing = editors.into_iter().find(|p| {
+            *p != new
+                && world.get::<bedtime_ui::layouts::Pinned>(*p).is_none()
+                && !modified.is_some_and(|modified| modified(world, *p))
+        });
+        if let Some(panel) = closing
+            && let Some(layout) = world.get::<bedtime_ui::layouts::InLayout>(area).map(|l| l.0)
+        {
+            let _ = world
+                .bedtime_mut()
+                .layouts_mut()
+                .apply_edit(layout, &bedtime_ui::layouts::LayoutEdit::ClosePanels(vec![panel]));
+        }
+    }
 }
 
 /// Put `panel`'s caret at `line` (from 0) and `column` (characters), or

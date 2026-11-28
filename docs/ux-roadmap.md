@@ -209,8 +209,10 @@ These came from you during the work; they're done when ticked.
 77. [ ] **Hide the title bar** setting (Zed 1.30).
 78. [ ] **Local History**: every save kept (bounded), browse with diffs,
     revert, label versions; also for deleted files.
-79. [ ] **Tabs**: pin, preview (italic) tab that's replaced, Close Unmodified,
-    tab limit (S, off), tabs in multiple rows (S).
+79. [x] **Tabs**: Pin Tab (kept at the front, a pin for its ×, left by Close
+    Others/All), preview (italic) tab that's replaced, Close Unmodified Tabs,
+    tab limit (S, off).
+79b. [ ] **Tabs in multiple rows** (S).
 80. [ ] **Keymap viewer/editor** in settings, with conflicts shown.
 81. [x] **Notifications history** panel.
 82. [x] **Problems panel**: all diagnostics of the project, grouped by file,

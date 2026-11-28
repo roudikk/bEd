@@ -22,6 +22,8 @@ mod membership;
 mod persistence;
 mod placement;
 mod surface;
+mod tabs;
+pub use tabs::Pinned;
 #[cfg(feature = "persistence")]
 mod templates;
 #[cfg(test)]
@@ -602,6 +604,7 @@ pub struct LayoutsPlugin;
 
 impl Plugin for LayoutsPlugin {
     fn build(&self, app: &mut App) {
+        tabs::install(app);
         app.init_resource::<LayoutOrder>()
             .init_resource::<PendingEdits>()
             .init_resource::<view::LayoutsUi>()

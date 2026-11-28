@@ -455,6 +455,8 @@ struct Tab {
     entity: Entity,
     title: String,
     dirty: bool,
+    /// Pinned: a pin in its ×'s place, and Close Others leaves it.
+    pinned: bool,
     style: PanelTabStyle,
     icon: Option<crate::IconSource>,
 }
@@ -465,6 +467,7 @@ impl Tab {
         Self {
             entity,
             title: panel.title.clone(),
+            pinned: world.get::<super::Pinned>(entity).is_some(),
             dirty: world
                 .get_resource::<super::PanelModified>()
                 .is_some_and(|modified| (modified.0)(world, entity)),
@@ -1453,7 +1456,7 @@ fn draw(
                 Vec2::new((position.max.x - 21.0).max(tabs_min.x), position.min.y),
                 position.max.min(bar.max),
             );
-            let (close_hover, close_pressed) = if settings.panel_closure {
+            let (close_hover, close_pressed) = if settings.panel_closure && !tab.pinned {
                 hit(
                     frame.ui,
                     &format!("close-{}", tab.entity.to_bits()),
@@ -1561,7 +1564,16 @@ fn draw(
                 close_hover,
                 hover_seconds,
             );
-            if emphasis > 0.0 && settings.panel_closure {
+            if tab.pinned {
+                // A pin: its head and its point.
+                let c = egui::pos2(close.center().x, bar.center().y);
+                let ink = text.gamma_multiply(0.75);
+                tabs_painter.circle_filled(c + egui::vec2(1.5, -1.5), 2.6, ink);
+                tabs_painter.line_segment(
+                    [c + egui::vec2(1.0, -1.0), c + egui::vec2(-3.5, 3.5)],
+                    egui::Stroke::new(1.3, ink),
+                );
+            } else if emphasis > 0.0 && settings.panel_closure {
                 let c = egui::pos2(close.center().x, bar.center().y);
                 let mut fill = p.elevated;
                 fill[3] *= close_tint;
@@ -1583,6 +1595,7 @@ fn draw(
             }
             frame.tooltip(&response, &tab.title);
             if settings.panel_closure
+                && !tab.pinned
                 && (close_pressed
                     || (clipped.contains(mouse)
                         && frame
@@ -1629,8 +1642,10 @@ fn draw(
                         ("Close to the Right", at + 1..group.tabs.len(), None),
                         ("Close to the Left", 0..at, None),
                     ] {
+                        // Pinned tabs stay, unless it's this one's own Close.
                         let tabs: Vec<_> = range
                             .filter(|i| Some(*i) != except)
+                            .filter(|i| label == "Close" || !group.tabs[*i].pinned)
                             .map(|i| group.tabs[i].entity)
                             .collect();
                         if ui
