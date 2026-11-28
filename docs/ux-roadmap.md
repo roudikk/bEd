@@ -60,7 +60,7 @@ These came from you during the work; they're done when ticked.
     selection matches (exists for occurrences: add scrollbar marks).
 20. [x] **Postfix completion** for Kotlin/Rust/Java basics (`.if`, `.not`,
     `.let`, `.val`, `.for`, `.return`, `.println`).
-21. [ ] **Live templates / snippets**: user snippets per language with tab
+21. [ ] **Live templates / snippets** (defaults done): user snippets per language with tab
     stops, a settings editor, and `sout`/`main`/`fn`… defaults.
 22. [x] **EditorConfig** support: indent, line ending, final newline,
     trailing whitespace from `.editorconfig`.

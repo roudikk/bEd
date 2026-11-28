@@ -8,6 +8,7 @@ mod goto;
 pub mod bookmarks;
 pub mod problems;
 mod postfix;
+mod snippets;
 mod templates;
 pub mod hierarchy;
 pub mod history;
