@@ -292,6 +292,61 @@ impl EditorView {
         pair
     }
 
+    /// The innermost bracketed block around `byte` that spans lines: its
+    /// opening and closing brackets, for the indent guide drawn brighter
+    /// (IntelliJ's selected indent guide). From the syntax tree when there
+    /// is one (brackets in strings don't count), else by counting.
+    pub(super) fn enclosing_block(&self, snapshot: &TextSnapshot, byte: usize) -> Option<(usize, usize)> {
+        let text = &snapshot.text;
+        let spans_lines = |(open, close): (usize, usize)| text.line_of(open) < text.line_of(close);
+        if let Some(syntax) = self
+            .syntax
+            .as_ref()
+            .filter(|syntax| syntax.key.revision == snapshot.revision)
+        {
+            let mut node = syntax.tree.root_node().descendant_for_byte_range(byte, byte);
+            while let Some(current) = node {
+                let count = current.child_count();
+                if count >= 2 {
+                    let first = current.child(0);
+                    let last = current.child((count - 1) as u32);
+                    if let (Some(first), Some(last)) = (first, last)
+                        && let Some(open) = first.kind().chars().next().filter(|_| first.kind().len() == 1)
+                        && matches!(open, '(' | '[' | '{')
+                        && last.kind() == partner(open).0.to_string()
+                        && first.end_byte() <= byte
+                        && byte <= last.start_byte()
+                        && spans_lines((first.start_byte(), last.start_byte()))
+                    {
+                        return Some((first.start_byte(), last.start_byte()));
+                    }
+                }
+                node = current.parent();
+            }
+            return None;
+        }
+        // Without a tree: back to the nearest unclosed opening bracket whose
+        // match is past `byte`.
+        let mut depth = 0usize;
+        for at in (byte.saturating_sub(MAX_SCAN)..byte).rev() {
+            match text.byte(at) {
+                Some(b')' | b']' | b'}') => depth += 1,
+                Some(b @ (b'(' | b'[' | b'{')) => {
+                    if depth > 0 {
+                        depth -= 1;
+                        continue;
+                    }
+                    let close = scan_match(text, at, b as char)?;
+                    if close >= byte && spans_lines((at, close)) {
+                        return Some((at, close));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// Cmd/Ctrl+Shift+\: each caret to the bracket matching the one beside it.
     pub(super) fn jump_to_bracket(&mut self, snapshot: &TextSnapshot) {
         let mut carets = self.carets();

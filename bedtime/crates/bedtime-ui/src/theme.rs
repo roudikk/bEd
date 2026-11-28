@@ -94,6 +94,17 @@ pub struct Syntax {
     /// one, a faint tint of the text's color.
     #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
     pub current_line: Option<Rgba>,
+    /// The bracket matching the one at the caret, and that one (drawn bold);
+    /// without one, `special`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub matched_brace: Option<Rgba>,
+    /// The vertical lines at each indent level; without one, a faint tint
+    /// of the text's color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub indent_guide: Option<Rgba>,
+    /// The indent guide of the block the caret's in.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub indent_guide_selected: Option<Rgba>,
 }
 
 impl Syntax {

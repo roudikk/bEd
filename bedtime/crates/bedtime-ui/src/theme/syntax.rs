@@ -70,6 +70,11 @@ pub struct SyntaxPalette {
     pub special: Color32,
     /// Behind the caret's line.
     pub current_line: Color32,
+    /// The bracket pair at the caret.
+    pub matched_brace: Color32,
+    /// Indent guides, and the one of the caret's block.
+    pub indent_guide: Color32,
+    pub indent_guide_selected: Color32,
 }
 
 impl Default for SyntaxPalette {
@@ -100,6 +105,23 @@ impl SyntaxPalette {
                 || {
                     let mut tint = syntax.text;
                     tint[3] = 0.06;
+                    color(tint)
+                },
+                color,
+            ),
+            matched_brace: syntax.matched_brace.map_or(color(syntax.special), color),
+            indent_guide: syntax.indent_guide.map_or_else(
+                || {
+                    let mut tint = syntax.text;
+                    tint[3] = 0.10;
+                    color(tint)
+                },
+                color,
+            ),
+            indent_guide_selected: syntax.indent_guide_selected.map_or_else(
+                || {
+                    let mut tint = syntax.text;
+                    tint[3] = 0.32;
                     color(tint)
                 },
                 color,

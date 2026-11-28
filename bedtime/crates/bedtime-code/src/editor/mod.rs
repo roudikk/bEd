@@ -1545,6 +1545,26 @@ impl EditorView {
                             .collect();
                         other_carets.sort_unstable();
                         let mut other_caret_rects = Vec::new();
+                        // Indent guides: one each indent level left of a line's
+                        // text (a blank line takes its neighbours'), the
+                        // caret's block's drawn brighter, as IntelliJ's.
+                        let guide_unit = match self.settings.indentation {
+                            Indentation::TwoSpaces => 2,
+                            Indentation::EightSpaces => 8,
+                            Indentation::Tabs | Indentation::FourSpaces => 4,
+                        };
+                        let guide_text = &snapshot.text;
+                        let guide_block = (self.composition.is_none() && geometry.diff.is_none())
+                            .then(|| self.enclosing_block(&snapshot, self.selection.head))
+                            .flatten()
+                            .map(|(open, close)| {
+                                let open_line = guide_text.line_of(open);
+                                (
+                                    open_line,
+                                    guide_text.line_of(close),
+                                    line_indent(guide_text, open_line).unwrap_or(0),
+                                )
+                            });
                         let bracket_rows: Vec<(usize, usize)> = bracket_pair
                             .into_iter()
                             .flat_map(|(a, b)| [a, b])
@@ -1717,6 +1737,28 @@ impl EditorView {
                                     egui::pos2(clip.left(), y),
                                     egui::pos2(clip.right(), y + row_height),
                                 )));
+                            if geometry.diff.is_none() && segment.part == 0 {
+                                let indent = line_indent(guide_text, segment.line)
+                                    .unwrap_or_else(|| blank_line_indent(guide_text, segment.line));
+                                let mut level = 0;
+                                while level < indent {
+                                    let selected = guide_block.is_some_and(|(open, close, column)| {
+                                        column == level && segment.line > open && segment.line < close
+                                    });
+                                    let color = if selected {
+                                        self.syntax_palette.indent_guide_selected
+                                    } else {
+                                        self.syntax_palette.indent_guide
+                                    };
+                                    let x = (origin.x + 8.0 + level as f32 * metrics.cell).round() + 0.5;
+                                    painter.vline(
+                                        x,
+                                        egui::Rangef::new(y, y + row_height),
+                                        egui::Stroke::new(1.0, color),
+                                    );
+                                    level += guide_unit;
+                                }
+                            }
                             let body = segment.bytes.clone();
                             let row_end = if wrapped {
                                 body.end
@@ -1960,19 +2002,23 @@ impl EditorView {
                                     }
                                 }
                             }
+                            // The bracket pair at the caret, as IntelliJ shows it:
+                            // the glyphs in the matched-brace colour, bold (drawn
+                            // twice, a hair apart), no box.
                             for &(_, byte) in bracket_rows.iter().filter(|&&(r, _)| r == row) {
-                                painter.rect_stroke(
-                                    egui::Rect::from_min_max(
-                                        egui::pos2(origin.x + 8.0 + line.x_at(byte), y),
-                                        egui::pos2(
-                                            origin.x + 8.0 + line.x_at(byte + 1),
-                                            y + metrics.height,
-                                        ),
-                                    ),
-                                    2.0,
-                                    egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
-                                    egui::StrokeKind::Inside,
-                                );
+                                let Some(bracket) = guide_text.byte(byte).map(char::from) else {
+                                    continue;
+                                };
+                                let at = egui::pos2(origin.x + 8.0 + line.x_at(byte), y);
+                                for nudge in [0.0, 0.6] {
+                                    painter.text(
+                                        at + egui::vec2(nudge, 0.0),
+                                        egui::Align2::LEFT_TOP,
+                                        bracket,
+                                        metrics.font.clone(),
+                                        self.syntax_palette.matched_brace,
+                                    );
+                                }
                             }
                             let from = other_carets.partition_point(|&(r, _)| r < row);
                             for &(_, head) in
@@ -2848,6 +2894,35 @@ impl EditorView {
         let word = class(text, range.start) == 1 && word_at(text, range.start) == range;
         Some((selected, word))
     }
+}
+
+/// The columns of `line`'s indentation; `None` for a blank line.
+fn line_indent(text: &TextBuffer, line: usize) -> Option<usize> {
+    if line >= text.line_count() {
+        return None;
+    }
+    let range = text.line_range(line);
+    let mut byte = range.start;
+    while byte < range.end {
+        match text.byte(byte) {
+            Some(b' ' | b'\t') => byte += 1,
+            Some(b'\r') => return None,
+            Some(_) => return Some(text.column(byte)),
+            None => return None,
+        }
+    }
+    None
+}
+
+/// A blank line's guides: as deep as the lines around it both are (a
+/// blank line inside a block keeps the block's guide going).
+fn blank_line_indent(text: &TextBuffer, line: usize) -> usize {
+    let near = |lines: &mut dyn Iterator<Item = usize>| {
+        lines.take(64).find_map(|other| line_indent(text, other)).unwrap_or(0)
+    };
+    let before = near(&mut (0..line).rev());
+    let after = near(&mut (line + 1..text.line_count()));
+    before.min(after)
 }
 
 fn map_selection(
