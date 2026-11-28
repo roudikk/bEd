@@ -237,6 +237,10 @@ struct Capabilities {
     pull_diagnostics: bool,
     /// `textDocument/inlayHint`.
     inlay_hints: bool,
+    /// `textDocument/codeLens`, and whether lenses come without their
+    /// titles until resolved.
+    code_lens: bool,
+    code_lens_resolve: bool,
 }
 struct SyncedDocument {
     update: DocumentUpdate,
@@ -279,6 +283,17 @@ enum Pending {
         key: DocumentKey,
         version: i32,
     },
+    /// A document's code lenses, for this version.
+    CodeLens {
+        key: DocumentKey,
+        version: i32,
+    },
+    /// One lens filled in (its title), at `byte`.
+    ResolveLens {
+        key: DocumentKey,
+        version: i32,
+        byte: usize,
+    },
     Shutdown,
 }
 struct Request {
@@ -304,6 +319,9 @@ struct Runtime {
     pulls: HashMap<DocumentKey, Instant>,
     /// Documents whose inlay hints are to be asked for, and when.
     hint_pulls: HashMap<DocumentKey, Instant>,
+    /// Each document's code lenses so far: their version, and the counts
+    /// (byte, title) shown.
+    lenses: HashMap<DocumentKey, (i32, Vec<(usize, String)>)>,
 }
 impl ServerWorker {
     pub fn run(self, cancelled: impl Fn() -> bool) {
@@ -341,6 +359,7 @@ impl ServerWorker {
             observed_at: Instant::now(),
             pulls: HashMap::new(),
             hint_pulls: HashMap::new(),
+            lenses: HashMap::new(),
         };
         runtime.activity.value.process_id = Some(runtime.io.process_id());
         runtime.publish_activity(&self.activity);
@@ -373,14 +392,14 @@ impl ServerWorker {
             "processId":std::process::id(),"clientInfo":{"name":"bed"},"rootUri":root_uri.as_str(),
             "workspaceFolders":[{"uri":root_uri.as_str(),"name":self.launch.root.file_name().unwrap_or_default().to_string_lossy()}],
             "initializationOptions":initialization_options,
-                "capabilities":{"experimental":{"serverStatusNotification":true},"general":{"positionEncodings":["utf-8","utf-16"]},"window":{"workDoneProgress":true},
-                "workspace":{"configuration":true,"workspaceFolders":true,"inlayHint":{"refreshSupport":true},"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
+                "capabilities":{"experimental":{"serverStatusNotification":true,"commands":{"commands":["rust-analyzer.showReferences"]}},"general":{"positionEncodings":["utf-8","utf-16"]},"window":{"workDoneProgress":true},
+                "workspace":{"configuration":true,"workspaceFolders":true,"inlayHint":{"refreshSupport":true},"codeLens":{"refreshSupport":true},"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
                 "textDocument":{"synchronization":{"didSave":true,"dynamicRegistration":false},"definition":{"linkSupport":true},
                     "hover":{"contentFormat":["markdown","plaintext"]},
                     "completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"],"insertReplaceSupport":true,"labelDetailsSupport":true,"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}}},
                     "signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["markdown","plaintext"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"publishDiagnostics":{"versionSupport":true},"diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},
                     "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}},"resolveSupport":{"properties":["edit"]},"dataSupport":true,"disabledSupport":true},
-                    "rename":{"prepareSupport":false},"references":{},"formatting":{},"inlayHint":{"dynamicRegistration":false}}}
+                    "rename":{"prepareSupport":false},"references":{},"formatting":{},"inlayHint":{"dynamicRegistration":false},"codeLens":{"dynamicRegistration":false}}}
         }), Pending::Initialize)?;
         let result = (|| {
             while !cancelled() {
@@ -850,7 +869,7 @@ impl Runtime {
     /// inter-file dependencies re-checks them too); a request for older text
     /// is dropped.
     fn schedule_pulls(&mut self, edited: DocumentKey) -> Result<(), String> {
-        if self.ready && self.capabilities.inlay_hints {
+        if self.ready && (self.capabilities.inlay_hints || self.capabilities.code_lens) {
             self.hint_pulls.insert(edited, Instant::now() + HINTS_AFTER_EDIT);
         }
         if !self.ready || !self.capabilities.pull_diagnostics {
@@ -893,10 +912,9 @@ impl Runtime {
             .map(|(key, _)| *key)
             .collect();
         for key in due {
-            let asking = self
-                .requests
-                .values()
-                .any(|r| matches!(r.kind, Pending::InlayHints { key: k, .. } if k == key));
+            let asking = self.requests.values().any(|r| {
+                matches!(r.kind, Pending::InlayHints { key: k, .. } | Pending::CodeLens { key: k, .. } if k == key)
+            });
             if asking {
                 continue;
             }
@@ -907,11 +925,20 @@ impl Runtime {
             let (uri, version) = (doc.update.uri.as_str().to_owned(), doc.version);
             // To the text's very end (a line past it is an error to some).
             let end = self.capabilities.encoding.position(&doc.update.text, doc.update.text.len())?;
-            self.request(
-                "textDocument/inlayHint",
-                json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":end}}),
-                Pending::InlayHints { key, version },
-            )?;
+            if self.capabilities.inlay_hints {
+                self.request(
+                    "textDocument/inlayHint",
+                    json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":end}}),
+                    Pending::InlayHints { key, version },
+                )?;
+            }
+            if self.capabilities.code_lens {
+                self.request(
+                    "textDocument/codeLens",
+                    json!({"textDocument":{"uri":uri}}),
+                    Pending::CodeLens { key, version },
+                )?;
+            }
         }
         Ok(())
     }
@@ -919,7 +946,7 @@ impl Runtime {
     /// Every open document's inlay hints asked for again soon (a server
     /// answers none while it's loading).
     fn refresh_hints(&mut self) {
-        if !self.ready || !self.capabilities.inlay_hints {
+        if !self.ready || !(self.capabilities.inlay_hints || self.capabilities.code_lens) {
             return;
         }
         let at = Instant::now() + HINTS_AFTER_EDIT;
@@ -927,6 +954,56 @@ impl Runtime {
         for key in keys {
             self.hint_pulls.entry(key).or_insert(at);
         }
+    }
+
+    /// A lens's count (`3 references`): shown; a command without a number
+    /// (`Run`, `Debug`) isn't, as the gutter has those.
+    fn lens_title(value: &Value) -> Option<String> {
+        let title = value["command"]["title"].as_str()?.trim();
+        title.chars().any(|c| c.is_ascii_digit()).then(|| title.to_owned())
+    }
+
+    /// The code lenses for `key`: those with their titles kept, the others
+    /// filled in (a few dozen at most), each publishing what's known so far.
+    fn report_lenses(&mut self, key: DocumentKey, version: i32, raw: &[Value], events: &Events) -> Result<(), String> {
+        let Some(doc) = self.documents.get(&key) else {
+            return Ok(());
+        };
+        let text = doc.update.text.clone();
+        let mut shown = Vec::new();
+        let mut unresolved = Vec::new();
+        for value in raw.iter().take(400) {
+            let Ok(position) = serde_json::from_value(value["range"]["start"].clone()) else {
+                continue;
+            };
+            let Ok(byte) = self.capabilities.encoding.offset(&text, position) else {
+                continue;
+            };
+            if value["command"].is_object() {
+                if let Some(title) = Self::lens_title(value) {
+                    shown.push((byte, title));
+                }
+            } else if self.capabilities.code_lens_resolve {
+                unresolved.push((byte, value.clone()));
+            }
+        }
+        self.lenses.insert(key, (version, shown));
+        self.publish_lenses(key, events)?;
+        for (byte, lens) in unresolved.into_iter().take(60) {
+            if self.requests.len() + 8 >= MAX_REQUESTS {
+                break;
+            }
+            self.request("codeLens/resolve", lens, Pending::ResolveLens { key, version, byte })?;
+        }
+        Ok(())
+    }
+
+    fn publish_lenses(&self, key: DocumentKey, events: &Events) -> Result<(), String> {
+        let (Some(doc), Some((_, shown))) = (self.documents.get(&key), self.lenses.get(&key)) else {
+            return Ok(());
+        };
+        let lenses = crate::editor::InlayHints::from_chips(&doc.update.text, doc.update.revision, shown.clone());
+        Self::publish(events, Event::CodeLens { document: doc.update.key, lenses: Arc::new(lenses) })
     }
 
     /// The server's inlay hints for `key` as the editor draws them.
@@ -1177,7 +1254,7 @@ impl Runtime {
                         Some(Value::Null)
                     }
                     // The server knows more now (its project loaded).
-                    "workspace/inlayHint/refresh" => {
+                    "workspace/inlayHint/refresh" | "workspace/codeLens/refresh" => {
                         self.refresh_hints();
                         Some(Value::Null)
                     }
@@ -1297,9 +1374,36 @@ impl Runtime {
                     }
                     self.documents.insert(key, doc);
                     self.pulls.insert(key, Instant::now() + PULL_AFTER_EDIT);
-                    if self.capabilities.inlay_hints {
+                    if self.capabilities.inlay_hints || self.capabilities.code_lens {
                         self.hint_pulls.insert(key, Instant::now() + HINTS_AFTER_EDIT);
                     }
+                }
+            }
+            Pending::CodeLens { key, version } => {
+                let current = self
+                    .documents
+                    .get(&key)
+                    .is_some_and(|doc| doc.version == version);
+                match result {
+                    Ok(Value::Array(items)) if current => self.report_lenses(key, version, &items, events)?,
+                    Ok(_) => {}
+                    Err(_) if current => {
+                        self.hint_pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
+                    }
+                    Err(_) => {}
+                }
+            }
+            Pending::ResolveLens { key, version, byte } => {
+                let current = self.lenses.get(&key).is_some_and(|(v, _)| *v == version)
+                    && self.documents.get(&key).is_some_and(|doc| doc.version == version);
+                if current
+                    && let Ok(value) = result
+                    && let Some(title) = Self::lens_title(&value)
+                {
+                    if let Some((_, shown)) = self.lenses.get_mut(&key) {
+                        shown.push((byte, title));
+                    }
+                    self.publish_lenses(key, events)?;
                 }
             }
             Pending::InlayHints { key, version } => {
@@ -1699,9 +1803,12 @@ impl Runtime {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
                     self.pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
                 }
-                Pending::InlayHints { key, .. } => {
+                Pending::InlayHints { key, .. } | Pending::CodeLens { key, .. } => {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
                     self.hint_pulls.insert(key, Instant::now() + PULL_RETRY_AFTER);
+                }
+                Pending::ResolveLens { .. } => {
+                    self.notify("$/cancelRequest", json!({"id":id}))?;
                 }
                 Pending::Definition(origin) | Pending::LibrarySource { origin, .. } => {
                     self.notify("$/cancelRequest", json!({"id":id}))?;
@@ -1795,6 +1902,10 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
         inlay_hints: c
             .get("inlayHintProvider")
             .is_some_and(|v| v == true || v.is_object()),
+        code_lens: c.get("codeLensProvider").is_some_and(Value::is_object),
+        code_lens_resolve: c
+            .get("codeLensProvider")
+            .is_some_and(|v| v["resolveProvider"] == true),
         definition: c
             .get("definitionProvider")
             .is_some_and(|v| v == true || v.is_object()),

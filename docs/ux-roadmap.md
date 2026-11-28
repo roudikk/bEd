@@ -97,7 +97,8 @@ These came from you during the work; they're done when ticked.
    inferred types, as faint chips after their lines (the text never moves);
    kept per line's text so typing doesn't blink them. Still to do: applying
    a hint's text edit on double-click.
-6. [ ] **Code lens** (S, off): usages counts, run/debug above declarations.
+6. [x] **Code lens** (S, off): usage and implementation counts after their
+   declarations (run/debug stay in the gutter).
 7. [x] **Render whitespace** (S, selection): dots and arrows, everywhere /
    selection / trailing / off.
 8. [x] **Rainbow brackets** (S, off).

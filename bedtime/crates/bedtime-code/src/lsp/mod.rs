@@ -171,6 +171,10 @@ pub enum Event {
         document: DocumentKey,
         hints: Arc<crate::editor::InlayHints>,
     },
+    CodeLens {
+        document: DocumentKey,
+        lenses: Arc<crate::editor::InlayHints>,
+    },
     Answer {
         origin: RequestOrigin,
         kind: AskKind,

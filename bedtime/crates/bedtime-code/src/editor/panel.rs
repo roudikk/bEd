@@ -113,6 +113,13 @@ bedtime_workbench::settings! {
             description: "The language server's inferred types and parameter names, faint after their lines",
             apply: |world, on| world.resource_mut::<EditorDefaults>().inlay_hints = *on,
         }
+        pub CodeLensShown: bool {
+            default: false,
+            key: "editor.code_lens",
+            label: "Code lens",
+            description: "Usage and implementation counts from the language server, after their declarations",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().code_lens = *on,
+        }
         pub Minimap: bool {
             default: true,
             key: "editor.minimap",
@@ -190,6 +197,7 @@ pub struct EditorDefaults {
     pub minimap: bool,
     pub render_docs: bool,
     pub inlay_hints: bool,
+    pub code_lens: bool,
     /// Editors an area keeps open; 0 for any number.
     pub tab_limit: usize,
     pub show_whitespace: bool,
@@ -217,6 +225,7 @@ impl Default for EditorDefaults {
             minimap: true,
             render_docs: true,
             inlay_hints: true,
+            code_lens: false,
             tab_limit: 0,
             show_whitespace: false,
             wheel_zoom: true,
@@ -356,6 +365,8 @@ impl Plugin for CodePlugin {
                 .register_setting::<RainbowBrackets>()
                 .register_setting::<Minimap>()
                 .register_setting::<RenderDocComments>()
+                .register_setting::<InlayHintsShown>()
+                .register_setting::<CodeLensShown>()
                 .register_setting::<TabLimit>()
                 .register_setting::<ShowWhitespace>()
                 .register_setting::<WheelZoom>()
@@ -1030,6 +1041,7 @@ fn draw(
     editor.view.settings.minimap = defaults.minimap;
     editor.view.settings.render_docs = defaults.render_docs;
     editor.view.settings.inlay_hints = defaults.inlay_hints;
+    editor.view.settings.code_lens = defaults.code_lens;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
     editor.view.settings.wrap_marks = defaults.wrap_marks;
@@ -1099,6 +1111,9 @@ fn draw(
     editor.view.inlay_hints = world
         .get::<crate::lsp::DocumentServer>(document.entity())
         .and_then(|server| server.inlay_hints.clone());
+    editor.view.code_lens = world
+        .get::<crate::lsp::DocumentServer>(document.entity())
+        .and_then(|server| server.code_lens.clone());
     editor.view.set_diagnostics(crate::lint::shown(
         world
             .get::<crate::lsp::DocumentServer>(document.entity())

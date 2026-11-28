@@ -37,6 +37,8 @@ pub struct DocumentServer {
     pub diagnostics: Option<Arc<Diagnostics>>,
     /// The latest inlay hints.
     pub inlay_hints: Option<Arc<crate::editor::InlayHints>>,
+    /// The latest code lenses' titles, as chips.
+    pub code_lens: Option<Arc<crate::editor::InlayHints>>,
     /// The latest problem with this document's connection.
     pub error: Option<String>,
 }
@@ -563,6 +565,11 @@ fn take_answers(world: &mut World) -> bool {
                         connection.error = None;
                     }
                 }
+                super::Event::CodeLens { document, lenses } => {
+                    if let Some(mut connection) = connection_mut(world, document, entity) {
+                        connection.code_lens = Some(lenses);
+                    }
+                }
                 super::Event::InlayHints { document, hints } => {
                     if let Some(mut connection) = connection_mut(world, document, entity) {
                         connection.inlay_hints = Some(hints);
@@ -801,6 +808,7 @@ fn connect_and_sync(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'stati
                 revision: None,
                 diagnostics: None,
                 inlay_hints: None,
+                code_lens: None,
                 error: None,
             });
         }

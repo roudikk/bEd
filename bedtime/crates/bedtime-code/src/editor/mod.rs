@@ -66,7 +66,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, Minimap, RainbowBrackets, RenderDocComments, TabLimit, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, Minimap, RainbowBrackets, RenderDocComments, InlayHintsShown, CodeLensShown, TabLimit, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -151,6 +151,8 @@ pub struct EditorSettings {
     pub render_docs: bool,
     /// The language server's inlay hints after their lines.
     pub inlay_hints: bool,
+    /// Code lenses' counts (references, implementations) after their lines.
+    pub code_lens: bool,
     /// Spaces and tabs drawn (dots, arrows) everywhere, not only where
     /// they're selected.
     pub show_whitespace: bool,
@@ -180,6 +182,7 @@ impl Default for EditorSettings {
             minimap: false,
             render_docs: false,
             inlay_hints: false,
+            code_lens: false,
             show_whitespace: false,
             sticky_scroll: true,
             annotate: false,
@@ -322,6 +325,8 @@ pub struct EditorView {
     pub inline_hint: Option<InlineHint>,
     /// The language server's inlay hints, set by the host.
     pub inlay_hints: Option<std::sync::Arc<InlayHints>>,
+    /// The language server's code lenses (as chips), set by the host.
+    pub code_lens: Option<std::sync::Arc<InlayHints>>,
     /// What's become of hints, for `take_inline_events`.
     inline_events: Vec<InlineHintEvent>,
 }
@@ -2597,13 +2602,15 @@ impl EditorView {
                             }
                         }
                         // Inlay hints: chips after their lines' text.
-                        if self.settings.inlay_hints
+                        let hints = self.inlay_hints.clone().filter(|_| self.settings.inlay_hints);
+                        let lenses = self.code_lens.clone().filter(|_| self.settings.code_lens);
+                        if (hints.is_some() || lenses.is_some())
                             && geometry.diff.is_none()
                             && geometry.rows() > 0
-                            && let Some(hints) = self.inlay_hints.clone()
                         {
                             let font = egui::FontId::new(metrics.font.size * 0.86, metrics.font.family.clone());
                             let ink = ui.visuals().weak_text_color();
+                            let lens_ink = self.syntax_palette.format("function", ink).0.gamma_multiply(0.8);
                             let fill = ui.visuals().text_color().gamma_multiply(0.07);
                             for row in first..=last.min(geometry.rows() - 1) {
                                 let segment = geometry.segment(row);
@@ -2612,19 +2619,39 @@ impl EditorView {
                                     continue;
                                 }
                                 let line_text = display.range_text(range.clone());
-                                let Some(chips) = hints.chips(&line_text) else {
+                                // The hints in chips, then the lenses' counts
+                                // as plain coloured text.
+                                let chips: Vec<(&String, bool)> = hints
+                                    .as_ref()
+                                    .and_then(|hints| hints.chips(&line_text))
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|chip| (chip, false))
+                                    .chain(
+                                        lenses
+                                            .as_ref()
+                                            .and_then(|lenses| lenses.chips(&line_text))
+                                            .into_iter()
+                                            .flatten()
+                                            .map(|chip| (chip, true)),
+                                    )
+                                    .collect();
+                                if chips.is_empty() {
                                     continue;
-                                };
+                                }
                                 let column = geometry.column_for(range.end, true);
                                 let mut x = origin.x + 8.0 + (column as f32 + 2.0) * metrics.cell;
                                 let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
-                                for chip in chips {
-                                    let galley = painter.layout_no_wrap(chip.clone(), font.clone(), ink);
+                                for (chip, lens) in chips {
+                                    let color = if lens { lens_ink } else { ink };
+                                    let galley = painter.layout_no_wrap(chip.clone(), font.clone(), color);
                                     let size = galley.size();
                                     let at = egui::pos2(x + 5.0, y + (metrics.height - size.y) / 2.0);
-                                    let back = egui::Rect::from_min_size(at, size).expand2(egui::vec2(5.0, 1.0));
-                                    painter.rect_filled(back, 4.0, fill);
-                                    painter.galley(at, galley, ink);
+                                    if !lens {
+                                        let back = egui::Rect::from_min_size(at, size).expand2(egui::vec2(5.0, 1.0));
+                                        painter.rect_filled(back, 4.0, fill);
+                                    }
+                                    painter.galley(at, galley, color);
                                     x += size.x + 16.0;
                                 }
                             }

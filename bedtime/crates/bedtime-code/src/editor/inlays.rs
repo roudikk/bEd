@@ -84,6 +84,24 @@ impl InlayHints {
         Self { revision, by_line }
     }
 
+    /// Ready-made chips at bytes of `text` (code lenses' titles).
+    pub fn from_chips(text: &TextBuffer, revision: u64, chips: Vec<(usize, String)>) -> Self {
+        let mut by_line: HashMap<String, Vec<String>> = HashMap::new();
+        let mut sorted = chips;
+        sorted.sort_by_key(|(byte, _)| *byte);
+        for (byte, chip) in sorted {
+            let line = text.line_of(byte.min(text.len()));
+            let key = text.range_text(text.line_range(line)).trim().to_owned();
+            if !key.is_empty() {
+                let entry = by_line.entry(key).or_default();
+                if !entry.contains(&chip) {
+                    entry.push(chip);
+                }
+            }
+        }
+        Self { revision, by_line }
+    }
+
     /// The chips of the line whose text (trimmed) is `line`.
     pub fn chips(&self, line: &str) -> Option<&[String]> {
         self.by_line.get(line.trim()).map(Vec::as_slice).filter(|chips| !chips.is_empty())
