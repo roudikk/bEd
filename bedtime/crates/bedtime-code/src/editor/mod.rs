@@ -46,6 +46,7 @@ pub use commands::{
 mod diagnostics;
 mod document;
 mod layout;
+mod docs;
 mod minimap;
 mod overview;
 pub use diagnostics::*;
@@ -61,7 +62,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, Minimap, RainbowBrackets, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, Minimap, RainbowBrackets, RenderDocComments, RightMargin, ShowWhitespace, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -142,6 +143,8 @@ pub struct EditorSettings {
     pub rainbow_brackets: bool,
     /// The whole file in a strip at the right.
     pub minimap: bool,
+    /// Doc comments drawn as formatted text.
+    pub render_docs: bool,
     /// Spaces and tabs drawn (dots, arrows) everywhere, not only where
     /// they're selected.
     pub show_whitespace: bool,
@@ -169,6 +172,7 @@ impl Default for EditorSettings {
             right_margin: None,
             rainbow_brackets: false,
             minimap: false,
+            render_docs: false,
             show_whitespace: false,
             sticky_scroll: true,
             annotate: false,
@@ -218,6 +222,12 @@ pub struct EditorView {
     pub debug: crate::debugging::LineState,
     /// Bookmarked lines (sorted), set by the host: a ribbon by each number.
     pub bookmarks: Vec<usize>,
+    /// The doc comments (whole lines), found at a revision.
+    doc_blocks: Option<(u64, Vec<Range<usize>>)>,
+    /// Doc comments shown as their source (by first line), from the gutter.
+    raw_docs: std::collections::HashSet<usize>,
+    /// The doc comments in view this frame, for the gutter.
+    docs_shown: Vec<docs::DocShown>,
     /// The box Column Select last made: its corners (line, column), at
     /// which revision, with how many carets.
     column_box: Option<((usize, usize), (usize, usize), u64, usize)>,
@@ -2401,6 +2411,132 @@ impl EditorView {
                                 }
                             }
                         }
+                        // Doc comments, rendered over their lines.
+                        self.docs_shown.clear();
+                        if self.settings.render_docs
+                            && geometry.diff.is_none()
+                            && self.composition.is_none()
+                        {
+                            if let Some(observation) = self
+                                .syntax_highlights
+                                .as_ref()
+                                .filter(|o| o.key.revision == snapshot.revision)
+                                && self
+                                    .doc_blocks
+                                    .as_ref()
+                                    .is_none_or(|(at, _)| *at != snapshot.revision)
+                            {
+                                let found = docs::blocks(
+                                    &snapshot.text,
+                                    observation
+                                        .highlights
+                                        .iter()
+                                        .filter(|h| h.capture.starts_with("comment.documentation"))
+                                        .map(|h| h.range.clone()),
+                                );
+                                self.doc_blocks = Some((snapshot.revision, found));
+                            }
+                            let blocks = self
+                                .doc_blocks
+                                .as_ref()
+                                .filter(|(at, _)| *at == snapshot.revision)
+                                .map(|(_, blocks)| blocks.clone())
+                                .unwrap_or_default();
+                            let carets = self.selections();
+                            let normal = ui.visuals().text_color();
+                            let style = docs::Style {
+                                font: egui::FontId::proportional(metrics.font.size * 0.95),
+                                mono: egui::FontId::monospace(metrics.font.size * 0.88),
+                                text: self.syntax_palette.format("comment.documentation", normal).0,
+                                code: normal,
+                                code_background: self.syntax_palette.current_line,
+                                link: self.syntax_palette.format("function", normal).0,
+                                tag: self.syntax_palette.format("keyword", normal).0,
+                            };
+                            let mut fades: Vec<egui::Mesh> = Vec::new();
+                            for block in blocks {
+                                let line = display.line_of(block.start);
+                                let first_row = geometry.visual_row_for(block.start, false);
+                                let last_row = geometry.visual_row_for(block.end, false);
+                                if last_row + 1 < first || first_row > last {
+                                    continue;
+                                }
+                                let caret_inside = carets.iter().any(|s| {
+                                    let r = s.range();
+                                    r.start <= block.end && r.end >= block.start
+                                });
+                                let folded = self.folding.collapsed_at(&snapshot.text, line);
+                                let rendered = !caret_inside && !folded && !self.raw_docs.contains(&line);
+                                self.docs_shown.push(docs::DocShown { line, rendered });
+                                if !rendered {
+                                    continue;
+                                }
+                                let top = origin.y + 6.0 + geometry.row_y(first_row) * metrics.height;
+                                let bottom = origin.y + 6.0 + (geometry.row_y(last_row) + 1.0) * metrics.height;
+                                let indent = display
+                                    .range_text(block.start..block.end.min(display.line_range(line).end))
+                                    .chars()
+                                    .take_while(|c| *c == ' ' || *c == '\t')
+                                    .count();
+                                let left = origin.x + 8.0 + indent as f32 * metrics.cell;
+                                let area = egui::Rect::from_min_max(
+                                    egui::pos2(left - 2.0, top),
+                                    egui::pos2(clip.right(), bottom),
+                                );
+                                painter.rect_filled(area, 0.0, ui.visuals().panel_fill);
+                                painter.vline(
+                                    left + 1.0,
+                                    (top + 3.0)..=(bottom - 3.0),
+                                    egui::Stroke::new(2.0, style.text.gamma_multiply(0.45)),
+                                );
+                                let width = (clip.right() - left - 28.0).clamp(80.0, metrics.cell * 110.0);
+                                let markdown = docs::strip(&display.range_text(block.clone()));
+                                // As large as fits in its lines (a narrow editor
+                                // wraps it more), down to three quarters.
+                                let room = bottom - top - 4.0;
+                                let mut galley = None;
+                                for scale in [1.0, 0.92, 0.84, 0.76] {
+                                    let sized = docs::Style {
+                                        font: egui::FontId::new(style.font.size * scale, style.font.family.clone()),
+                                        mono: egui::FontId::new(style.mono.size * scale, style.mono.family.clone()),
+                                        ..style.clone()
+                                    };
+                                    let job = docs::layout(&markdown, &sized, width);
+                                    let laid = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                                    let fits = laid.size().y <= room;
+                                    galley = Some(laid);
+                                    if fits {
+                                        break;
+                                    }
+                                }
+                                let galley = galley.unwrap();
+                                let height = galley.size().y;
+                                if height > room {
+                                    // Still more than fits: it fades out at the bottom.
+                                    let fade = egui::Rect::from_min_max(
+                                        egui::pos2(area.left(), bottom - metrics.height),
+                                        area.max,
+                                    );
+                                    let mut mesh = egui::Mesh::default();
+                                    let clear = ui.visuals().panel_fill.gamma_multiply(0.0);
+                                    mesh.colored_vertex(fade.left_top(), clear);
+                                    mesh.colored_vertex(fade.right_top(), clear);
+                                    mesh.colored_vertex(fade.right_bottom(), ui.visuals().panel_fill);
+                                    mesh.colored_vertex(fade.left_bottom(), ui.visuals().panel_fill);
+                                    mesh.add_triangle(0, 1, 2);
+                                    mesh.add_triangle(0, 2, 3);
+                                    fades.push(mesh);
+                                }
+                                // Centred in its lines when it's shorter than them.
+                                let y = top + ((bottom - top - height) / 2.0).max(2.0);
+                                painter
+                                    .with_clip_rect(area.intersect(clip))
+                                    .galley(egui::pos2(left + 14.0, y), galley, style.text);
+                                for mesh in fades.drain(..) {
+                                    painter.with_clip_rect(area.intersect(clip)).add(mesh);
+                                }
+                            }
+                        }
                         if geometry.diff.is_none() && geometry.rows() > 0 {
                             let row = geometry
                                 .row_at(viewport.top() / metrics.height)
@@ -2767,8 +2903,56 @@ impl EditorView {
                     egui::pos2(gutter.left(), y),
                     egui::pos2(gutter.right(), y + height),
                 )));
-                // A disclosure triangle where a fold starts.
-                if fold_gutter
+                // A doc comment's switch between rendered and source, in
+                // place of its fold's triangle: a pencil to edit it, a book
+                // to read it.
+                if let Some(doc) = self.docs_shown.iter().find(|d| d.line == row).copied() {
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(gutter.right() - if fold_gutter { 15.0 } else { 14.0 }, y),
+                        egui::vec2(14.0, metrics.height),
+                    );
+                    let toggle = ui.interact(
+                        rect.intersect(painter.clip_rect()),
+                        id.with(("doc", row)),
+                        egui::Sense::click(),
+                    );
+                    toggle.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            if doc.rendered { "Edit doc comment" } else { "Render doc comment" },
+                        )
+                    });
+                    let ink = if toggle.hovered() {
+                        ui.visuals().strong_text_color()
+                    } else {
+                        ui.visuals().weak_text_color()
+                    };
+                    docs::paint_icon(&painter, rect.center(), doc.rendered, ink);
+                    if toggle.clicked() {
+                        if doc.rendered {
+                            self.raw_docs.insert(row);
+                        } else {
+                            self.raw_docs.remove(&row);
+                            // Rendered at once, even with the caret in it.
+                            let end = self
+                                .doc_blocks
+                                .as_ref()
+                                .and_then(|(_, blocks)| {
+                                    blocks.iter().find(|b| snapshot.text.line_of(b.start) == row).map(|b| b.end)
+                                });
+                            if let Some(end) = end {
+                                let next = snapshot.text.line_start((snapshot.text.line_of(end) + 1).min(snapshot.text.line_count() - 1));
+                                if let Ok(caret) = TextSelection::caret(&snapshot.text, next) {
+                                    self.clear_others();
+                                    self.selection = caret;
+                                }
+                            }
+                        }
+                        ui.memory_mut(|memory| memory.request_focus(id));
+                        ui.ctx().request_repaint();
+                    }
+                } else if fold_gutter
                     && (self.folding.collapsed_at(&snapshot.text, row)
                         || self.syntax.as_ref().is_some_and(|o| {
                             o.key.revision == snapshot.revision

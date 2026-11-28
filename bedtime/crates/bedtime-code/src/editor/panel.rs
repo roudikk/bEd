@@ -91,6 +91,13 @@ bedtime_workbench::settings! {
             ui: slider(0.0..=200.0).decimals(0),
             apply: |world, column| world.resource_mut::<EditorDefaults>().right_margin = bedtime_workbench::settings::limit(*column, 0.0..=200.0, 120.0).round() as usize,
         }
+        pub RenderDocComments: bool {
+            default: true,
+            key: "editor.render_doc_comments",
+            label: "Rendered doc comments",
+            description: "Doc comments drawn as formatted text, as IntelliJ's Reader Mode; the gutter's pencil (or the caret going in) shows the source",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().render_docs = *on,
+        }
         pub Minimap: bool {
             default: true,
             key: "editor.minimap",
@@ -166,6 +173,7 @@ pub struct EditorDefaults {
     pub right_margin: usize,
     pub rainbow_brackets: bool,
     pub minimap: bool,
+    pub render_docs: bool,
     pub show_whitespace: bool,
     /// Ctrl (Cmd) and the wheel zoom an editor.
     pub wheel_zoom: bool,
@@ -189,6 +197,7 @@ impl Default for EditorDefaults {
             right_margin: 120,
             rainbow_brackets: false,
             minimap: true,
+            render_docs: true,
             show_whitespace: false,
             wheel_zoom: true,
             sticky_scroll: true,
@@ -326,6 +335,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<RightMargin>()
                 .register_setting::<RainbowBrackets>()
                 .register_setting::<Minimap>()
+                .register_setting::<RenderDocComments>()
                 .register_setting::<ShowWhitespace>()
                 .register_setting::<WheelZoom>()
                 .register_setting::<StickyScroll>()
@@ -945,6 +955,7 @@ fn draw(
         .or((defaults.right_margin > 0).then_some(defaults.right_margin));
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.minimap = defaults.minimap;
+    editor.view.settings.render_docs = defaults.render_docs;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
     editor.view.settings.wrap_marks = defaults.wrap_marks;

@@ -46,7 +46,7 @@ These came from you during the work; they're done when ticked.
   `.editorconfig`'s `max_line_length`, detekt's `maxLineLength`, else the setting.
 - [x] **Settings: one page per section**: the sidebar opens its section
   alone at the right (no long scrolling list), and each page looks good.
-- [ ] **Rendered doc comments** (IntelliJ's Reader Mode): KDoc/Javadoc/Rust
+- [x] **Rendered doc comments** (S, on) (IntelliJ's Reader Mode): KDoc/Javadoc/Rust
   docs drawn as formatted text instead of `/** * */`, with a gutter toggle.
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
