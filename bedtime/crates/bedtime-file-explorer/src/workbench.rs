@@ -208,6 +208,8 @@ pub(crate) enum Intent {
     SetMode(ViewMode),
     /// Reveal the file of the editor focused last.
     SelectOpened,
+    /// A plugin's action on a path (`PathActions`).
+    PathAction(usize, PathBuf),
     CollapseAll,
 }
 
@@ -637,6 +639,7 @@ fn draw_tree(
                     world.bedtime().viewers_for(&row.path)
                 };
                 view.menu = Some((row.path.clone(), viewers));
+                view.menu_actions = bedtime_workbench::PathActions::offered(world, &row.path);
             }
             response.context_menu(|ui| {
                 let viewers = view
@@ -645,7 +648,8 @@ fn draw_tree(
                     .filter(|(path, _)| path == &row.path)
                     .map(|(_, viewers)| viewers.clone())
                     .unwrap_or_default();
-                menu(ui, row, root, &viewers, &mut view.naming, intents);
+                let actions = view.menu_actions.clone();
+                menu(ui, row, root, &viewers, &actions, &mut view.naming, intents);
                 filter_menu(ui, filter, mode, intents);
             });
         }
@@ -945,10 +949,20 @@ pub(crate) fn menu(
     row: &Row,
     workspace: &Path,
     viewers: &[(ViewerId, &'static str)],
+    actions: &[(usize, String)],
     naming: &mut Option<Naming>,
     intents: &mut Vec<Intent>,
 ) {
     let root = row.depth == 0;
+    // What plugins offer here (Run Tests…), first, as IntelliJ puts them.
+    for (index, label) in actions {
+        if ui.button(label).clicked() {
+            intents.push(Intent::PathAction(*index, row.path.clone()));
+        }
+    }
+    if !actions.is_empty() {
+        ui.separator();
+    }
     if row.kind != EntryKind::Directory {
         if ui.button("Open").clicked() {
             intents.push(Intent::Open {
@@ -1872,6 +1886,7 @@ pub(crate) fn apply(world: &mut World, panel: Entity, root: &Path, intent: Inten
             }
         }
         Intent::Reveal(path) => crate::ops::reveal(world, panel, &path),
+        Intent::PathAction(index, path) => bedtime_workbench::PathActions::run(world, index, &path),
         Intent::SelectOpened => {
             if let Some(file) = world.resource::<LastOpened>().0.clone() {
                 crate::ops::reveal(world, panel, &file);

@@ -284,6 +284,8 @@ pub struct ExplorerView {
     reveal: Option<PathBuf>,
     /// The context menu's file and what can open it, found when it opened.
     menu: Option<(PathBuf, Vec<(bedtime_workbench::ViewerId, &'static str)>)>,
+    /// What plugins offer on the menu's path (`PathActions`): index, label.
+    menu_actions: Vec<(usize, String)>,
     /// Speed search: what's been typed in the tree (lower case), kept
     /// until Escape, a click, or the tree losing the keyboard.
     typed: String,

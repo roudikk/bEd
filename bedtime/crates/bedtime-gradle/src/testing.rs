@@ -34,6 +34,9 @@ pub(crate) struct TestRun {
     /// Its terminal was seen running: it's over once it isn't. (A rerun's
     /// terminal still shows the last run's end until it restarts.)
     running: bool,
+    /// A package's tests (from the tree): every class under `file`, a
+    /// folder, each one's results recorded to its own file.
+    package: bool,
     /// It ended and its results were read. Kept while its terminal is open:
     /// the Run tab's Rerun restarts that terminal, and when it's seen
     /// running again it's a new run of the same tests (`collect_results`).
@@ -199,10 +202,208 @@ fn run_tests(
         class: class.to_owned(),
         started: SystemTime::now(),
         names,
+        package: false,
         running: false,
         ended: false,
     });
     Ok(())
+}
+
+/// The package a folder of test sources holds: `<module>/src/<set>Test/kotlin/a/b`
+/// is `a.b` (`""` for the source set's own folder or its language root).
+/// `None` outside a test source set.
+pub fn test_package(module: &Path, folder: &Path) -> Option<String> {
+    let relative = folder.strip_prefix(module).ok()?;
+    let parts: Vec<String> = relative
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let (src, set) = (parts.first()?, parts.get(1)?);
+    if src != "src" || !(set == "test" || set.ends_with("Test")) {
+        return None;
+    }
+    let rest = match parts.get(2).map(String::as_str) {
+        Some("kotlin" | "java") => &parts[3..],
+        Some(_) => return None,
+        None => &parts[2..],
+    };
+    Some(rest.join("."))
+}
+
+/// The tree's "Run Tests in 'a.b'", on a folder of test sources in the build.
+pub(crate) fn package_label(world: &World, path: &Path) -> Option<String> {
+    let root = crate::toolchain::plain_path(world.get_resource::<RunTargets>()?.root()?);
+    let path = crate::toolchain::plain_path(path);
+    if !path.is_dir() || !path.starts_with(&root) {
+        return None;
+    }
+    let module = module_folder(&root, &path.join("_"))?;
+    let package = test_package(&module, &path)?;
+    Some(if package.is_empty() {
+        let set = path
+            .strip_prefix(&module)
+            .ok()
+            .and_then(|r| r.components().nth(1))
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        format!("Run All Tests in '{set}'")
+    } else {
+        format!("Run Tests in '{package}'")
+    })
+}
+
+pub(crate) fn run_package_action(world: &mut World, folder: &Path) {
+    let Some(root) = world.resource::<RunTargets>().root().map(Path::to_owned) else {
+        return;
+    };
+    let root = crate::toolchain::plain_path(&root);
+    if let Err(error) = run_package(world, &root, folder) {
+        world
+            .bedtime_mut()
+            .notify(Notification::warning(format!("Run: {error}")));
+    }
+}
+
+/// Every test class under `folder` (its package and those inside it), in
+/// one run of its module's test task.
+fn run_package(world: &mut World, root: &Path, folder: &Path) -> Result<(), String> {
+    let folder = crate::toolchain::plain_path(folder);
+    let probe = folder.join("_");
+    let module = module_folder(root, &probe).ok_or("It isn't in one of the build's modules")?;
+    let package = test_package(&module, &folder).ok_or("It isn't a folder of tests")?;
+    let filter = if package.is_empty() {
+        "*".to_owned()
+    } else {
+        format!("{package}.*")
+    };
+    let shown = if package.is_empty() {
+        folder.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    } else {
+        package.clone()
+    };
+    let target = test_target(root, &probe, &filter, &format!("in '{shown}'"))?;
+    let task = target
+        .task
+        .as_deref()
+        .and_then(|task| task.rsplit(':').next())
+        .unwrap_or("test")
+        .to_owned();
+    let reports = module.join("build").join("test-results").join(&task);
+    crate::start_target(world, &target)?;
+    // Running again: none of them as they last went.
+    let files = source_files(&folder);
+    let mut results = world.get_resource_or_init::<TestResults>();
+    for file in &files {
+        results.forget(file, None);
+    }
+    let mut runs = world.resource_mut::<TestRuns>();
+    runs.0.retain(|run| run.target != target.id);
+    runs.0.push(TestRun {
+        target: target.id,
+        reports,
+        file: folder.clone(),
+        class: package,
+        started: SystemTime::now(),
+        names: None,
+        package: true,
+        running: false,
+        ended: false,
+    });
+    Ok(())
+}
+
+/// The Kotlin and Java files under `folder`.
+fn source_files(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![folder.to_owned()];
+    while let Some(at) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&at) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|e| e == "kt" || e == "java")
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The file under `folder` declaring `class` (qualified; a nested class
+/// is its outer one's): `Outer.kt`, else the file that declares it.
+fn class_file(files: &[PathBuf], class: &str) -> Option<PathBuf> {
+    let simple = class.rsplit('.').next().unwrap_or(class);
+    let outer = simple.split('$').next().unwrap_or(simple);
+    files
+        .iter()
+        .find(|file| file.file_stem().is_some_and(|stem| stem == outer))
+        .or_else(|| {
+            files.iter().find(|file| {
+                std::fs::read_to_string(file).is_ok_and(|text| {
+                    text.lines().any(|line| {
+                        let words: Vec<&str> = line.split_whitespace().collect();
+                        words.windows(2).any(|pair| {
+                            matches!(pair[0], "class" | "object")
+                                && pair[1].trim_end_matches(['(', '{', ':', '<']) == outer
+                        })
+                    })
+                })
+            })
+        })
+        .cloned()
+}
+
+/// Each class's results in `folder`'s reports for `package` (and the
+/// packages inside it): those written since `since`, or (the task up to
+/// date) the last ones.
+fn read_package_reports(
+    folder: &Path,
+    package: &str,
+    since: SystemTime,
+) -> Vec<(String, Vec<(String, TestOutcome)>)> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut fresh = Vec::new();
+    let mut all = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(class) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("TEST-"))
+            .and_then(|name| name.strip_suffix(".xml"))
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if !package.is_empty() && !class.starts_with(&format!("{package}.")) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let new = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified >= since);
+        let read = (class, parse_junit(&text));
+        if new {
+            fresh.push(read);
+        } else {
+            all.push(read);
+        }
+    }
+    let mut found = if fresh.is_empty() { all } else { fresh };
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
 }
 
 /// A `main`: the run target of its module that runs one.
@@ -299,8 +500,13 @@ pub(crate) fn collect_results(world: &mut World) {
                 file: run.file.clone(),
                 class: run.class.clone(),
                 started: run.started,
+                package: run.package,
             }
         };
+        if run.package {
+            package_ended(world, &run);
+            continue;
+        }
         let run_panel = world.resource::<RunTargets>().panel(&run.target);
         let failed_run = run_panel
             .and_then(|panel| world.get::<bedtime_terminal::TerminalPanel>(panel))
@@ -350,6 +556,54 @@ struct Ended {
     file: PathBuf,
     class: String,
     started: SystemTime,
+    package: bool,
+}
+
+/// A package's run ended: each class's results to its file, and one
+/// summary of them all.
+fn package_ended(world: &mut World, run: &Ended) {
+    let run_panel = world.resource::<RunTargets>().panel(&run.target);
+    let failed_run = run_panel
+        .and_then(|panel| world.get::<bedtime_terminal::TerminalPanel>(panel))
+        .is_some_and(|terminal| {
+            matches!(terminal.status(), bedtime_terminal::TerminalStatus::Exited(Some(exit)) if !exit.success())
+        });
+    let classes = read_package_reports(&run.reports, &run.class, run.started);
+    if classes.is_empty() {
+        if failed_run {
+            world.bedtime_mut().notify(Notification::warning(
+                "The tests didn't run: see the run's output",
+            ));
+        }
+        return;
+    }
+    let files = source_files(&run.file);
+    let (mut total, mut failed, mut classes_run) = (0, 0, 0);
+    for (class, outcomes) in classes {
+        let Some(file) = class_file(&files, &class) else {
+            continue;
+        };
+        classes_run += 1;
+        total += outcomes.len();
+        failed += outcomes
+            .iter()
+            .filter(|(_, outcome)| matches!(outcome, TestOutcome::Failed(_)))
+            .count();
+        world
+            .get_resource_or_init::<TestResults>()
+            .record(&file, outcomes);
+    }
+    bedtime_code::runnables::show_results(world, run_panel);
+    let classes = if classes_run == 1 { "1 class".to_owned() } else { format!("{classes_run} classes") };
+    let summary = match failed {
+        0 => format!("Tests passed: {total} in {classes}"),
+        n => format!("Tests failed: {n} of {total} in {classes}"),
+    };
+    world.bedtime_mut().notify(if failed == 0 {
+        Notification::info(summary)
+    } else {
+        Notification::warning(summary)
+    });
 }
 
 /// How each test of `class` went, from its JUnit report in `folder`: one
@@ -464,6 +718,40 @@ fn unescape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_folders_name_their_package() {
+        let module = Path::new("/p/app");
+        let at = |rest: &str| test_package(module, &module.join(rest));
+        assert_eq!(at("src/test/kotlin/com/example"), Some("com.example".into()));
+        assert_eq!(at("src/commonTest/kotlin"), Some(String::new()));
+        assert_eq!(at("src/androidUnitTest/java/a"), Some("a".into()));
+        assert_eq!(at("src/test"), Some(String::new()));
+        assert_eq!(at("src/main/kotlin/com"), None);
+        assert_eq!(at("build/x"), None);
+    }
+
+    #[test]
+    fn package_reports_are_read_by_class_and_classes_found_by_file() {
+        let dir = std::env::temp_dir().join(format!("bed-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/a/b")).unwrap();
+        let report = |class: &str| {
+            format!(r#"<testsuite name="{class}"><testcase name="works" classname="{class}"/></testsuite>"#)
+        };
+        std::fs::write(dir.join("TEST-a.b.OneTest.xml"), report("a.b.OneTest")).unwrap();
+        std::fs::write(dir.join("TEST-a.TwoTest.xml"), report("a.TwoTest")).unwrap();
+        std::fs::write(dir.join("TEST-z.Other.xml"), report("z.Other")).unwrap();
+        let read = read_package_reports(&dir, "a", SystemTime::UNIX_EPOCH);
+        let classes: Vec<&str> = read.iter().map(|(class, _)| class.as_str()).collect();
+        assert_eq!(classes, ["a.TwoTest", "a.b.OneTest"]);
+        std::fs::write(dir.join("src/a/b/OneTest.kt"), "class OneTest {}\n").unwrap();
+        std::fs::write(dir.join("src/a/Tests.kt"), "class TwoTest {}\nclass Three\n").unwrap();
+        let files = source_files(&dir.join("src"));
+        assert_eq!(class_file(&files, "a.b.OneTest"), Some(dir.join("src/a/b/OneTest.kt")));
+        assert_eq!(class_file(&files, "a.TwoTest"), Some(dir.join("src/a/Tests.kt")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_test_task_is_its_source_sets() {

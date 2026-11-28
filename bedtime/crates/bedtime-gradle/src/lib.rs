@@ -31,6 +31,7 @@ pub mod toolchain;
 use bedtime_persistence::Persisted;
 use bedtime_terminal::{TerminalOptions, TerminalPanel, TerminalShell};
 use bedtime_ui::layouts::ModalAppExt as _;
+use bedtime_workbench::PathActionsAppExt as _;
 use bedtime_workbench::{
     Action, ActionAppExt as _, ActionInvocation, ActionResult, BedtimeWorldExt as _, ErrorDialog,
     Handler, ManagedTask, ManagedWork, Notification, OnWorkspaceClose, Root,
@@ -99,6 +100,10 @@ impl Plugin for GradlePlugin {
             .init_resource::<testing::TestRuns>()
             .add_plugins(catalog::install)
             .add_systems(Update, (testing::run_requests, testing::collect_results))
+            .add_path_action(bedtime_workbench::PathAction {
+                label: testing::package_label,
+                run: testing::run_package_action,
+            })
             .persist::<RunMemory, WorkbenchStore>()
             .add_action_handler::<Run>(
                 Handler::new(|world, _| picker::open(world))

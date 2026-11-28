@@ -262,6 +262,7 @@ fn interact(
             world.bedtime().viewers_for(&row.path)
         };
         view.menu = Some((row.path.clone(), viewers));
+        view.menu_actions = bedtime_workbench::PathActions::offered(world, &row.path);
     }
     response.context_menu(|ui| {
         let viewers = view
@@ -270,7 +271,8 @@ fn interact(
             .filter(|(path, _)| path == &row.path)
             .map(|(_, viewers)| viewers.clone())
             .unwrap_or_default();
-        menu(ui, row, shown.root, &viewers, &mut view.naming, intents);
+        let actions = view.menu_actions.clone();
+        menu(ui, row, shown.root, &viewers, &actions, &mut view.naming, intents);
         filter_menu(ui, shown.filter, shown.mode, intents);
     });
 }

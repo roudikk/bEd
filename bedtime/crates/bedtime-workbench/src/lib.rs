@@ -23,6 +23,8 @@ mod opening;
 #[cfg(feature = "ui")]
 pub mod palette;
 mod panel_actions;
+mod path_actions;
+pub use path_actions::{PathAction, PathActions, PathActionsAppExt};
 #[cfg(feature = "persistence")]
 pub mod persistence;
 mod session;
