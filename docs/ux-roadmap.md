@@ -1,0 +1,173 @@
+# bEd UX roadmap: what IntelliJ, Zed and VS Code have that bEd should
+
+Researched from IntelliJ IDEA 2026.2 ("What's New", "What's fixed"), Zed's
+release notes up to 1.30 (Nov 2026) and its features and docs, VS Code
+1.145–1.148, and the long-standing features each is known for. Worked through
+in order, committed item by item. (S) means it gets a setting with a sensible
+default; `[x]` is done.
+
+## Editor
+
+1. [ ] **Git change markers in the gutter** (S, on): added / modified / deleted
+   bars against HEAD (IntelliJ, Zed, VS Code); clicking one shows the old
+   text with Revert, Stage and Show Diff; Next/Previous Change (Ctrl+Alt+↓/↑).
+2. [ ] **Inline blame** (S, on): the caret line's author, age and summary,
+   faint after the text (Zed, GitLens); the commit on hover.
+3. [ ] **Annotate with Git Blame**: the whole file's blame in the gutter
+   (IntelliJ), click → that commit.
+4. [ ] **Sticky scroll** (S, on): enclosing class / function headers pinned
+   at the top, clickable (IntelliJ, VS Code, Zed).
+5. [ ] **Inlay hints** from the language server (S, on): parameter names,
+   inferred types; double-click applies a hint's text edit (Zed 1.25).
+6. [ ] **Code lens** (S, off): usages counts, run/debug above declarations.
+7. [ ] **Render whitespace** (S, selection): dots and arrows, everywhere /
+   selection / trailing / off.
+8. [ ] **Rainbow brackets** (S, off).
+9. [ ] **Clickable links**: URLs and file paths in code open on Ctrl+click,
+   underlined on hover.
+10. [ ] **Wrapped-line marks** (S, on): a glyph in the gutter on continued
+    lines when soft-wrapping (VS Code 1.145).
+11. [ ] **Text actions**: Sort Lines, Reverse, Shuffle, Unique, Upper / Lower /
+    Title / Toggle case (Ctrl+Shift+U), camelCase / snake_case / kebab-case,
+    Transpose, Duplicate selection, Join Lines exists.
+12. [ ] **Column (box) selection**: Alt+drag and Alt+Shift+arrows.
+13. [ ] **Surround with** brackets/quotes when typing one over a selection
+    (S, on).
+14. [ ] **Smart Home** (S, on): Home goes to the first non-blank, again to
+    column 0.
+15. [ ] **Hard wrap / rewrap** (Ctrl+Shift+Q style "Fill Paragraph") for
+    comments and Markdown at the right margin.
+16. [ ] **Right margin guide** (S, 100 / off) and visual guides.
+17. [ ] **Toggle read-only** for a file (lock icon in the status bar).
+18. [ ] **Editor zoom per tab** with Ctrl+wheel (S: Ctrl+wheel zooms, on).
+19. [ ] **Highlight the current word's other usages** in the scrollbar, and
+    selection matches (exists for occurrences: add scrollbar marks).
+20. [ ] **Postfix completion** for Kotlin/Rust/Java basics (`.if`, `.not`,
+    `.let`, `.val`, `.for`, `.return`, `.println`).
+21. [ ] **Live templates / snippets**: user snippets per language with tab
+    stops, a settings editor, and `sout`/`main`/`fn`… defaults.
+22. [ ] **EditorConfig** support: indent, line ending, final newline,
+    trailing whitespace from `.editorconfig`.
+23. [ ] **Line endings and encoding** switchers in the status bar (LF/CRLF,
+    UTF-8…) and Convert.
+24. [ ] **Diff with clipboard / compare two files / compare with branch**.
+
+## Navigation
+
+25. [ ] **Go to Line:Column** (Ctrl+G).
+26. [ ] **Recent Files** (Ctrl+E) with a preview of where you were, and
+    **Recent Locations** (Ctrl+Shift+E): code snippets of recent places.
+27. [ ] **Ctrl+Tab switcher**: open tabs and tool windows, hold to cycle.
+28. [ ] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with
+    Ctrl+number to jump, a Bookmarks list/picker (Zed 1.29, IntelliJ), gutter
+    marks, kept per project.
+29. [ ] **File Structure popup** (Ctrl+F12): the file's outline, type to
+    filter, Enter to go.
+30. [ ] **Outline panel** (Zed): a dockable symbol tree that follows the caret.
+31. [ ] **Type / Call hierarchy** from the language server (Ctrl+H,
+    Ctrl+Alt+H) as trees.
+32. [ ] **Go to Implementation(s)** (Ctrl+Alt+B) and **Go to Type
+    Definition**; **Go to Super** (Ctrl+U).
+33. [ ] **Quick Definition** (Ctrl+Shift+I): the definition's code in a popup.
+34. [ ] **Search Everywhere scope memory** (IntelliJ 2026.2): the chosen tab
+    and scope remembered.
+
+## Search
+
+35. [ ] **Find in Files results as an editable multibuffer** (Zed): every
+    match with context in one editor, edit in place.
+36. [ ] **Search scopes**: limit to a directory, file mask (`*.kt`), open
+    files, or changed files.
+37. [ ] **Search history** in the find fields (↑/↓).
+38. [ ] **Find usages results panel** with grouping by module / file and
+    preview (exists as a popup: add Open in Panel).
+
+## File tree
+
+39. [ ] **Select Opened File** (Alt+F1 / a target button) and **Always Select
+    Opened File** (S, off).
+40. [ ] **Collapse All**, **Expand to the selection**.
+41. [ ] **Speed search**: type in the tree to filter/highlight matches.
+42. [ ] **File nesting** (S, on): `Foo.kt` + `FooTest.kt`? no: generated or
+    companion files (`.d.ts` under `.ts`, `.map`, `Cargo.lock` under
+    `Cargo.toml`, `build.gradle.kts` siblings) nested under their source, as
+    IntelliJ and VS Code do.
+43. [ ] **Drag and drop to move** files and folders (with confirmation), and
+    copy with Ctrl held.
+44. [ ] **New from template**: Kotlin class/interface/object, Rust module,
+    Markdown, with the package filled in.
+45. [ ] **Copy Path/Reference** submenu: absolute, relative, file name,
+    `path:line`.
+46. [ ] **Compact middle packages** exists: add **Flatten packages** and
+    **Show members** (classes' structure in the tree) options.
+47. [ ] **Open README by default** when a folder opens (S, off) (Zed 1.27).
+48. [ ] **Scratch files and Scratches folder** in the tree.
+
+## Git
+
+49. [ ] **Instant staging**: Stage All and selections update the panel at once,
+    one git call, no full status first. (The current click is slow.)
+50. [ ] **Branch mode** (Zed 1.29): every file changed since a base branch,
+    with its diff.
+51. [ ] **Git log graph** with branches, refs column, search and filters
+    (IntelliJ Log, Zed's Git Graph).
+52. [ ] **Stash / shelve**: stash list, apply, pop, drop, stash selected files.
+53. [ ] **Amend commit** checkbox and **commit message history**.
+54. [ ] **Commit checks**: reformat, optimize imports, run detekt, before
+    commit (S per check).
+55. [ ] **Resolve conflicts**: three-way merge view, Accept Yours/Theirs,
+    **Resolve All Simple Conflicts** (IntelliJ 2026.2).
+56. [ ] **Automatic fetch** (S, every 5 min) (Zed 1.28) with behind/ahead in the
+    status bar.
+57. [ ] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).
+58. [ ] **Drag files from the Git panel** into the terminal or an editor
+    (Zed 1.28).
+59. [ ] **File History** (Show History for a file / selection) and
+    **Compare with Branch**.
+60. [ ] **Cherry-pick, revert, reset** from the log.
+61. [ ] **Branch switcher popup** in the status bar with checkout / new /
+    rename / delete / compare.
+
+## Markdown
+
+62. [ ] **Preview beside the editor** (S, Split) with Code / Split / Preview,
+    following edits and scroll.
+63. [ ] **Edit rendered Markdown** (VS Code 1.145): click into the preview to
+    edit text, source updated.
+64. [ ] **Footnotes** (IntelliJ 2026.2), **task list checkboxes** that toggle,
+    tables, admonitions.
+65. [ ] **Mermaid diagrams** rendered in the preview.
+66. [ ] **Paste image** into Markdown: saved next to the file, link inserted.
+67. [ ] **Table formatting** on Tab, and Markdown toolbar actions (bold,
+    italic, link, code).
+68. [ ] **Outline of headings** for Markdown in the Structure view.
+
+## Terminal
+
+69. [ ] **Split terminals** and **rename tabs**.
+70. [ ] **Command blocks** (Warp-like): each command and its output as a
+    block, copy output, rerun.
+71. [ ] **Search in the terminal** (Ctrl+F).
+
+## Run, test, debug
+
+72. [ ] **Run configurations editor**: arguments, env, working directory.
+73. [ ] **Logpoints** (IntelliJ 2026.2): breakpoints that log instead of stop.
+74. [ ] **Inline values** while debugging: variables' values after the lines.
+75. [ ] **Test coverage** gutter (Rust via llvm-cov, JVM via Kover) (later).
+
+## Workspace and UI
+
+76. [ ] **Zen mode / Distraction free** (Ctrl+K Z) and **Presentation mode**.
+77. [ ] **Hide the title bar** setting (Zed 1.30).
+78. [ ] **Local History**: every save kept (bounded), browse with diffs,
+    revert, label versions; also for deleted files.
+79. [ ] **Tabs**: pin, preview (italic) tab that's replaced, Close Unmodified,
+    tab limit (S, off), tabs in multiple rows (S).
+80. [ ] **Keymap viewer/editor** in settings, with conflicts shown.
+81. [ ] **Notifications history** panel.
+82. [ ] **Problems panel**: all diagnostics of the project, grouped by file,
+    filters by severity.
+83. [ ] **TODO panel** exists: add filters and patterns (S).
+84. [ ] **Power save mode** (no background analysis) toggle.
+85. [ ] **Tip of the day / What's new** page after updates (S, on).
