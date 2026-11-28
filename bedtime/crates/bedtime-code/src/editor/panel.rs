@@ -105,6 +105,13 @@ bedtime_workbench::settings! {
             description: "Dots for spaces and arrows for tabs everywhere (they always show where selected)",
             apply: |world, on| world.resource_mut::<EditorDefaults>().show_whitespace = *on,
         }
+        pub WheelZoom: bool {
+            default: true,
+            key: "editor.wheel_zoom",
+            label: "Ctrl+wheel zooms",
+            description: "Ctrl (Cmd) with the mouse wheel over an editor zooms it",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().wheel_zoom = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -138,6 +145,8 @@ pub struct EditorDefaults {
     pub right_margin: usize,
     pub rainbow_brackets: bool,
     pub show_whitespace: bool,
+    /// Ctrl (Cmd) and the wheel zoom an editor.
+    pub wheel_zoom: bool,
 }
 
 impl Default for EditorDefaults {
@@ -156,6 +165,7 @@ impl Default for EditorDefaults {
             right_margin: 120,
             rainbow_brackets: false,
             show_whitespace: false,
+            wheel_zoom: true,
         }
     }
 }
@@ -249,6 +259,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<RightMargin>()
                 .register_setting::<RainbowBrackets>()
                 .register_setting::<ShowWhitespace>()
+                .register_setting::<WheelZoom>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -522,10 +533,51 @@ fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, r
     }
 }
 
+/// Ctrl (Cmd) and the wheel over an editor zoom it, a step a notch, as
+/// IntelliJ's "Change font size with Ctrl+Mouse Wheel".
+fn wheel_zoom(ui: &mut egui::Ui, world: &mut World, panel: Entity) {
+    let on = world
+        .get_resource::<EditorDefaults>()
+        .is_none_or(|defaults| defaults.wheel_zoom);
+    if !on || !ui.rect_contains_pointer(ui.max_rect()) {
+        return;
+    }
+    let notch = ui.input(|i| {
+        if !i.modifiers.command {
+            return 0.0;
+        }
+        i.events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                _ => None,
+            })
+            .sum::<f32>()
+    });
+    if notch == 0.0 {
+        return;
+    }
+    // The wheel zooms here instead of scrolling.
+    ui.input_mut(|i| {
+        i.events.retain(|event| !matches!(event, egui::Event::MouseWheel { .. }));
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+    });
+    let zoom = bedtime_ui::layouts::PanelZoom::of(world, panel);
+    let next = if notch > 0.0 {
+        bedtime_ui::layouts::PanelZoom::bigger(zoom)
+    } else {
+        bedtime_ui::layouts::PanelZoom::smaller(zoom)
+    };
+    if let Some(next) = next {
+        bedtime_ui::layouts::PanelZoom::set(world, panel, next);
+    }
+}
+
 /// Draw the editor of `panel` (which has an `EditorPanel` and a document) in
 /// `ui`: for a panel that requires `EditorPanel` and draws it in its own
 /// drawing (a diff panel).
 pub fn draw_editor(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
+    wheel_zoom(ui, world, panel);
     // Beside its code, what another plugin shows there (Compose previews).
     super::aside::draw_with_aside(ui, world, context, panel, |ui, world| {
         if let Err(error) = draw(ui, world, context, panel) {

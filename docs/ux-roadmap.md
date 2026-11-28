@@ -55,7 +55,7 @@ These came from you during the work; they're done when ticked.
     comments and Markdown at the right margin.
 16. [x] **Right margin guide** (S, 100 / off) and visual guides.
 17. [ ] **Toggle read-only** for a file (lock icon in the status bar).
-18. [ ] **Editor zoom per tab** with Ctrl+wheel (S: Ctrl+wheel zooms, on).
+18. [x] **Editor zoom per tab** with Ctrl+wheel (S: Ctrl+wheel zooms, on).
 19. [ ] **Highlight the current word's other usages** in the scrollbar, and
     selection matches (exists for occurrences: add scrollbar marks).
 20. [ ] **Postfix completion** for Kotlin/Rust/Java basics (`.if`, `.not`,
