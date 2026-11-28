@@ -258,6 +258,10 @@ fn conflicts_with_text(key: egui::Key, modifiers: Modifiers) -> bool {
     if types && key.symbol_or_name().chars().count() == 1 {
         return true;
     }
+    // Ctrl+Tab types nothing: the switcher, even while typing.
+    if key == Tab && control && !alt && !meta {
+        return false;
+    }
     // Alt+Enter types nothing outside macOS: it's IntelliJ's Show Context
     // Actions, even while typing.
     if key == Enter && alt && !control && !meta && !cfg!(target_os = "macos") {

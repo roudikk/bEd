@@ -73,7 +73,7 @@ These came from you during the work; they're done when ticked.
 25. [x] **Go to Line:Column** (Ctrl+G).
 26. [ ] **Recent Files** (Ctrl+E, done) with a preview of where you were, and
     **Recent Locations** (Ctrl+Shift+E): code snippets of recent places.
-27. [ ] **Ctrl+Tab switcher**: open tabs and tool windows, hold to cycle.
+27. [x] **Ctrl+Tab switcher**: open tabs and tool windows, hold to cycle.
 28. [x] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with
     Ctrl+number to jump, a Bookmarks list/picker (Zed 1.29, IntelliJ), gutter
     marks, kept per project.

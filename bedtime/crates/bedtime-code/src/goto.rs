@@ -30,6 +30,15 @@ impl Action for RecentFiles {
     const LABEL: &'static str = "Recent Files";
 }
 
+/// Ctrl+Tab: with Ctrl held, Tab steps through the files last worked in
+/// (the one before first); letting Ctrl go opens the one chosen, as
+/// IntelliJ's and VS Code's switchers.
+pub struct Switcher;
+impl Action for Switcher {
+    const KEY: &'static str = "code.switcher";
+    const LABEL: &'static str = "Switcher";
+}
+
 /// The most files Recent Files keeps.
 const KEEP: usize = 50;
 
@@ -40,6 +49,7 @@ pub(crate) fn install(app: &mut App) {
             panel.is_some_and(|panel| world.get::<EditorPanel>(panel).is_some())
         }))
         .add_action_handler::<RecentFiles>(Handler::new(open_recent))
+        .add_action_handler::<Switcher>(Handler::new(open_switcher))
         .add_modal(draw_line_box)
         .add_modal(draw_recent)
         .add_systems(Update, (follow_focus, open_chosen));
@@ -177,6 +187,8 @@ struct Recent {
     rows: RecentRows,
     chosen: Option<PathBuf>,
     surface: Option<Entity>,
+    /// Opened by Ctrl+Tab: letting Ctrl go chooses.
+    switching: bool,
 }
 
 #[derive(Default)]
@@ -283,6 +295,20 @@ fn follow_focus(world: &mut World) {
     recent.files.truncate(KEEP);
 }
 
+fn open_switcher(world: &mut World, invocation: ActionInvocation) -> ActionResult {
+    let mut recent = world.resource_mut::<Recent>();
+    // Again while it shows: the next one.
+    if recent.open && recent.switching {
+        let len = recent.rows.len().max(1);
+        recent.state.selected = (recent.state.selected + 1) % len;
+        return Ok(());
+    }
+    drop(recent);
+    open_recent(world, invocation)?;
+    world.resource_mut::<Recent>().switching = true;
+    Ok(())
+}
+
 fn open_recent(world: &mut World, _: ActionInvocation) -> ActionResult {
     let root = world.get_resource::<Root>().map(|root| root.0.clone());
     let mut recent = world.resource_mut::<Recent>();
@@ -309,6 +335,7 @@ fn open_recent(world: &mut World, _: ActionInvocation) -> ActionResult {
     // The file before this one: Ctrl+E, Enter goes back.
     recent.state = PickerState::at(usize::from(recent.rows.len() > 1));
     recent.open = true;
+    recent.switching = false;
     recent.surface = None;
     Ok(())
 }
@@ -343,6 +370,26 @@ fn draw_recent(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) ->
                 .show_inside(ui, context, &mut state.state, &mut state.rows)
         });
     let mut close = false;
+    // The switcher: Tab (with Ctrl still held) steps on, Shift+Tab back.
+    if state.switching {
+        let len = state.rows.len().max(1);
+        let ctrl = egui::Modifiers::CTRL;
+        if ui.input_mut(|i| i.consume_key(ctrl, egui::Key::Tab)) {
+            state.state.selected = (state.state.selected + 1) % len;
+        }
+        if ui.input_mut(|i| i.consume_key(ctrl | egui::Modifiers::SHIFT, egui::Key::Tab)) {
+            state.state.selected = (state.state.selected + len - 1) % len;
+        }
+    }
+    // Ctrl let go chooses what's selected.
+    if state.switching && !ui.input(|i| i.modifiers.command) {
+        if let Some((index, _)) = state.rows.shown.get(state.state.selected) {
+            state.chosen = Some(state.rows.items[*index].0.clone());
+        }
+        state.open = false;
+        state.switching = false;
+        return true;
+    }
     match shown.inner {
         Some(PickerEvent::Chosen(row)) => {
             if let Some((index, _)) = state.rows.shown.get(row) {

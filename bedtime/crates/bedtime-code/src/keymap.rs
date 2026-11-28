@@ -197,6 +197,8 @@ pub const VSCODE: &Keymap = &[
     // Files (Ctrl+E).
     ("code.go_to_line", &[keys(PRIMARY, KeyCode::KeyG)]),
     ("code.recent_files", &[keys(PRIMARY, KeyCode::KeyE)]),
+    // The switcher: Ctrl+Tab (Control on macOS too, as there).
+    ("code.switcher", &[keys(Modifiers::CONTROL, KeyCode::Tab)]),
     // Back and Forward: IntelliJ's keys and VS Code's. The keyboard's own
     // Back and Forward keys and the mouse's side buttons go there too.
     ("code.navigate_back", BACK),

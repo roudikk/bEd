@@ -27,7 +27,7 @@ pub use editor::{
     ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
     SymbolClicked, draw_editor, navigate_change,
 };
-pub use goto::{GoToLine, RecentFiles};
+pub use goto::{GoToLine, RecentFiles, Switcher};
 pub use structure::{GoToSymbol, StructurePanel};
 pub use todos::TodoPanel;
 pub use problems::ProblemsPanel;
