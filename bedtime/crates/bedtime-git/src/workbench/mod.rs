@@ -39,11 +39,30 @@ impl bedtime_workbench::ShowPanel for GitPanel {
     const SHOW: &'static str = "git.show";
 }
 
+#[cfg(feature = "persistence")]
+bedtime_workbench::settings! {
+    "Git" {
+        /// IntelliJ's and Zed's choice of how commits' times show.
+        pub RelativeDates: bool {
+            default: true,
+            key: "git.relative_dates",
+            label: "Relative dates",
+            description: "History shows how long ago (3d) rather than the date",
+            apply: |_world, on| history::RELATIVE_DATES.store(*on, Ordering::Relaxed),
+        }
+    }
+}
+
 /// The Git, History and diff panels, and the session behind them.
 pub struct GitPlugin;
 impl Plugin for GitPlugin {
     fn build(&self, app: &mut App) {
         bedtime_workbench::status::StatusAppExt::add_global_status(app, status::global_item);
+        #[cfg(feature = "persistence")]
+        {
+            use bedtime_workbench::settings::SettingsAppExt;
+            app.register_setting::<RelativeDates>();
+        }
         app.register_type::<GitPanel>()
             .add_panel::<GitPanel>()
             .register_type::<DiffPanel>()

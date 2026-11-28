@@ -275,6 +275,34 @@ fn update_panel(
     }
 }
 
+/// History shows how long ago (5m, 3d), or with Relative Git dates off,
+/// the date (2026-11-28).
+pub static RELATIVE_DATES: AtomicBool = AtomicBool::new(true);
+
+/// When, as History shows it: how long ago, or the day.
+fn when(now: i64, time: i64) -> String {
+    if RELATIVE_DATES.load(Ordering::Relaxed) {
+        age(now, time)
+    } else {
+        day(time)
+    }
+}
+
+/// A day as "2026-11-28" (UTC).
+fn day(time: i64) -> String {
+    let days = time.div_euclid(86400);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y}-{m:02}-{d:02}")
+}
+
 /// How long ago, briefly: "now", "5m", "3h", "2d", "6w", "4mo", "2y".
 fn age(now: i64, time: i64) -> String {
     let seconds = (now - time).max(0);
@@ -397,7 +425,10 @@ impl Columns {
             author: (!narrow).then(|| (width * 0.18).clamp(90.0, 170.0)),
             hash: (width >= HASH_WIDTH)
                 .then(|| measure("0000000", &egui::FontId::monospace(small.size))),
-            age: measure("00mo", &small),
+            age: measure(
+                if RELATIVE_DATES.load(Ordering::Relaxed) { "00mo" } else { "0000-00-00" },
+                &small,
+            ),
             refs: if narrow { 1 } else { 3 },
             now: now(),
             inks: lane_inks(context),
@@ -552,7 +583,7 @@ fn draw_commit(
     let mut right = rect.right() - ROW_TRAILING;
     let when = line(
         ui,
-        &age(columns.now, commit.time),
+        &when(columns.now, commit.time),
         columns.small.clone(),
         weak,
         columns.age,
@@ -1338,6 +1369,12 @@ mod tests {
             reflow(body),
             "One line and its end.\n\n- a list\n- of two\n\nLast words\nSigned-off-by: A <a@b.c>"
         );
+    }
+
+    #[test]
+    fn days_are_written_out() {
+        assert_eq!(super::day(1_764_338_700), "2025-11-28");
+        assert_eq!(super::day(0), "1970-01-01");
     }
 
     #[test]

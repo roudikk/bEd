@@ -135,7 +135,7 @@ These came from you during the work; they're done when ticked.
     **Resolve All Simple Conflicts** (IntelliJ 2026.2).
 56. [ ] **Automatic fetch** (S, every 5 min) (Zed 1.28) with behind/ahead in the
     status bar.
-57. [ ] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).
+57. [x] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).
 58. [ ] **Drag files from the Git panel** into the terminal or an editor
     (Zed 1.28).
 59. [ ] **File History** (Show History for a file / selection) and
