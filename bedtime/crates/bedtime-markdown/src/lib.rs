@@ -51,11 +51,12 @@ impl Plugin for MarkdownPlugin {
             // The editor stays the default; an app can say otherwise.
             .set_default_viewer::<EditorPanel>(MARKDOWN)
             .init_resource::<MarkdownDefaults>()
-            .add_systems(Update, attach_previews);
+            .add_systems(Update, (attach_previews, open_readme));
         #[cfg(feature = "persistence")]
         {
             use bedtime_workbench::settings::SettingsAppExt;
-            app.register_setting::<PreviewBeside>();
+            app.register_setting::<PreviewBeside>()
+                .register_setting::<OpenReadme>();
         }
     }
 }
@@ -71,6 +72,14 @@ bedtime_workbench::settings! {
             description: "Markdown files open with their preview beside the text (Code, Split and Preview switch it)",
             apply: |world, on| world.resource_mut::<MarkdownDefaults>().preview_beside = *on,
         }
+        /// Zed's: a folder opening with no files open shows its README.
+        pub OpenReadme: bool {
+            default: false,
+            key: "markdown.open_readme",
+            label: "Open the README",
+            description: "When a folder opens with no files open, show its README",
+            apply: |world, on| world.resource_mut::<MarkdownDefaults>().open_readme = *on,
+        }
     }
 }
 
@@ -78,13 +87,53 @@ bedtime_workbench::settings! {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct MarkdownDefaults {
     pub preview_beside: bool,
+    pub open_readme: bool,
 }
 
 impl Default for MarkdownDefaults {
     fn default() -> Self {
         Self {
             preview_beside: true,
+            open_readme: false,
         }
+    }
+}
+
+/// With Open the README on: once a folder's layout has come back (a few
+/// frames after it opens), its README opens if no file is open.
+fn open_readme(world: &mut World, mut seen: Local<Option<PathBuf>>, mut frames: Local<u32>) {
+    let Some(root) = world.get_resource::<bedtime_workbench::Root>().map(|r| r.0.clone()) else {
+        return;
+    };
+    if seen.as_ref() == Some(&root) {
+        return;
+    }
+    // The layout restores over the first frames.
+    *frames += 1;
+    if *frames < 20 {
+        return;
+    }
+    *frames = 0;
+    *seen = Some(root.clone());
+    if !world
+        .get_resource::<MarkdownDefaults>()
+        .is_some_and(|defaults| defaults.open_readme)
+    {
+        return;
+    }
+    let editors = world
+        .query_filtered::<(), With<DocumentReference>>()
+        .iter(world)
+        .count();
+    if editors > 0 {
+        return;
+    }
+    let readme = ["README.md", "Readme.md", "readme.md", "README.markdown", "README"]
+        .iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file());
+    if let Some(readme) = readme {
+        let _ = world.bedtime_mut().open_path(&readme, PathOptions::default());
     }
 }
 

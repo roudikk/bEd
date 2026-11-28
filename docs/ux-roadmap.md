@@ -116,7 +116,7 @@ These came from you during the work; they're done when ticked.
     `path:line`.
 46. [ ] **Compact middle packages** exists: add **Flatten packages** and
     **Show members** (classes' structure in the tree) options.
-47. [ ] **Open README by default** when a folder opens (S, off) (Zed 1.27).
+47. [x] **Open README by default** when a folder opens (S, off) (Zed 1.27).
 48. [ ] **Scratch files and Scratches folder** in the tree.
 
 ## Git
