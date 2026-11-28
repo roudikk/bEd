@@ -131,6 +131,8 @@ These came from you during the work; they're done when ticked.
 23. [x] **Line endings and encoding** switchers in the status bar (LF/CRLF,
     UTF-8…) and Convert.
 24. [ ] **Diff with clipboard / compare two files / compare with branch**.
+    Compare with Clipboard done (inline, in the file's line endings); two
+    files and a branch still to do.
 
 ## Navigation
 

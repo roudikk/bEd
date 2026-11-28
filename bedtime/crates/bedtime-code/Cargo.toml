@@ -13,6 +13,7 @@ persistence = ["bedtime-workbench/persistence"]
 
 [dependencies]
 bedtime-host.workspace = true
+bedtime-clipboard.workspace = true
 bedtime-document.workspace = true
 bedtime-filesystem.workspace = true
 bedtime-syntax.workspace = true

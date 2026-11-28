@@ -321,6 +321,67 @@ fn convert_line_endings(
         .map_err(|e| e.to_string())
 }
 
+/// The focused editor's text against the clipboard's, its differences
+/// shown inline as a Git diff's are (again to stop).
+pub struct CompareWithClipboard;
+impl bedtime_workbench::Action for CompareWithClipboard {
+    const KEY: &'static str = "editor.compare_with_clipboard";
+    const LABEL: &'static str = "Compare with Clipboard";
+}
+
+/// On an editor comparing with the clipboard (`CompareWithClipboard`).
+#[derive(Component)]
+struct ComparingClipboard;
+
+fn compare_with_clipboard(
+    world: &mut World,
+    invocation: bedtime_workbench::ActionInvocation,
+) -> bedtime_workbench::ActionResult {
+    let panel = invocation
+        .entity
+        .filter(|&p| world.get::<EditorPanel>(p).is_some())
+        .ok_or("No editor is focused")?;
+    if world.get::<ComparingClipboard>(panel).is_some() {
+        world.entity_mut(panel).remove::<(ComparingClipboard, EditorComparison)>();
+        return Ok(());
+    }
+    if world.get::<EditorComparison>(panel).is_some() {
+        return Err("This editor is already showing a comparison".into());
+    }
+    let mut clipboard = world
+        .get_resource::<bedtime_clipboard::Clipboard>()
+        .cloned()
+        .ok_or("There's no clipboard")?;
+    let text = clipboard
+        .read_text_if_present()
+        .map_err(|error| format!("The clipboard couldn't be read: {error}"))?
+        .ok_or("The clipboard holds no text")?;
+    // In the document's line endings: a clipboard's LF against a CRLF file
+    // would differ on every line.
+    let crlf = world
+        .get::<DocumentReference>(panel)
+        .map(DocumentReference::document)
+        .and_then(|document| world.bedtime().cast_document::<TextBuffer>(document).ok())
+        .and_then(|handle| world.bedtime().read_document(handle).ok().map(super::status::uses_crlf))
+        .unwrap_or(false);
+    let text = text.replace("\r\n", "\n");
+    let text = if crlf { text.replace('\n', "\r\n") } else { text };
+    let identity = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        ("clipboard", &text).hash(&mut hasher);
+        hasher.finish()
+    };
+    world.entity_mut(panel).insert((
+        ComparingClipboard,
+        EditorComparison {
+            comparison: super::diff::Comparison::new(identity, TextBuffer::from(text.as_str())),
+            actions: Vec::new(),
+        },
+    ));
+    Ok(())
+}
+
 /// Wrap long lines in the focused editor, or stop.
 pub struct ToggleWordWrap;
 impl bedtime_workbench::Action for ToggleWordWrap {
@@ -398,6 +459,11 @@ impl Plugin for CodePlugin {
         app.init_resource::<EditorDefaults>()
             .add_action_handler::<ToggleWordWrap>(
                 bedtime_workbench::Handler::new(toggle_word_wrap).available_when(|world, panel| {
+                    panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
+                }),
+            )
+            .add_action_handler::<CompareWithClipboard>(
+                bedtime_workbench::Handler::new(compare_with_clipboard).available_when(|world, panel| {
                     panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
                 }),
             );

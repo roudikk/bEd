@@ -615,6 +615,7 @@ dependencies = [
 name = "bedtime-code"
 version = "0.1.0"
 dependencies = [
+ "bedtime-clipboard",
  "bedtime-document",
  "bedtime-filesystem",
  "bedtime-host",
