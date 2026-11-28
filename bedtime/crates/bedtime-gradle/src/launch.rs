@@ -130,6 +130,18 @@ pub fn launch(target: &RunTarget, context: &Context) -> Result<Launch, String> {
                 script: None,
             })
         }
+        TargetKind::Cargo { package, bin } => Ok(Launch {
+            program: "cargo".to_owned(),
+            args: ["run", "-p", package, "--bin", bin].map(str::to_owned).to_vec(),
+            env: context.env(),
+            script: None,
+        }),
+        TargetKind::Command { command, env, .. } => {
+            let script = crate::workspace_targets::command_script(context.platform == Platform::Windows, command);
+            let mut launch = context.shell(context.script_path(target), script);
+            launch.env.extend(env.iter().cloned());
+            Ok(launch)
+        }
         _ => {
             let task = target.task.as_deref().ok_or("It has no Gradle task")?;
             Ok(Launch {

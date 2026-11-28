@@ -67,11 +67,15 @@ These came from you during the work; they're done when ticked.
   without line numbers (Android Studio's), the caret staying put.
 - [x] **Settings' Keyboard Shortcuts page keeps the sidebar**: its list
   covered the sections, and long shortcut lists pushed rows' names aside.
-- [ ] **Rerun the last run with Ctrl+T** (rebindable in the keymap): the
+- [ ] **Area tabs redesigned**: roomier tabs, a clear hover, and an active tab
+  that stands out (not just whiter text).
+- [ ] **Status bar redesigned**: sections set apart, items vertically centred,
+  the left and right groups tidy.
+- [x] **Rerun the last run with Ctrl+T** (rebindable in the keymap): the
   last run target, test or task, again.
-- [ ] **Run button in the toolbar for Rust projects** too (cargo run / the
+- [x] **Run button in the toolbar for Rust projects** too (cargo run / the
   binaries), as Gradle projects have.
-- [ ] **Shared run targets in `.bed/run.toml`**: a name and a command (and
+- [x] **Shared run targets in `.bed/run.toml`**: a name and a command (and
   working folder, env), listed with the detected targets and run from the
   toolbar; checked into git so the team sees them (IntelliJ's run
   configurations, Zed's tasks.json).

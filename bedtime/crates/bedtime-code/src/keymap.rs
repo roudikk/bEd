@@ -220,6 +220,8 @@ pub const VSCODE: &Keymap = &[
     // Back and Forward keys and the mouse's side buttons go there too.
     ("code.navigate_back", BACK),
     ("code.navigate_forward", FORWARD),
+    // Run Again: the last run, whatever it was (a test too).
+    ("gradle.run_again", &[keys(PRIMARY, KeyCode::KeyT)]),
     // The debugger, with IntelliJ's keys: Debug, breakpoints, then the
     // stepping keys of a suspended program.
     ("debug.debug", &[keys(SHIFT, KeyCode::F9)]),

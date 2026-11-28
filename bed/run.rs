@@ -40,6 +40,8 @@ pub fn target_icon(target: &gradle::project::RunTarget) -> BuiltinIcon {
         TargetKind::Test { .. } => BuiltinIcon::Play,
         TargetKind::Jvm if target.label.to_lowercase().contains("server") => BuiltinIcon::Server,
         TargetKind::Jvm => BuiltinIcon::Terminal,
+        TargetKind::Cargo { .. } => BuiltinIcon::Play,
+        TargetKind::Command { .. } => BuiltinIcon::Terminal,
     }
 }
 
@@ -130,7 +132,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     let Some(targets) = world.get_resource::<RunTargets>() else {
         return;
     };
-    if !targets.is_gradle() {
+    if !targets.has_targets() {
         return;
     }
     let status = targets.status.clone();

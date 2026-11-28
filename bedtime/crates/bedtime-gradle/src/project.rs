@@ -136,6 +136,15 @@ pub enum TargetKind {
         /// Run after the tests: Kover's report task, for Run with Coverage.
         report: Option<String>,
     },
+    /// A Cargo binary: `cargo run -p package --bin bin`.
+    Cargo { package: String, bin: String },
+    /// A shared target's command (`.bed/run.toml`), run by the shell in
+    /// `cwd` (from the workspace's root), with `env`.
+    Command {
+        command: String,
+        cwd: Option<String>,
+        env: Vec<(String, String)>,
+    },
 }
 
 impl TargetKind {
@@ -149,6 +158,8 @@ impl TargetKind {
             TargetKind::Web => 4,
             TargetKind::Jvm => 5,
             TargetKind::Test { .. } => 6,
+            TargetKind::Cargo { .. } => 7,
+            TargetKind::Command { .. } => 8,
         }
     }
 }

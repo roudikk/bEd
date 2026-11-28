@@ -27,6 +27,7 @@ pub mod launch;
 mod picker;
 pub mod project;
 pub mod toolchain;
+pub mod workspace_targets;
 
 use bedtime_persistence::Persisted;
 use bedtime_terminal::{TerminalOptions, TerminalPanel, TerminalShell};
@@ -114,7 +115,9 @@ impl Plugin for GradlePlugin {
                     .available_when(|world, _| !world.resource::<RunTargets>().targets.is_empty()),
             )
             .add_action_handler::<RunAgain>(
-                Handler::new(run_again).available_when(|world, _| last_target(world).is_some()),
+                Handler::new(run_again).available_when(|world, _| {
+                    world.resource::<RunTargets>().last_run.is_some() || last_target(world).is_some()
+                }),
             )
             .add_action_handler::<Stop>(
                 Handler::new(stop_action).available_when(|world, _| is_running(world)),
@@ -124,7 +127,7 @@ impl Plugin for GradlePlugin {
                     refresh(world);
                     Ok(())
                 })
-                .available_when(|world, _| world.resource::<RunTargets>().is_gradle()),
+                .available_when(|world, _| world.resource::<RunTargets>().has_targets()),
             )
             .add_action_handler::<StartAndroidEmulator>(
                 Handler::new(start_emulator).available_when(|world, _| {
@@ -138,7 +141,7 @@ impl Plugin for GradlePlugin {
             .add_modal(picker::draw)
             .add_systems(
                 Update,
-                (follow_workspace, watch_build_files, collect, follow_runs).chain(),
+                (follow_workspace, watch_build_files, collect, workspace_targets_update, follow_runs).chain(),
             )
             .add_systems(OnWorkspaceClose, forget);
     }
@@ -179,11 +182,42 @@ pub struct RunTargets {
     stopping: Vec<(Entity, Instant)>,
     /// An Android target waiting for its device check.
     preparing: Option<(RunTarget, ManagedTask<Result<String, String>>)>,
+    /// The workspace's root: where Cargo's and the shared targets run.
+    workspace: Option<PathBuf>,
+    /// Gradle's targets, Cargo's binaries and the shared ones
+    /// (`workspace_targets::FILE`): `targets` is all of them.
+    gradle_targets: Vec<RunTarget>,
+    cargo_targets: Vec<RunTarget>,
+    shared_targets: Vec<RunTarget>,
+    cargo_listing: Option<ManagedTask<Result<Vec<RunTarget>, String>>>,
+    /// The shared file's change time when last read, and when looked at.
+    shared_seen: Option<std::time::SystemTime>,
+    shared_checked: Option<Instant>,
+    /// What ran last, whatever it was (a test, say): Run Again's.
+    pub last_run: Option<RunTarget>,
 }
 
 impl RunTargets {
     pub fn is_gradle(&self) -> bool {
         self.root.is_some()
+    }
+
+    /// Whether there's anything to run (or being looked for): the Run
+    /// button shows then.
+    pub fn has_targets(&self) -> bool {
+        self.is_gradle() || !self.targets.is_empty() || self.cargo_listing.is_some()
+    }
+
+    /// The shared targets first (the team chose them), then Gradle's,
+    /// then Cargo's.
+    fn combine(&mut self) {
+        self.targets = self
+            .shared_targets
+            .iter()
+            .chain(&self.gradle_targets)
+            .chain(&self.cargo_targets)
+            .cloned()
+            .collect();
     }
 
     pub fn root(&self) -> Option<&Path> {
@@ -348,9 +382,17 @@ fn follow_workspace(world: &mut World) {
         let mut targets = world.resource_mut::<RunTargets>();
         targets.seen = Some(root.clone());
         targets.root = gradle.then(|| toolchain::plain_path(&root));
+        targets.workspace = Some(toolchain::plain_path(&root));
         targets.status = Discovery::NotGradle;
-        targets.targets.clear();
+        targets.gradle_targets.clear();
+        targets.cargo_targets.clear();
+        targets.shared_targets.clear();
+        targets.shared_seen = None;
+        targets.shared_checked = None;
+        targets.combine();
     }
+    read_shared(world);
+    list_cargo(world);
     if !gradle {
         return;
     }
@@ -364,7 +406,8 @@ fn follow_workspace(world: &mut World) {
     if kept {
         let listed = list(&root, &memory.projects);
         let mut targets = world.resource_mut::<RunTargets>();
-        targets.targets = listed;
+        targets.gradle_targets = listed;
+        targets.combine();
         targets.status = Discovery::Ready;
         targets.files = files;
         targets.fingerprint = Some(fingerprint);
@@ -382,6 +425,9 @@ fn list(root: &Path, projects: &[GradleProject]) -> Vec<RunTarget> {
 /// Ask Gradle what the build runs, in the background (again, after the
 /// current asking, if it's under way).
 pub fn refresh(world: &mut World) {
+    world.resource_mut::<RunTargets>().shared_seen = None;
+    read_shared(world);
+    list_cargo(world);
     let Some(root) = world.resource::<RunTargets>().root.clone() else {
         return;
     };
@@ -454,7 +500,8 @@ fn collect(world: &mut World) {
             let mut targets = world.resource_mut::<RunTargets>();
             targets.files = files;
             targets.fingerprint = Some(fingerprint);
-            targets.targets = listed;
+            targets.gradle_targets = listed;
+            targets.combine();
             match result {
                 Ok(projects) => {
                     targets.status = Discovery::Ready;
@@ -581,11 +628,92 @@ pub fn run(world: &mut World, id: &str) -> Result<(), String> {
     }
 }
 
+/// Whatever ran last again (a test run too); else the target chosen.
 fn run_again(world: &mut World, _: ActionInvocation) -> ActionResult {
+    if let Some(target) = world.resource::<RunTargets>().last_run.clone() {
+        // Still one of the workspace's: as Run runs it (an Android app's
+        // device check first); else as it ran.
+        let listed = world.resource::<RunTargets>().target(&target.id).is_some();
+        return if listed { run(world, &target.id) } else { start(world, &target, None) }.map_err(Into::into);
+    }
     let id = last_target(world)
         .map(|target| target.id.clone())
         .ok_or("Nothing has run yet")?;
     run(world, &id)
+}
+
+/// The shared targets, read again if their file changed.
+fn read_shared(world: &mut World) {
+    let Some(root) = world.resource::<RunTargets>().workspace.clone() else {
+        return;
+    };
+    let changed = workspace_targets::shared_changed(&root);
+    {
+        let mut targets = world.resource_mut::<RunTargets>();
+        targets.shared_checked = Some(Instant::now());
+        if targets.shared_seen == changed && changed.is_some() {
+            return;
+        }
+        if changed.is_none() && targets.shared_targets.is_empty() {
+            targets.shared_seen = None;
+            return;
+        }
+        targets.shared_seen = changed;
+    }
+    match workspace_targets::shared(&root) {
+        Ok(shared) => {
+            let mut targets = world.resource_mut::<RunTargets>();
+            targets.shared_targets = shared;
+            targets.combine();
+        }
+        Err(error) => {
+            world.bedtime_mut().notify(Notification::error(error));
+        }
+    }
+}
+
+/// Ask Cargo for the workspace's binaries, in the background.
+fn list_cargo(world: &mut World) {
+    let Some(root) = world.resource::<RunTargets>().workspace.clone() else {
+        return;
+    };
+    if !workspace_targets::is_cargo(&root) || world.resource::<RunTargets>().cargo_listing.is_some() {
+        return;
+    }
+    if let Ok(task) = world.resource_mut::<ManagedWork>().spawn_task(
+        None,
+        "List Cargo binaries",
+        move |_| workspace_targets::cargo(&root),
+    ) {
+        world.resource_mut::<RunTargets>().cargo_listing = Some(task);
+    }
+}
+
+/// Cargo's answer; the shared file looked at again now and then.
+fn workspace_targets_update(world: &mut World) {
+    let listed = world
+        .resource::<RunTargets>()
+        .cargo_listing
+        .as_ref()
+        .and_then(|task| task.try_recv().ok());
+    if let Some(result) = listed {
+        world.resource_mut::<RunTargets>().cargo_listing = None;
+        match result {
+            Ok(binaries) => {
+                let mut targets = world.resource_mut::<RunTargets>();
+                targets.cargo_targets = binaries;
+                targets.combine();
+            }
+            Err(error) => warn!("Run targets: {error}"),
+        }
+    }
+    let due = world
+        .resource::<RunTargets>()
+        .shared_checked
+        .is_none_or(|checked| checked.elapsed() >= WATCH_EVERY);
+    if due {
+        read_shared(world);
+    }
 }
 
 fn stop_action(world: &mut World, _: ActionInvocation) -> ActionResult {
@@ -702,7 +830,23 @@ pub(crate) fn start_target(world: &mut World, target: &RunTarget) -> Result<(), 
 /// Run `target` in its terminal: the one it ran in before, while that's
 /// open (restarted), else a new one.
 fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Result<(), String> {
-    let root = world.resource::<RunTargets>().root.clone().ok_or("Not a Gradle build")?;
+    let (root, directory) = {
+        let targets = world.resource::<RunTargets>();
+        match &target.kind {
+            TargetKind::Cargo { .. } | TargetKind::Command { .. } => {
+                let root = targets.workspace.clone().ok_or("No workspace is open")?;
+                let directory = match &target.kind {
+                    TargetKind::Command { cwd: Some(cwd), .. } => root.join(cwd),
+                    _ => root.clone(),
+                };
+                (root, directory)
+            }
+            _ => {
+                let root = targets.root.clone().ok_or("Not a Gradle build")?;
+                (root.clone(), root)
+            }
+        }
+    };
     let context = context(world, &root, device);
     let launch = launch::launch(target, &context)?;
     if let Some((path, script)) = &launch.script {
@@ -713,7 +857,7 @@ fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Resul
         std::fs::write(path, script).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     let options = TerminalOptions {
-        working_directory: Some(root),
+        working_directory: Some(directory),
         shell: Some(TerminalShell::new(launch.program, launch.args)),
         env: launch.env.into_iter().collect(),
         ..TerminalOptions::default()
@@ -745,6 +889,7 @@ fn start(world: &mut World, target: &RunTarget, device: Option<String>) -> Resul
         }
     };
     let mut targets = world.resource_mut::<RunTargets>();
+    targets.last_run = Some(target.clone());
     targets.panels.retain(|(id, _)| *id != target.id);
     targets.panels.push((target.id.clone(), panel));
     targets.stopping.retain(|(stopping, _)| *stopping != panel);
