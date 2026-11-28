@@ -70,6 +70,7 @@ pub use notifications::{Notification, NotificationLevel, Notifications};
 #[cfg(feature = "documents")]
 pub use opening::*;
 pub use panel_actions::{
+    ToggleZenMode,
     ClosePanel, PanelsAppExt, ResetZoom, Show, ShowPanel, ToggleMaximizePanel, ZoomIn, ZoomOut,
     open_new,
 };

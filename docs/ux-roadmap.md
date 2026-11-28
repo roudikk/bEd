@@ -140,7 +140,7 @@ default; `[x]` is done.
 66. [ ] **Paste image** into Markdown: saved next to the file, link inserted.
 67. [ ] **Table formatting** on Tab, and Markdown toolbar actions (bold,
     italic, link, code).
-68. [ ] **Outline of headings** for Markdown in the Structure view.
+68. [x] **Outline of headings** for Markdown in the Structure view.
 
 ## Terminal
 
@@ -158,7 +158,7 @@ default; `[x]` is done.
 
 ## Workspace and UI
 
-76. [ ] **Zen mode / Distraction free** (Ctrl+K Z) and **Presentation mode**.
+76. [x] **Zen mode / Distraction free** (Ctrl+K Z) and **Presentation mode**.
 77. [ ] **Hide the title bar** setting (Zed 1.30).
 78. [ ] **Local History**: every save kept (bounded), browse with diffs,
     revert, label versions; also for deleted files.

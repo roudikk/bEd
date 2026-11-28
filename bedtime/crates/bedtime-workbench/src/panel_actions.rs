@@ -127,7 +127,65 @@ impl Action for ToggleMaximizePanel {
     )];
 }
 
+/// Zen mode (VS Code's, IntelliJ's Distraction Free): the focused panel
+/// alone, the window full screen; again, everything as it was.
+pub struct ToggleZenMode;
+impl Action for ToggleZenMode {
+    const KEY: &'static str = "view.toggle_zen";
+    const LABEL: &'static str = "Toggle Zen Mode";
+}
+
+/// What Zen mode changed, to put back.
+#[derive(Resource)]
+struct ZenMode {
+    window: bevy::window::WindowMode,
+    /// The focused area was maximized for it (not before).
+    maximized: bool,
+}
+
+fn toggle_zen(world: &mut World, _: ActionInvocation) -> ActionResult {
+    use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
+    let layout = world
+        .bedtime()
+        .layouts()
+        .active()
+        .ok_or("No layout is open")?;
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    if let Some(zen) = world.remove_resource::<ZenMode>() {
+        if let Ok(mut window) = windows.single_mut(world) {
+            window.mode = zen.window;
+        }
+        if zen.maximized && world.bedtime().layouts().maximized(layout).is_some() {
+            world.bedtime_mut().layouts_mut().toggle_maximized(layout)?;
+        }
+        return Ok(());
+    }
+    let previous = windows
+        .single(world)
+        .map(|window| window.mode)
+        .unwrap_or(WindowMode::Windowed);
+    let maximize = world.bedtime().layouts().maximized(layout).is_none()
+        && world
+            .get::<LayoutAreas>(layout)
+            .is_some_and(|areas| areas.entities().len() > 1);
+    if maximize {
+        world.bedtime_mut().layouts_mut().toggle_maximized(layout)?;
+    }
+    if let Ok(mut window) = windows.single_mut(world) {
+        window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+    }
+    world.insert_resource(ZenMode {
+        window: previous,
+        maximized: maximize,
+    });
+    Ok(())
+}
+
 pub(crate) fn install(app: &mut App) {
+    app.add_action_handler::<ToggleZenMode>(
+        Handler::new(toggle_zen)
+            .available_when(|world, _| world.bedtime().layouts().active().is_some()),
+    );
     app.add_action_handler::<ToggleMaximizePanel>(
         Handler::new(|world, _| {
             let layout = world

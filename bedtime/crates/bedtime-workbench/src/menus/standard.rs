@@ -196,6 +196,7 @@ impl Plugin for StandardMenusPlugin {
             // Workbench's own.
             .add_menu_item::<ClosePanel>(StandardMenu::File, "close")
             .add_menu_item::<ToggleMaximizePanel>(StandardMenu::View, "panels")
+            .add_menu_item::<crate::panel_actions::ToggleZenMode>(StandardMenu::View, "panels")
             .add_menu_item::<ZoomIn>(StandardMenu::View, "zoom")
             .add_menu_item::<ZoomOut>(StandardMenu::View, "zoom")
             .add_menu_item::<ResetZoom>(StandardMenu::View, "zoom");
