@@ -186,7 +186,7 @@ These came from you during the work; they're done when ticked.
 64. [x] **Footnotes** (IntelliJ 2026.2), **task list checkboxes** that toggle,
     tables, admonitions.
 65. [ ] **Mermaid diagrams** rendered in the preview.
-66. [ ] **Paste image** into Markdown: saved next to the file, link inserted.
+66. [x] **Paste image** into Markdown: saved next to the file, link inserted.
 67. [x] **Table formatting** on Tab, and Markdown toolbar actions (bold,
     italic, link, code).
 68. [x] **Outline of headings** for Markdown in the Structure view.

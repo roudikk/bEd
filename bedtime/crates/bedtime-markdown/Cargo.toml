@@ -12,6 +12,8 @@ default = ["persistence"]
 persistence = ["bedtime-workbench/persistence"]
 
 [dependencies]
+bedtime-clipboard.workspace = true
+image.workspace = true
 bedtime-code.workspace = true
 bedtime-document.workspace = true
 bedtime-ui = { workspace = true, features = ["image", "markdown"] }

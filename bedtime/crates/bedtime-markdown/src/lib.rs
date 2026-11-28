@@ -38,6 +38,8 @@ pub const MARKDOWN: FormatId = FormatId("markdown");
 
 pub struct MarkdownPlugin;
 
+mod paste_image;
+
 impl Plugin for MarkdownPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<MarkdownPanel>()
@@ -51,7 +53,7 @@ impl Plugin for MarkdownPlugin {
             // The editor stays the default; an app can say otherwise.
             .set_default_viewer::<EditorPanel>(MARKDOWN)
             .init_resource::<MarkdownDefaults>()
-            .add_systems(Update, (attach_previews, open_readme));
+            .add_systems(Update, (attach_previews, open_readme, paste_image::paste_images));
         #[cfg(feature = "persistence")]
         {
             use bedtime_workbench::settings::SettingsAppExt;

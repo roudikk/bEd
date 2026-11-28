@@ -847,11 +847,13 @@ dependencies = [
 name = "bedtime-markdown"
 version = "0.1.0"
 dependencies = [
+ "bedtime-clipboard",
  "bedtime-code",
  "bedtime-document",
  "bedtime-ui",
  "bedtime-workbench",
  "bevy",
+ "image",
 ]
 
 [[package]]
