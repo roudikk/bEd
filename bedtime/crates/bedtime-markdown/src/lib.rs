@@ -253,8 +253,50 @@ fn draw_preview(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, p
     }
 }
 
+/// Check or uncheck the task whose `[ ]` starts at `marker` in `panel`'s
+/// document.
+fn toggle_task(world: &mut World, panel: Entity, marker: usize) -> Result<(), String> {
+    let document = world
+        .get::<DocumentReference>(panel)
+        .map(DocumentReference::document)
+        .ok_or("Nothing is shown")?;
+    let workbench = world.bedtime();
+    let handle = workbench
+        .cast_document::<TextBuffer>(document)
+        .map_err(|e| e.to_string())?;
+    let text = workbench.read_document(handle).map_err(|e| e.to_string())?;
+    let mark = marker + 1;
+    let now = text.range_text(mark..(mark + 1).min(text.len()));
+    let replacement = match now.as_str() {
+        " " => "x",
+        "x" | "X" => " ",
+        _ => return Err("The task's box moved: try again".into()),
+    };
+    let revision = workbench
+        .inspect_document(document)
+        .map_err(|e| e.to_string())?
+        .revision;
+    world
+        .bedtime_mut()
+        .edit_document(
+            handle,
+            revision,
+            bedtime_document::text::BufferEdit::new(mark..mark + 1, replacement.to_owned()),
+            bedtime_workbench::EditOptions::new("Toggle Task"),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Open a clicked link: an anchor here, a web page outside, a file in the app.
 fn follow(world: &mut World, panel: Entity, link: &str) {
+    // A task's box: `[ ]` and `[x]` swap in the source, one undoable edit.
+    if let Some(marker) = link.strip_prefix("task:").and_then(|at| at.parse::<usize>().ok()) {
+        if let Err(error) = toggle_task(world, panel, marker) {
+            world.bedtime_mut().notify(Notification::warning(error));
+        }
+        return;
+    }
     if let Some(anchor) = link.strip_prefix('#') {
         if let Some(mut state) = world.get_mut::<PreviewState>(panel) {
             state.scroll_to = Some(anchor.to_lowercase());

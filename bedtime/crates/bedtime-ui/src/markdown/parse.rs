@@ -54,6 +54,9 @@ pub enum Callout {
 pub struct Item {
     /// A task list item's box.
     pub checked: Option<bool>,
+    /// Where its `[ ]` or `[x]` starts in the source: clicking the box
+    /// toggles it there.
+    pub marker: Option<usize>,
     pub blocks: Vec<Block>,
 }
 
@@ -228,6 +231,7 @@ impl Builder {
             Event::TaskListMarker(checked) => {
                 if let Some(Open::Item(item)) = self.open.last_mut() {
                     item.checked = Some(checked);
+                    item.marker = Some(range.start);
                 }
             }
         }
@@ -524,6 +528,15 @@ mod tests {
         };
         assert_eq!(items.len(), 2);
         assert_eq!(items[1].checked, Some(true));
+        // Its box is where `[x]` is in the source, to toggle it there.
+        let source = "# Title
+
+Some *very* **bold** `code` and [a link](https://x.org).
+
+- one
+- [x] done
+";
+        assert_eq!(items[1].marker, source.find("[x]"));
         assert!(matches!(&items[1].blocks[0], Block::Paragraph(r) if text(r) == "done"));
         assert!(matches!(&items[1].blocks[1], Block::List { .. }));
         assert!(matches!(&blocks[3], Block::List { start: Some(1), items } if items.len() == 2));

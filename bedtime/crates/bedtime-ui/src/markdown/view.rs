@@ -777,17 +777,43 @@ impl<'a> Draw<'a> {
                 ui.visuals_mut().indent_has_left_vline = false;
                 ui.indent(("item", i), |ui| self.blocks(ui, &item.blocks));
             });
-            let painter = ui.painter();
             let center_y = top.y + row * 0.55;
+            // A task's box toggles it (as a `task:` link the viewer follows).
+            let task_box = item.checked.map(|_| {
+                let side = size * 0.8;
+                egui::Rect::from_center_size(
+                    egui::pos2(top.x + gutter - size * 0.9, center_y),
+                    egui::vec2(side, side),
+                )
+            });
+            let mut hovered = false;
+            if let (Some(rect), Some(marker)) = (task_box, item.marker) {
+                let response = ui.interact(
+                    rect.expand(3.0),
+                    ui.id().with(("task", marker)),
+                    egui::Sense::click(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Checkbox,
+                        true,
+                        item.checked == Some(true),
+                        "Task",
+                    )
+                });
+                hovered = response.hovered();
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    *self.clicked = Some(format!("task:{marker}"));
+                }
+            }
+            let painter = ui.painter();
             match (item.checked, start) {
                 (Some(checked), _) => {
-                    let side = size * 0.8;
-                    let rect = egui::Rect::from_center_size(
-                        egui::pos2(top.x + gutter - size * 0.9, center_y),
-                        egui::vec2(side, side),
+                    let rect = task_box.unwrap();
+                    let stroke = egui::Stroke::new(
+                        if hovered { 1.6 } else { 1.2 },
+                        if checked || hovered { self.accent } else { self.muted },
                     );
-                    let stroke =
-                        egui::Stroke::new(1.2, if checked { self.accent } else { self.muted });
                     painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
                     if checked {
                         painter.add(egui::Shape::line(

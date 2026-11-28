@@ -134,7 +134,7 @@ default; `[x]` is done.
     following edits and scroll.
 63. [ ] **Edit rendered Markdown** (VS Code 1.145): click into the preview to
     edit text, source updated.
-64. [ ] **Footnotes** (IntelliJ 2026.2), **task list checkboxes** that toggle,
+64. [x] **Footnotes** (IntelliJ 2026.2), **task list checkboxes** that toggle,
     tables, admonitions.
 65. [ ] **Mermaid diagrams** rendered in the preview.
 66. [ ] **Paste image** into Markdown: saved next to the file, link inserted.
