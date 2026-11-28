@@ -1359,8 +1359,41 @@ impl TerminalView {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, summary.clone())
             });
-            let response =
-                response.on_hover_text(format!("{summary}. Click to select its output."));
+            let response = response.on_hover_text(format!(
+                "{summary}. Click to select its output; right-click to copy or rerun it."
+            ));
+            let command = block
+                .prompt
+                .and_then(|row| crate::blocks::command_text(&row_text(&snapshot.lines[row])));
+            response.context_menu(|ui| {
+                if let Some((from, _)) = block.output
+                    && ui.button("Copy Output").clicked()
+                {
+                    let text: Vec<String> = (from..=last.max(from))
+                        .filter_map(|row| snapshot.lines.get(row))
+                        .map(|row| row_text(row))
+                        .collect();
+                    ui.ctx().copy_text(text.join("
+").trim_end().to_owned());
+                    ui.close();
+                }
+                if let Some(command) = command.as_deref() {
+                    if ui.button("Copy Command").clicked() {
+                        ui.ctx().copy_text(command.to_owned());
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(allow_input && block.finished.is_some(), egui::Button::new("Rerun"))
+                        .clicked()
+                    {
+                        output
+                            .inputs
+                            .push(TerminalInput::Bytes(format!("{command}
+").into_bytes()));
+                        ui.close();
+                    }
+                }
+            });
             if response.clicked()
                 && allow_input
                 && let Some((from, _)) = block.output
@@ -1865,6 +1898,17 @@ impl LocalSelection {
         }
         result
     }
+}
+
+/// A row's text, without trailing spaces.
+fn row_text(row: &crate::terminal::TerminalRow) -> String {
+    let mut line = String::new();
+    for cell in &row.cells {
+        if cell.width != 0 {
+            line.push_str(&cell.text);
+        }
+    }
+    line.trim_end().to_owned()
 }
 
 fn word_bounds(cells: &[TerminalCell], col: usize) -> (usize, usize) {

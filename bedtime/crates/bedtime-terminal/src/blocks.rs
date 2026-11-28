@@ -41,6 +41,18 @@ impl CommandBlock {
     }
 }
 
+/// What was typed on a prompt line: after the prompt's usual end (`> `,
+/// `$ `, `# `, `% `, `❯ `); `None` for a prompt that ends otherwise.
+pub fn command_text(prompt_line: &str) -> Option<String> {
+    let ends = ["> ", "$ ", "# ", "% ", "❯ ", "λ "];
+    let cut = ends
+        .iter()
+        .filter_map(|end| prompt_line.find(end).map(|at| at + end.len()))
+        .min();
+    let typed = prompt_line[cut?..].trim();
+    (!typed.is_empty()).then(|| typed.to_owned())
+}
+
 /// The blocks among `lines` (the visible rows, top to bottom). Without shell
 /// integration there are no prompts, so no blocks.
 pub fn command_blocks(lines: &[Arc<TerminalRow>]) -> Vec<CommandBlock> {
@@ -98,6 +110,15 @@ mod tests {
             prompt,
             command,
         })
+    }
+
+    #[test]
+    fn the_typed_command_after_the_prompt() {
+        let typed = command_text;
+        assert_eq!(typed(r"PS C:\work> cargo test -p x").as_deref(), Some("cargo test -p x"));
+        assert_eq!(typed("user@host:~/src$ ls -la").as_deref(), Some("ls -la"));
+        assert_eq!(typed("❯ git status").as_deref(), Some("git status"));
+        assert_eq!(typed(r"PS C:\work>"), None);
     }
 
     #[test]

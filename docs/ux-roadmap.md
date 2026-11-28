@@ -21,6 +21,16 @@ These came from you during the work; they're done when ticked.
 - [x] **Implementations in the gutter** (IntelliJ's "Is implemented by" and
   "Overrides" icons) on interfaces, abstract and open members, Kotlin and
   Rust; click to list them and jump.
+- [ ] **Usages in test files** shown on green, as IntelliJ does, wherever
+  results are listed (usages, Find in Files).
+- [ ] **No scroll jumping** going to definitions and usages.
+- [ ] **Sticky scroll steady while typing** (no flicker on and off).
+- [ ] **The caret's word highlighted** everywhere in the file when the caret
+  is on it (IntelliJ), not only on selection.
+- [ ] **Minimap** (VS Code): the whole file in a strip at the right, click
+  and drag to move through it.
+- [ ] **Omorfia: function declarations and interfaces coloured** as Android
+  Studio shows them (declarations not white; interfaces green).
 
 ## Editor
 
@@ -79,7 +89,7 @@ These came from you during the work; they're done when ticked.
     marks, kept per project.
 29. [x] **File Structure popup** (Ctrl+F12): the file's outline, type to
     filter, Enter to go.
-30. [ ] **Outline panel** (Zed): a dockable symbol tree that follows the caret.
+30. [x] **Outline panel** (Zed): a dockable symbol tree that follows the caret.
 31. [ ] **Type / Call hierarchy** from the language server (Ctrl+H,
     Ctrl+Alt+H) as trees.
 32. [ ] **Go to Implementation(s)** (Ctrl+Alt+B, done) and **Go to Type
@@ -95,7 +105,7 @@ These came from you during the work; they're done when ticked.
 36. [x] **Search scopes**: limit to a directory, file mask (`*.kt`), open
     files, or changed files.
 37. [x] **Search history** in the find fields (↑/↓).
-38. [ ] **Find usages results panel** with grouping by module / file and
+38. [x] **Find usages results panel** with grouping by module / file and
     preview (exists as a popup: add Open in Panel).
 
 ## File tree
@@ -108,7 +118,7 @@ These came from you during the work; they're done when ticked.
     companion files (`.d.ts` under `.ts`, `.map`, `Cargo.lock` under
     `Cargo.toml`, `build.gradle.kts` siblings) nested under their source, as
     IntelliJ and VS Code do.
-43. [ ] **Drag and drop to move** files and folders (with confirmation), and
+43. [x] **Drag and drop to move** files and folders (with confirmation), and
     copy with Ctrl held.
 44. [x] **New from template**: Kotlin class/interface/object, Rust module,
     Markdown, with the package filled in.
@@ -160,16 +170,17 @@ These came from you during the work; they're done when ticked.
 
 ## Terminal
 
-69. [ ] **Split terminals** and **rename tabs**.
-70. [ ] **Command blocks** (Warp-like): each command and its output as a
-    block, copy output, rerun.
-71. [ ] **Search in the terminal** (Ctrl+F).
+69. [x] **Split terminals** and **rename tabs** (the tab's menu, or the
+    actions).
+70. [x] **Command blocks** (Warp-like): each command and its output as a
+    block, copy output, rerun (right-click its bar).
+71. [x] **Search in the terminal** (Ctrl+F).
 
 ## Run, test, debug
 
 72. [ ] **Run configurations editor**: arguments, env, working directory.
 73. [ ] **Logpoints** (IntelliJ 2026.2): breakpoints that log instead of stop.
-74. [ ] **Inline values** while debugging: variables' values after the lines.
+74. [x] **Inline values** while debugging: variables' values after the lines.
 75. [ ] **Test coverage** gutter (Rust via llvm-cov, JVM via Kover) (later).
 
 ## Workspace and UI

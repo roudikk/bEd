@@ -245,6 +245,8 @@ pub struct TerminalSnapshot {
     pub history_size: usize,
     pub images: Vec<TerminalImagePlacement>,
     pub warnings: Vec<Arc<str>>,
+    /// Find in the terminal: which match is selected (from 1) of how many.
+    pub found: Option<(usize, usize)>,
 }
 
 impl TerminalSnapshot {
@@ -441,6 +443,8 @@ pub struct Terminal {
     selection_anchor: Option<Pos>,
     warnings: Vec<Arc<str>>,
     last_snapshot: Option<Arc<TerminalSnapshot>>,
+    /// The match Find last selected (its line and column), and the count.
+    found: Option<((i32, usize), (usize, usize))>,
 }
 
 impl Default for Terminal {
@@ -511,6 +515,7 @@ impl Terminal {
             selection_anchor: None,
             warnings: Vec::new(),
             last_snapshot: None,
+            found: None,
         };
         terminal.snapshot();
         terminal
@@ -707,6 +712,74 @@ impl Terminal {
         if self.display_offset() != before {
             self.changed();
         }
+    }
+
+    /// Find `query` (ignoring case) in the scrollback and the screen: the
+    /// match before the last one found (`forward`: after it), or with
+    /// `again` false the newest; it's selected and scrolled into view.
+    /// An empty query (or none found) clears what was found.
+    pub fn find(&mut self, query: &str, forward: bool, again: bool) {
+        let query: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+        let history = self.history_size() as i32;
+        let (rows, cols) = (self.rows() as i32, self.cols());
+        let mut matches = Vec::new();
+        if !query.is_empty() {
+            for line in -history..rows {
+                let row = &self.term.grid[Line(line)];
+                let text: Vec<char> = (0..cols)
+                    .map(|col| match row[Column(col)].c() {
+                        ' ' => ' ',
+                        c => c.to_lowercase().next().unwrap_or(c),
+                    })
+                    .collect();
+                if text.len() >= query.len() {
+                    for start in 0..=text.len() - query.len() {
+                        if text[start..start + query.len()] == query[..] {
+                            matches.push((line, start));
+                        }
+                    }
+                }
+            }
+        }
+        if matches.is_empty() {
+            if self.found.take().is_some() {
+                self.clear_selection();
+            }
+            self.changed();
+            return;
+        }
+        let last = self.found.map(|(at, _)| at).filter(|_| again);
+        let index = match last {
+            None => matches.len() - 1,
+            Some(at) if forward => matches
+                .iter()
+                .position(|m| *m > at)
+                .unwrap_or(0),
+            Some(at) => matches
+                .iter()
+                .rposition(|m| *m < at)
+                .unwrap_or(matches.len() - 1),
+        };
+        let (line, col) = matches[index];
+        let mut selection = Selection::new(
+            SelectionType::Simple,
+            Pos::new(Line(line), Column(col)),
+            Side::Left,
+        );
+        selection.update(
+            Pos::new(Line(line), Column((col + query.len() - 1).min(cols - 1))),
+            Side::Right,
+        );
+        self.term.selection = Some(selection);
+        self.selection_anchor = None;
+        // Into view, in the middle if it was out of it.
+        let offset = self.display_offset() as i32;
+        if line < -offset || line >= rows - offset {
+            let wanted = (rows / 2 - line).clamp(0, history);
+            self.term.scroll_display(Scroll::Delta(wanted - offset));
+        }
+        self.found = Some(((line, col), (index + 1, matches.len())));
+        self.changed();
     }
 
     /// Forget the scrollback (as `CSI 3 J` does).
@@ -1067,6 +1140,7 @@ impl Terminal {
             history_size: self.history_size(),
             images,
             warnings: self.warnings.clone(),
+            found: self.found.map(|(_, count)| count),
         });
         self.last_snapshot = Some(snapshot.clone());
         snapshot

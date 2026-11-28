@@ -1605,6 +1605,17 @@ fn draw(
                 }
             }
             if !state.suppress_context && settings.panel_closure {
+                // Plugins' entries (`TabMenu`), for this tab.
+                let extra: Vec<(String, fn(&mut World, Entity))> = world
+                    .get_resource::<super::TabMenu>()
+                    .map(|menu| {
+                        menu.0
+                            .iter()
+                            .filter_map(|item| Some(((item.label)(world, tab.entity)?, item.run)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut picked = None;
                 response.context_menu(|ui| {
                     let at = group
                         .tabs
@@ -1630,7 +1641,20 @@ fn draw(
                             ui.close();
                         }
                     }
+                    if !extra.is_empty() {
+                        ui.separator();
+                    }
+                    for (label, run) in &extra {
+                        if ui.button(label).clicked() {
+                            picked = Some(*run);
+                            ui.close();
+                        }
+                    }
                 });
+                if let Some(run) = picked {
+                    let panel = tab.entity;
+                    world.commands().queue(move |world: &mut World| run(world, panel));
+                }
             }
         }
         // The bar outside its tabs focuses the area's panel, as its content does.

@@ -297,6 +297,17 @@ pub struct PanelInstance {
     pub kind: Option<std::any::TypeId>,
 }
 
+/// More entries in a tab's context menu, after Close…: each with its label
+/// for a panel (`None`: not for that one) and what it does.
+#[derive(Resource, Default, Clone)]
+pub struct TabMenu(pub Vec<TabMenuItem>);
+
+#[derive(Clone, Copy)]
+pub struct TabMenuItem {
+    pub label: fn(&World, Entity) -> Option<String>,
+    pub run: fn(&mut World, Entity),
+}
+
 pub type PanelDraw = fn(&mut crate::egui::Ui, &mut World, &crate::UiContext<'_>, Entity);
 
 /// Last applied parent, used only to distinguish attachment from reinsertion.

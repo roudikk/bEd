@@ -6,6 +6,8 @@ mod input;
 mod integration;
 mod paste;
 mod process_title;
+mod tabs;
+pub use tabs::{RenameTerminal, SplitTerminal};
 mod shell;
 pub mod shell_bridge;
 mod sprites;
@@ -111,6 +113,103 @@ fn clear_buffer(
     Ok(())
 }
 
+/// Find in the terminal (Ctrl+F): through the scrollback, Enter for the
+/// older match, Shift+Enter the newer.
+pub struct FindInTerminal;
+
+impl bedtime_workbench::Action for FindInTerminal {
+    const KEY: &'static str = "terminal.find";
+    const LABEL: &'static str = "Find in Terminal";
+    const DEFAULT_KEYS: &'static [bedtime_workbench::KeyChord] =
+        &[bedtime_workbench::KeyChord::primary(KeyCode::KeyF)];
+}
+
+fn find_in_terminal(
+    world: &mut World,
+    invocation: bedtime_workbench::ActionInvocation,
+) -> bedtime_workbench::ActionResult {
+    let mut panel = invocation
+        .entity
+        .and_then(|panel| world.get_mut::<TerminalPanel>(panel))
+        .ok_or("No terminal is focused")?;
+    let query = panel.find.take().map(|(query, _)| query).unwrap_or_default();
+    panel.find = Some((query, true));
+    Ok(())
+}
+
+/// The find bar over a terminal; what it asks of the terminal.
+fn find_bar(ui: &mut egui::Ui, state: &mut TerminalPanel, found: Option<(usize, usize)>) -> Vec<TerminalInput> {
+    let mut inputs = Vec::new();
+    let Some((query, focus)) = &mut state.find else {
+        return inputs;
+    };
+    let mut close = false;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(view::PADDING.x as i8, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                // The buttons and the count at the right; the field takes the rest.
+                let mut step = None;
+                let field = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").on_hover_text("Close (Esc)").clicked() {
+                            close = true;
+                        }
+                        if ui.small_button("↓").on_hover_text("Newer (Shift+Enter)").clicked() {
+                            step = Some(true);
+                        }
+                        if ui.small_button("↑").on_hover_text("Older (Enter)").clicked() {
+                            step = Some(false);
+                        }
+                        let count = match found {
+                            Some((at, of)) => format!("{at}/{of}"),
+                            None if query.is_empty() => String::new(),
+                            None => "No matches".to_owned(),
+                        };
+                        ui.weak(count);
+                        ui.add(
+                            egui::TextEdit::singleline(query)
+                                .desired_width(ui.available_width().min(320.0))
+                                .hint_text("Find in terminal"),
+                        )
+                    })
+                    .inner;
+                if std::mem::take(focus) {
+                    field.request_focus();
+                }
+                let find = |forward: bool, again: bool| {
+                    TerminalInput::Command(TerminalCommand::Find {
+                        query: query.clone(),
+                        forward,
+                        again,
+                    })
+                };
+                if field.changed() {
+                    inputs.push(find(false, false));
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    step = Some(ui.input(|i| i.modifiers.shift));
+                    field.request_focus();
+                }
+                if let Some(forward) = step {
+                    inputs.push(find(forward, true));
+                }
+                if field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        });
+    if close {
+        state.find = None;
+        inputs.push(TerminalInput::Command(TerminalCommand::Find {
+            query: String::new(),
+            forward: false,
+            again: false,
+        }));
+    }
+    inputs
+}
+
 /// Installs the terminal's ordinary Update system. Requires the
 /// application's Workbench and UI plugins; installs no windows or renderer.
 pub struct TerminalPlugin;
@@ -119,6 +218,7 @@ impl Plugin for TerminalPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<TerminalPanel>()
             .register_action::<ClearBuffer>()
+            .register_action::<FindInTerminal>()
             .add_panel_opened_by::<TerminalPanel>(bedtime_workbench::Handler::new(new_terminal))
             .init_resource::<shell::ShellCommands>()
             .add_systems(Startup, shell::initialize)
@@ -138,6 +238,7 @@ impl Plugin for TerminalPlugin {
             use bedtime_workbench::status::StatusAppExt;
             app.add_panel_status::<TerminalPanel>(status::item);
         }
+        tabs::install(app);
     }
 }
 
@@ -167,6 +268,7 @@ pub enum TerminalStatus {
 #[require(
     bedtime_workbench::ActionHandler<bedtime_workbench::New> = bedtime_workbench::ActionHandler::new(bedtime_workbench::Handler::new(new_terminal_here)),
     bedtime_workbench::ActionHandler<ClearBuffer> = bedtime_workbench::ActionHandler::new(bedtime_workbench::Handler::new(clear_buffer)),
+    bedtime_workbench::ActionHandler<FindInTerminal> = bedtime_workbench::ActionHandler::new(bedtime_workbench::Handler::new(find_in_terminal)),
 )]
 pub struct TerminalPanel {
     #[reflect(ignore)]
@@ -213,6 +315,10 @@ pub struct TerminalPanel {
     /// Its header's Stop was pressed (`take_stop_request`).
     #[reflect(ignore)]
     stop_requested: bool,
+    /// Find in the terminal (Ctrl+F): what's typed, and whether its field
+    /// still needs focus.
+    #[reflect(ignore)]
+    find: Option<(String, bool)>,
 }
 
 // A saturated backend pauses new process input while this bounded, ordered
@@ -275,6 +381,7 @@ impl Default for TerminalPanel {
             clear_buffer: false,
             run_header: false,
             stop_requested: false,
+            find: None,
         }
     }
 }
@@ -632,6 +739,7 @@ impl Panel for TerminalPanel {
                     }
                 });
         }
+        let find_inputs = find_bar(ui, state, snapshot.found);
         let output = ui
             .add_enabled_ui(allow_interaction, |ui| {
                 state.view.show(
@@ -666,6 +774,7 @@ impl Panel for TerminalPanel {
                 }
                 input => Some(input),
             })
+            .chain(find_inputs)
             .collect();
         send_inputs(state, inputs);
         if let Some(error) = paste_error {

@@ -143,6 +143,12 @@ pub enum TerminalCommand {
     Text(String),
     Theme(TerminalTheme),
     Scroll(i32),
+    /// Find in the terminal (`Terminal::find`).
+    Find {
+        query: String,
+        forward: bool,
+        again: bool,
+    },
     /// To the previous (or next) prompt.
     ScrollToPrompt {
         forward: bool,
@@ -745,6 +751,11 @@ fn run_worker(
                         TerminalCommand::ScrollToPrompt { forward } => {
                             terminal.scroll_to_prompt(forward);
                         }
+                        TerminalCommand::Find {
+                            query,
+                            forward,
+                            again,
+                        } => terminal.find(&query, forward, again),
                         TerminalCommand::SelectionStart { col, row, snap } => {
                             terminal.select_start(col, row, snap)
                         }
