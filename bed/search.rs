@@ -27,7 +27,46 @@ impl Plugin for BedSearchPlugin {
         app.add_plugins(SearchPlugin)
             .add_action_handler::<SearchWorkspace>(Handler::new(search_workspace))
             .add_action_handler::<ReplaceInWorkspace>(Handler::new(replace_in_workspace));
+        bedtime::workbench::PathActionsAppExt::add_path_action(
+            app,
+            bedtime::workbench::PathAction {
+                label: |_, path| path.is_dir().then(|| "Find in Folder…".to_owned()),
+                run: |world, path| {
+                    if let Err(error) = find_in_folder(world, path) {
+                        world
+                            .bedtime_mut()
+                            .notify(bedtime::workbench::Notification::warning(error));
+                    }
+                },
+            },
+        );
     }
+}
+
+/// IntelliJ's Find in Path from a folder: the search panel, its files those
+/// under the folder.
+fn find_in_folder(world: &mut World, folder: &std::path::Path) -> Result<(), String> {
+    let root = world
+        .get_resource::<bedtime::workbench::Root>()
+        .map(|root| root.0.clone())
+        .ok_or("No folder is open")?;
+    let relative = folder
+        .strip_prefix(&root)
+        .map_err(|_| "It isn't in the workspace's folder".to_owned())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let mut search = SearchPanel::default();
+    search.filtering = true;
+    search.query.include = if relative.is_empty() {
+        String::new()
+    } else {
+        format!("{relative}/")
+    };
+    let panel = world
+        .bedtime_mut()
+        .open_panel_at(search, bedtime::workbench::Placement::Focused)?;
+    bedtime::search::seed(world, panel, None);
+    Ok(())
 }
 
 fn search_workspace(world: &mut World, invocation: ActionInvocation) -> ActionResult {

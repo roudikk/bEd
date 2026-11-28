@@ -92,7 +92,7 @@ These came from you during the work; they're done when ticked.
 
 35. [ ] **Find in Files results as an editable multibuffer** (Zed): every
     match with context in one editor, edit in place.
-36. [ ] **Search scopes**: limit to a directory, file mask (`*.kt`), open
+36. [x] **Search scopes**: limit to a directory, file mask (`*.kt`), open
     files, or changed files.
 37. [x] **Search history** in the find fields (↑/↓).
 38. [ ] **Find usages results panel** with grouping by module / file and
