@@ -398,6 +398,11 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: En
             &mut intents,
         ),
     }
+    // IntelliJ's Project view tools, at the tree's top right: where the
+    // opened file is, and fold everything.
+    if showing == Showing::Tree && body.width() >= 120.0 {
+        header_tools(ui, context, body, &mut intents);
+    }
     footer(
         ui,
         context,
@@ -1110,6 +1115,38 @@ enum Glyph {
     Collapse,
 }
 
+/// Select Opened File and Collapse All, over the top right of the tree.
+fn header_tools(ui: &mut egui::Ui, context: &UiContext<'_>, body: egui::Rect, intents: &mut Vec<Intent>) {
+    let palette = &context.theme.palette;
+    let size = egui::vec2(2.0 * 18.0 + 6.0, 22.0);
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(body.right() - size.x - 6.0, body.top() + 2.0),
+        size,
+    );
+    let mut tools = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("header-tools")
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    tools.painter().rect_filled(rect, 4.0, ui.visuals().panel_fill.gamma_multiply(0.92));
+    tools.spacing_mut().item_spacing.x = 2.0;
+    tools.add_space(2.0);
+    let (ink, hover) = (color(palette.muted), color(palette.text));
+    if glyph_button(&mut tools, Glyph::Locate, ink, hover)
+        .on_hover_text("Select Opened File (Alt+F1)")
+        .clicked()
+    {
+        intents.push(Intent::SelectOpened);
+    }
+    if glyph_button(&mut tools, Glyph::Collapse, ink, hover)
+        .on_hover_text("Collapse All Folders")
+        .clicked()
+    {
+        intents.push(Intent::CollapseAll);
+    }
+}
+
 /// A small drawn icon button for the footer.
 fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, ink: egui::Color32, hover: egui::Color32) -> egui::Response {
     let side = 18.0;
@@ -1293,26 +1330,6 @@ fn footer(
         );
         menu.response.on_hover_text("How files show").rect
     };
-    // Select Opened File and Collapse All, left of the switch, in a tree
-    // wide enough for them.
-    let mut switch = switch;
-    if showing == Showing::Tree && rect.width() >= 170.0 {
-        ui.add_space(2.0);
-        let ink = color(palette.muted);
-        let hover = color(palette.text);
-        if glyph_button(&mut ui, Glyph::Collapse, ink, hover)
-            .on_hover_text("Collapse All Folders")
-            .clicked()
-        {
-            intents.push(Intent::CollapseAll);
-        }
-        let locate = glyph_button(&mut ui, Glyph::Locate, ink, hover)
-            .on_hover_text("Select Opened File (Alt+F1)");
-        if locate.clicked() {
-            intents.push(Intent::SelectOpened);
-        }
-        switch = switch.union(locate.rect);
-    }
     // The breadcrumb gets what's left of the switch.
     let crumbs_rect = egui::Rect::from_min_max(
         egui::pos2(rect.left() + 6.0, rect.top()),
