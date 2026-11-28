@@ -18,6 +18,8 @@ pub mod layout_slots;
 mod lifecycle;
 pub mod menus;
 mod notifications;
+mod notifications_ui;
+pub use notifications_ui::ShowNotifications;
 #[cfg(feature = "documents")]
 mod opening;
 #[cfg(feature = "ui")]

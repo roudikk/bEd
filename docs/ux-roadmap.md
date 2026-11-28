@@ -181,7 +181,7 @@ These came from you during the work; they're done when ticked.
 79. [ ] **Tabs**: pin, preview (italic) tab that's replaced, Close Unmodified,
     tab limit (S, off), tabs in multiple rows (S).
 80. [ ] **Keymap viewer/editor** in settings, with conflicts shown.
-81. [ ] **Notifications history** panel.
+81. [x] **Notifications history** panel.
 82. [ ] **Problems panel**: all diagnostics of the project, grouped by file,
     filters by severity.
 83. [ ] **TODO panel** exists: add filters and patterns (S).

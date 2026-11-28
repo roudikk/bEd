@@ -42,6 +42,7 @@ pub(crate) fn install(app: &mut App) {
     #[cfg(feature = "native")]
     crate::pickers::install(app);
     panel_actions::install(app);
+    notifications_ui::install(app);
     // A gesture's layout edit applies before shortcuts are read.
     app.configure_sets(
         PreUpdate,
