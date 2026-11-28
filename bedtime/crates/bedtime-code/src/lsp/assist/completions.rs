@@ -304,6 +304,8 @@ pub struct LocalCompletion {
     pub kind: u64,
     pub insert: String,
     pub range: std::ops::Range<usize>,
+    /// `insert` is a snippet (`$0`, `${1:name}`).
+    pub snippet: bool,
 }
 
 /// Completions of bEd's own for files a language server doesn't complete
@@ -349,7 +351,7 @@ pub(super) fn local(world: &World, panel: Entity, list: &Completions) -> Vec<Com
                         replacement: completion.insert,
                     },
                     additional: Vec::new(),
-                    snippet: false,
+                    snippet: completion.snippet,
                 },
                 command: None,
                 raw: crate::lsp::CompletionData {

@@ -202,6 +202,7 @@ pub fn script_completions(
             description,
             kind,
             range: word_start..byte,
+            snippet: false,
         })
         .collect()
 }

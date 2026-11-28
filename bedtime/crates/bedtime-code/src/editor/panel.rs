@@ -472,6 +472,7 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::todos::install)
             .add_plugins(crate::problems::install)
             .add_plugins(crate::templates::install)
+            .add_plugins(crate::postfix::install)
             .add_systems(
                 Update,
                 (

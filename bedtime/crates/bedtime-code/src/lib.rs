@@ -7,6 +7,7 @@ pub mod everywhere;
 mod goto;
 pub mod bookmarks;
 pub mod problems;
+mod postfix;
 mod templates;
 pub mod hierarchy;
 pub mod history;

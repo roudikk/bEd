@@ -58,7 +58,7 @@ These came from you during the work; they're done when ticked.
 18. [x] **Editor zoom per tab** with Ctrl+wheel (S: Ctrl+wheel zooms, on).
 19. [x] **Highlight the current word's other usages** in the scrollbar, and
     selection matches (exists for occurrences: add scrollbar marks).
-20. [ ] **Postfix completion** for Kotlin/Rust/Java basics (`.if`, `.not`,
+20. [x] **Postfix completion** for Kotlin/Rust/Java basics (`.if`, `.not`,
     `.let`, `.val`, `.for`, `.return`, `.println`).
 21. [ ] **Live templates / snippets**: user snippets per language with tab
     stops, a settings editor, and `sout`/`main`/`fn`… defaults.
