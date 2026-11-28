@@ -40,7 +40,7 @@ pub use component::{UiComponent, UiContext, UiDraw};
 pub use egui;
 pub use embedded::{EmbeddedRenderPlugin, ViewportHostPlugin, ViewportOutput};
 pub use floating::Floating;
-pub use icons::{BuiltinIcon, Icon, IconSet, IconSource, UiIconStatus, UiIcons, file_icon, icon_tint, tint};
+pub use icons::{BuiltinIcon, Icon, IconSet, IconSource, UiIconStatus, UiIcons, file_icon, icon_tint, is_test_path, test_fill, tint};
 pub use latency::{LowLatencyPlugin, low_latency};
 pub use links::{ExternalOpener, LinksWorldExt, open_with_system, request_open_externally};
 pub use motion::{MotionPolicy, ease};

@@ -50,7 +50,7 @@ impl EditorView {
                     && imports.end_line - imports.start_line >= IMPORTS_FOLDED_FROM - 1
                     && !(imports.range.start < head && head <= imports.range.end)
                 {
-                    self.folding.collapse(imports.range.clone());
+                    self.folding.collapse_now(imports.range.clone());
                     // Lines below moved up: a jump just made lands again.
                     self.reveal_again = true;
                 }

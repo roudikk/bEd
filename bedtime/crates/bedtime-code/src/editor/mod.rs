@@ -211,6 +211,9 @@ pub struct EditorView {
     pub debug: crate::debugging::LineState,
     /// Bookmarked lines (sorted), set by the host: a ribbon by each number.
     pub bookmarks: Vec<usize>,
+    /// The project's interfaces: types with these names are coloured as
+    /// `type.interface`.
+    pub interfaces: std::sync::Arc<std::collections::HashSet<String>>,
     /// Lines changed since the last commit, for the gutter.
     pub(crate) line_changes: changes::LineChanges,
     /// The caret's line and since when it's been there: its blame shows
@@ -988,14 +991,16 @@ impl EditorView {
             .flatten()
             .filter(|(range, _, at)| now - at < 2.0 && range.end <= snapshot.text.len())
             .map(|(range, scroll, _)| (range, scroll));
+        let landing_again = again.is_some();
         let mut reveal = navigation
             .as_ref()
             .map(|nav| (nav.range.clone(), nav.reveal))
             .or(again)
             .filter(|_| restore.is_none());
         // A jump (Go to Definition, a usage, Back) lands at once, as
-        // IntelliJ's do; following the caret glides, if things move at all.
-        let glide = motion.enabled && navigation.is_none();
+        // IntelliJ's do, and so does landing it again (imports folded under
+        // it); following the caret glides, if things move at all.
+        let glide = motion.enabled && navigation.is_none() && !landing_again;
         let mut failure = None;
         let mut number_rows = Vec::new();
         let mut historical_numbers = Vec::new();
@@ -1853,6 +1858,7 @@ impl EditorView {
                                     &self.syntax_palette,
                                     &faded,
                                     &bracket_inks,
+                                    &self.interfaces,
                                 );
                             }
                             laid_out_bytes += line.source_bytes;
@@ -2351,10 +2357,11 @@ impl EditorView {
                         if self.settings.sticky_scroll
                             && geometry.diff.is_none()
                             && self.composition.is_none()
-                            && let Some(observation) = self
-                                .syntax
-                                .as_ref()
-                                .filter(|o| o.key.revision == snapshot.revision)
+                            // The latest outline, even a keystroke behind the
+                            // text: dropping it while typing made the headers
+                            // flicker off and on.
+                            && let Some(observation) =
+                                self.syntax.as_ref().or(self.syntax_highlights.as_ref())
                         {
                             const MOST: usize = 4;
                             let headers_at = |slots: usize| -> Vec<usize> {
@@ -2366,7 +2373,7 @@ impl EditorView {
                                     .outline
                                     .iter()
                                     .filter(|node| node.range.start < at && node.range.end > at)
-                                    .map(|node| display.line_of(node.range.start))
+                                    .map(|node| display.line_of(node.range.start.min(display.len())))
                                     .filter(|header| *header < line)
                                     .collect();
                                 lines.sort_unstable();
@@ -2412,6 +2419,7 @@ impl EditorView {
                                             &self.syntax_palette,
                                             &[],
                                             &[],
+                                            &self.interfaces,
                                         );
                                     }
                                     painter.galley(
@@ -3427,12 +3435,39 @@ const MAX_OCCURRENCE_LINE: usize = 4096;
 const MAX_DESCRIBED_ROW: usize = 4096;
 
 impl EditorView {
-    /// What to highlight elsewhere: nothing for a bare caret; a selected
-    /// word (whole words), or another short selection within a line
-    /// (exactly).
+    /// What to highlight elsewhere: for a bare caret, the name it's on
+    /// (IntelliJ's identifier under the caret: not a keyword, string or
+    /// comment), as a whole word; a selected word (whole words), or another
+    /// short selection within a line (exactly).
     fn occurrence(&self, snapshot: &TextSnapshot) -> Option<(String, bool)> {
         let text = &snapshot.text;
         let range = self.selection.range();
+        if range.is_empty() && !self.has_others() {
+            let head = range.start.min(text.len());
+            let at = if class(text, head) == 1 {
+                head
+            } else if head > 0 && class(text, head - 1) == 1 {
+                head - 1
+            } else {
+                return None;
+            };
+            let word = word_at(text, at);
+            if word.is_empty() || word.len() > 128 {
+                return None;
+            }
+            let name = text.slice(word.clone()).to_string();
+            if name.starts_with(|c: char| c.is_ascii_digit()) {
+                return None;
+            }
+            let plain = self.syntax_highlights.as_ref().is_none_or(|observation| {
+                observation.highlights_in(word.clone()).iter().all(|h| {
+                    !["keyword", "string", "comment", "number", "boolean", "constant.builtin"]
+                        .iter()
+                        .any(|kind| h.capture.starts_with(kind))
+                })
+            });
+            return plain.then_some((name, true));
+        }
         if range.is_empty()
             || range.len() > 128
             || text.line_of(range.start) != text.line_of(range.end)

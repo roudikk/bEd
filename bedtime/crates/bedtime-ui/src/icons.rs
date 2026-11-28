@@ -182,6 +182,30 @@ impl AssetLoader for IconSetLoader {
     }
 }
 
+/// A test source, as IntelliJ tells them: under a test source set or
+/// folder (`src/test`, `commonTest`, `androidTest`, `tests`…), or named as
+/// a test (`FooTest.kt`, `foo_test.go`, `test_foo.py`, `foo.spec.ts`).
+pub fn is_test_path(path: &std::path::Path) -> bool {
+    let folder = path.parent().into_iter().flat_map(|p| p.components()).any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        matches!(part.as_ref(), "test" | "tests" | "__tests__" | "testFixtures")
+            || part.len() > 4 && part.ends_with("Test") && part.starts_with(|c: char| c.is_lowercase())
+    });
+    let stem = path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+    folder
+        || stem.ends_with("Test")
+        || stem.ends_with("Tests")
+        || stem.ends_with("_test")
+        || stem.starts_with("test_")
+        || stem.ends_with(".spec")
+        || stem.ends_with(".test")
+}
+
+/// The background IntelliJ gives test files' rows: a faint green.
+pub fn test_fill(palette: &crate::theme::Palette) -> crate::egui::Color32 {
+    crate::theme::color(palette.success).gamma_multiply(0.14)
+}
+
 /// The icon for a file, by its name and extension. Does no I/O.
 pub fn file_icon(path: &std::path::Path) -> BuiltinIcon {
     let name = path
@@ -348,4 +372,33 @@ pub fn tint(palette: &crate::theme::Palette, rgb: [u8; 3]) -> crate::theme::Rgba
         }
     }
     [c[0], c[1], c[2], 1.0]
+}
+
+#[cfg(test)]
+mod test_paths {
+    use super::is_test_path;
+    use std::path::Path;
+
+    #[test]
+    fn test_sources_by_folder_or_name() {
+        for test in [
+            "feature/a/src/commonTest/kotlin/A.kt",
+            "app/src/test/java/B.java",
+            "app/src/androidTest/kotlin/C.kt",
+            "crate/tests/it.rs",
+            "a/RegisterViewModelTest.kt",
+            "pkg/foo_test.go",
+            "web/foo.spec.ts",
+        ] {
+            assert!(is_test_path(Path::new(test)), "{test}");
+        }
+        for main in [
+            "feature/a/src/commonMain/kotlin/A.kt",
+            "src/testing.rs",
+            "src/Contest.kt",
+            "src/latest/Main.kt",
+        ] {
+            assert!(!is_test_path(Path::new(main)), "{main}");
+        }
+    }
 }

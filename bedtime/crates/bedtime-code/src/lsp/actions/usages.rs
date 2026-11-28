@@ -526,6 +526,9 @@ fn draw_usage(
         egui::Sense::click(),
     );
     let palette = &context.theme.palette;
+    if bedtime_ui::is_test_path(&usage.path) {
+        ui.painter().rect_filled(rect, 4.0, bedtime_ui::test_fill(palette));
+    }
     if selected {
         ui.painter().rect_filled(rect, 4.0, color(palette.selection));
     } else if response.hovered() {
@@ -995,6 +998,9 @@ fn usage_row(
         egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
     );
+    if bedtime_ui::is_test_path(&usage.path) {
+        ui.painter().rect_filled(rect, 4.0, bedtime_ui::test_fill(palette));
+    }
     if selected {
         ui.painter().rect_filled(rect, 4.0, color(palette.selection));
     } else if response.hovered() {

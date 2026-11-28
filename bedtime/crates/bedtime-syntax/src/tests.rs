@@ -426,6 +426,18 @@ fn calls_and_declarations_are_told_apart_in_every_language() {
     assert_eq!(named_capture("it", 0), "variable.parameter");
     assert_eq!(named_capture("url", 0), "property.instance");
     assert_eq!(named_capture("Composable", 0), "attribute.annotation");
+    // A function's name after its annotations, as without.
+    assert_eq!(named_capture("g", 0), "function.declaration");
+    let types = "interface Api
+class Use(private val api: Api) : Api
+fun f(x: Api): Api = x
+";
+    let typed = analyze(&mut Backend::default(), "kotlin", types, 0, None);
+    let type_capture = |word, nth| capture_of(&typed, types, word, nth);
+    assert_eq!(type_capture("Api", 0), "type.interface");
+    for nth in 1..5 {
+        assert_eq!(type_capture("Api", nth), "type", "Api #{nth}");
+    }
     assert_eq!(capture("/** Doc. */", 0), "comment.documentation");
     assert_eq!(capture("// plain", 0), "comment");
 }

@@ -1643,6 +1643,17 @@ fn results(
                     break;
                 }
                 let (mut row_ui, rect) = row(ui, y, height);
+                // Test files on green, as IntelliJ shows them.
+                let test = bedtime_ui::is_test_path(&state.files[file].path);
+                if test {
+                    let shown = height + height * openness[file] * state.files[file].matches.len() as f32;
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), shown))
+                            .intersect(viewport.translate(origin.to_vec2())),
+                        3.0,
+                        bedtime_ui::test_fill(&context.theme.palette),
+                    );
+                }
                 file_row(
                     &mut row_ui,
                     context,

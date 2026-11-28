@@ -44,6 +44,16 @@ impl FoldMotion {
 }
 impl Folding {
     /// Fold `range` (a region of the current analysis), unless it is.
+    /// Collapse `range` at once, without the fold's motion (the imports
+    /// folded as a file opens: a jump into it must land where it stays).
+    pub(super) fn collapse_now(&mut self, range: Range<usize>) {
+        self.collapse(range.clone());
+        if !self.visual_targets.contains(&range) {
+            self.visual_targets.push(range);
+            self.visual_targets
+                .sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+        }
+    }
     pub(super) fn collapse(&mut self, range: Range<usize>) {
         if self.collapsed.contains(&range) {
             return;

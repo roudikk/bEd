@@ -37,6 +37,11 @@ impl EditorView {
                             open = Some(modifiers.alt);
                             return false;
                         }
+                        // IntelliJ's Replace: Ctrl+R (also with the find bar open).
+                        if modifiers.command && !modifiers.shift && !modifiers.alt && *key == egui::Key::R {
+                            open = Some(true);
+                            return false;
+                        }
                         if modifiers.command && *key == egui::Key::H && not_mac {
                             open = Some(true);
                             return false;

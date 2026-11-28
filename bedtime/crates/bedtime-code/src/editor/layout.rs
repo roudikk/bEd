@@ -395,6 +395,7 @@ impl VisibleLine {
         palette: &crate::editor::syntax::SyntaxPalette,
         marked: &[(std::ops::Range<usize>, Marked)],
         brackets: &[(usize, egui::Color32)],
+        interfaces: &std::collections::HashSet<String>,
     ) {
         let spans =
             crate::editor::syntax::mapped_highlights(observation, changes, self.start..self.end);
@@ -445,7 +446,12 @@ impl VisibleLine {
                     leading_space: 0.0,
                     byte_range: egui::text::ByteIndex(from)..egui::text::ByteIndex(to),
                     format: {
-                        let (color, italics) = palette.format(&span.capture, normal);
+                        // A type named as one of the project's interfaces.
+                        let interface = !interfaces.is_empty()
+                            && matches!(&*span.capture, "type" | "type.definition")
+                            && interfaces.contains(&job.text[from..to]);
+                        let capture = if interface { "type.interface" } else { &*span.capture };
+                        let (color, italics) = palette.format(capture, normal);
                         egui::TextFormat {
                             italics,
                             ..egui::TextFormat::simple(metrics.font.clone(), color)

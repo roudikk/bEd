@@ -82,6 +82,7 @@
                 "function.call.package": "#e7d795", // KOTLIN_PACKAGE_FUNCTION_CALL
                 "function.method.call": "#90caf9", // KOTLIN_FUNCTION_CALL
                 "attribute.annotation": "#aed581", // KOTLIN_ANNOTATION
+                "type.interface": "#99d493", // KOTLIN_TRAIT (the plugin scheme)
             },
             caret: "#e0e1e4", // CARET_COLOR
             selection: "#3c275c", // SELECTION_BACKGROUND

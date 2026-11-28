@@ -21,16 +21,25 @@ These came from you during the work; they're done when ticked.
 - [x] **Implementations in the gutter** (IntelliJ's "Is implemented by" and
   "Overrides" icons) on interfaces, abstract and open members, Kotlin and
   Rust; click to list them and jump.
-- [ ] **Usages in test files** shown on green, as IntelliJ does, wherever
+- [x] **Usages in test files** shown on green, as IntelliJ does, wherever
   results are listed (usages, Find in Files).
-- [ ] **No scroll jumping** going to definitions and usages.
-- [ ] **Sticky scroll steady while typing** (no flicker on and off).
-- [ ] **The caret's word highlighted** everywhere in the file when the caret
+- [x] **No scroll jumping** going to definitions and usages.
+- [x] **Sticky scroll steady while typing** (no flicker on and off).
+- [x] **The caret's word highlighted** everywhere in the file when the caret
   is on it (IntelliJ), not only on selection.
 - [ ] **Minimap** (VS Code): the whole file in a strip at the right, click
   and drag to move through it.
-- [ ] **Omorfia: function declarations and interfaces coloured** as Android
+- [x] **Omorfia: function declarations and interfaces coloured** as Android
   Studio shows them (declarations not white; interfaces green).
+- [x] **Ctrl+R after Ctrl+F** opens Replace in the find bar at once.
+- [x] **Ctrl+Shift+R after Ctrl+Shift+F** shows Replace in the same search
+  panel; that panel opens at the right, not over the editor.
+- [ ] **Run with Coverage** (Kotlin via Kover; Rust via llvm-cov where
+  installed): a Test Coverage panel and coloured gutter, as IntelliJ's.
+- [ ] **Markdown preview scrolls with the editor**, both ways.
+- [ ] **Optimize Imports** (Ctrl+Alt+O).
+- [ ] **Settings redesigned** as Zed's: a sidebar of sections with search,
+  each setting a row with its title, description and control at the right.
 
 ## Editor
 

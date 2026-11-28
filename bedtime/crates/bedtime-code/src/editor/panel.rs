@@ -38,7 +38,7 @@ bedtime_workbench::settings! {
             default: true,
             key: "editor.highlight_occurrences",
             label: "Highlight matches",
-            description: "Highlight the other occurrences of the selected text",
+            description: "Highlight the other occurrences of the name at the caret, or of the selected text",
             apply: |world, on| world.resource_mut::<EditorDefaults>().highlight_occurrences = *on,
         }
         pub FormatOnSave: bool {
@@ -474,6 +474,7 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::problems::install)
             .add_plugins(crate::templates::install)
             .add_plugins(crate::postfix::install)
+            .add_plugins(crate::interfaces::install)
             .add_plugins(crate::snippets::install)
             .add_systems(
                 Update,
@@ -928,6 +929,11 @@ fn draw(
         None => editor.view.set_syntax(None),
     }
     editor.view.syntax_palette = syntax::SyntaxPalette::from_theme(context.theme);
+    if let Some(index) = world.get_resource::<crate::interfaces::InterfaceNames>()
+        && !std::sync::Arc::ptr_eq(&index.names, &editor.view.interfaces)
+    {
+        editor.view.interfaces = index.names.clone();
+    }
     let server = crate::lsp::server_of(world, panel).is_some();
     editor.view.bookmarks = world
         .bedtime()

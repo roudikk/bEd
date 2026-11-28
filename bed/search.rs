@@ -70,26 +70,61 @@ fn find_in_folder(world: &mut World, folder: &std::path::Path) -> Result<(), Str
 }
 
 fn search_workspace(world: &mut World, invocation: ActionInvocation) -> ActionResult {
+    open_search(world, invocation, false)
+}
+
+fn replace_in_workspace(world: &mut World, invocation: ActionInvocation) -> ActionResult {
+    open_search(world, invocation, true)
+}
+
+/// The search panel, with its replace row or without: the one open in the
+/// layout (its query kept unless there's a selection), else a new one in an
+/// area of its own at the right, beside the code rather than over it.
+fn open_search(world: &mut World, invocation: ActionInvocation, replacing: bool) -> ActionResult {
     let selected = invocation.entity.and_then(|panel| selection(world, panel));
-    let panel = world.bedtime_mut().open_panel_at(
-        SearchPanel::default(),
-        bedtime::workbench::Placement::Focused,
-    )?;
+    let open = world
+        .bedtime()
+        .layouts()
+        .active()
+        .and_then(|layout| world.bedtime().layouts().find::<SearchPanel>(layout));
+    let panel = match open {
+        Some(panel) => {
+            if let Some(mut search) = world.get_mut::<SearchPanel>(panel) {
+                search.replacing = replacing;
+            }
+            world.bedtime_mut().layouts_mut().focus_panel(panel)?;
+            panel
+        }
+        None => {
+            let search = SearchPanel {
+                replacing,
+                ..SearchPanel::default()
+            };
+            match right_area(world) {
+                Some(area) => world
+                    .bedtime_mut()
+                    .open_panel_at(search, bedtime::workbench::Placement::In(area))?,
+                None => world
+                    .bedtime_mut()
+                    .open_panel_at(search, bedtime::workbench::Placement::Focused)?,
+            }
+        }
+    };
     bedtime::search::seed(world, panel, selected);
     Ok(())
 }
 
-fn replace_in_workspace(world: &mut World, invocation: ActionInvocation) -> ActionResult {
-    let selected = invocation.entity.and_then(|panel| selection(world, panel));
-    let panel = world.bedtime_mut().open_panel_at(
-        SearchPanel {
-            replacing: true,
-            ..SearchPanel::default()
-        },
-        bedtime::workbench::Placement::Focused,
-    )?;
-    bedtime::search::seed(world, panel, selected);
-    Ok(())
+/// A new area split off the right of the layout's largest, a third of it.
+fn right_area(world: &mut World) -> Option<Entity> {
+    let layouts = world.bedtime().layouts();
+    let largest = layouts.destination_area(layouts.active()?).ok()?;
+    let rect = world.get::<bedtime::ui::layouts::Area>(largest)?.rect();
+    let at = rect.min[0] + (rect.max[0] - rect.min[0]) * 62 / 100;
+    world
+        .bedtime_mut()
+        .layouts_mut()
+        .split_area(largest, bedtime::workbench::SplitAxis::Horizontal, at, [1000, 1000])
+        .ok()
 }
 
 /// The text selected in `panel`'s editor, if it has one.

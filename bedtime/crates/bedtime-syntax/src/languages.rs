@@ -153,6 +153,9 @@ pub(crate) fn grammar(name: &str) -> Option<GrammarSource> {
             .replace("^[%u@][%u%d_]+$", "^[A-Z@][A-Z0-9_]+$");
     }
     if name == "kotlin" {
+        // The whole primary constructor as `constructor` hides the types in
+        // its parameters (`(val api: Api)`).
+        source.highlights = source.highlights.replace("(primary_constructor) @constructor", "");
         source.highlights.push_str(KOTLIN_ADDITIONS);
     }
     Some(source)
@@ -183,6 +186,16 @@ const KOTLIN_ADDITIONS: &str = r#"
   (simple_identifier) @function.call)
 
 (interpolated_identifier) @variable
+
+; A function's name, also after its annotations and modifiers (the
+; grammar's own query only takes it as the first child).
+(function_declaration
+  (simple_identifier) @function)
+
+; An interface's name where it's declared.
+(class_declaration
+  "interface"
+  (type_identifier) @type.interface)
 
 ; What IntelliJ's Kotlin colours apart, as finer captures (themes without
 ; them show the role: property, parameter, function call, attribute).
