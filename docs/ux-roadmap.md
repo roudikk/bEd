@@ -27,7 +27,7 @@ default; `[x]` is done.
    underlined on hover.
 10. [ ] **Wrapped-line marks** (S, on): a glyph in the gutter on continued
     lines when soft-wrapping (VS Code 1.145).
-11. [ ] **Text actions**: Sort Lines, Reverse, Shuffle, Unique, Upper / Lower /
+11. [x] **Text actions**: Sort Lines, Reverse, Shuffle, Unique, Upper / Lower /
     Title / Toggle case (Ctrl+Shift+U), camelCase / snake_case / kebab-case,
     Transpose, Duplicate selection, Join Lines exists.
 12. [ ] **Column (box) selection**: Alt+drag and Alt+Shift+arrows.

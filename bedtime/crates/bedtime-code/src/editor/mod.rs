@@ -14,6 +14,7 @@ mod inline_hint;
 pub use inline_hint::{InlineHint, InlineHintEvent, next_word};
 pub mod diff;
 mod changes;
+mod transform;
 pub use changes::{Baseline, BlameCommit, FileBlame, LineBaselines};
 mod lines;
 mod pairs;
@@ -36,6 +37,7 @@ pub use commands::{
     InsertLineAbove, InsertLineBelow, JoinLines, JumpToBracket, MoveLineDown, MoveLineUp,
     OutdentLines, SelectAllOccurrences, SelectLine, ShrinkSelection, ToggleBlockComment,
     ToggleFold, ToggleLineComment, Unfold, UnfoldAll, NextChange, PreviousChange, RevertChange,
+    SortLines, ReverseLines, UniqueLines, ToUpperCase, ToLowerCase, ToggleCase, ToTitleCase, ToCamelCase, ToSnakeCase, ToKebabCase,
 };
 mod diagnostics;
 mod document;

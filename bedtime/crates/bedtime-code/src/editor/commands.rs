@@ -72,6 +72,17 @@ pub enum EditorCommand {
     PreviousChange,
     /// Put back the committed lines of the change at the caret.
     RevertChange,
+    // Text actions (`transform`): the selection, its lines, or the caret's word.
+    SortLines,
+    ReverseLines,
+    UniqueLines,
+    ToUpperCase,
+    ToLowerCase,
+    ToggleCase,
+    ToTitleCase,
+    ToCamelCase,
+    ToSnakeCase,
+    ToKebabCase,
 }
 
 impl EditorCommand {
@@ -92,6 +103,16 @@ impl EditorCommand {
                 | EditorCommand::ToggleLineComment
                 | EditorCommand::ToggleBlockComment
                 | EditorCommand::RevertChange
+                | EditorCommand::SortLines
+                | EditorCommand::ReverseLines
+                | EditorCommand::UniqueLines
+                | EditorCommand::ToUpperCase
+                | EditorCommand::ToLowerCase
+                | EditorCommand::ToggleCase
+                | EditorCommand::ToTitleCase
+                | EditorCommand::ToCamelCase
+                | EditorCommand::ToSnakeCase
+                | EditorCommand::ToKebabCase
         )
     }
 }
@@ -148,6 +169,16 @@ editor_actions! {
     NextChange, "editor.next_change", "Next Change", NextChange;
     PreviousChange, "editor.previous_change", "Previous Change", PreviousChange;
     RevertChange, "editor.revert_change", "Revert Lines", RevertChange;
+    SortLines, "editor.sort_lines", "Sort Lines", SortLines;
+    ReverseLines, "editor.reverse_lines", "Reverse Lines", ReverseLines;
+    UniqueLines, "editor.unique_lines", "Remove Duplicate Lines", UniqueLines;
+    ToUpperCase, "editor.upper_case", "To Upper Case", ToUpperCase;
+    ToLowerCase, "editor.lower_case", "To Lower Case", ToLowerCase;
+    ToggleCase, "editor.toggle_case", "Toggle Case", ToggleCase;
+    ToTitleCase, "editor.title_case", "To Title Case", ToTitleCase;
+    ToCamelCase, "editor.camel_case", "To camelCase", ToCamelCase;
+    ToSnakeCase, "editor.snake_case", "To snake_case", ToSnakeCase;
+    ToKebabCase, "editor.kebab_case", "To kebab-case", ToKebabCase;
 }
 
 /// How each editor action is handled on a panel.
@@ -248,6 +279,16 @@ impl EditorView {
             EditorCommand::NextChange => self.navigate_change(snapshot, true)?,
             EditorCommand::PreviousChange => self.navigate_change(snapshot, false)?,
             EditorCommand::RevertChange => self.revert_change_at_caret(id, session, snapshot, now)?,
+            EditorCommand::SortLines => self.run_transform(id, session, snapshot, super::transform::Transform::SortLines, now)?,
+            EditorCommand::ReverseLines => self.run_transform(id, session, snapshot, super::transform::Transform::ReverseLines, now)?,
+            EditorCommand::UniqueLines => self.run_transform(id, session, snapshot, super::transform::Transform::UniqueLines, now)?,
+            EditorCommand::ToUpperCase => self.run_transform(id, session, snapshot, super::transform::Transform::Upper, now)?,
+            EditorCommand::ToLowerCase => self.run_transform(id, session, snapshot, super::transform::Transform::Lower, now)?,
+            EditorCommand::ToggleCase => self.run_transform(id, session, snapshot, super::transform::Transform::ToggleCase, now)?,
+            EditorCommand::ToTitleCase => self.run_transform(id, session, snapshot, super::transform::Transform::Title, now)?,
+            EditorCommand::ToCamelCase => self.run_transform(id, session, snapshot, super::transform::Transform::Camel, now)?,
+            EditorCommand::ToSnakeCase => self.run_transform(id, session, snapshot, super::transform::Transform::Snake, now)?,
+            EditorCommand::ToKebabCase => self.run_transform(id, session, snapshot, super::transform::Transform::Kebab, now)?,
             EditorCommand::DeleteLine
             | EditorCommand::CopyLineUp
             | EditorCommand::CopyLineDown

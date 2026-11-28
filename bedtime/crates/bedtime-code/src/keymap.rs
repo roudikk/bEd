@@ -122,6 +122,8 @@ pub const VSCODE: &Keymap = &[
         ],
     ),
     ("editor.revert_change", &[keys(PRIMARY_ALT, KeyCode::KeyZ)]),
+    // IntelliJ's Toggle Case.
+    ("editor.toggle_case", &[keys(PRIMARY_SHIFT, KeyCode::KeyU)]),
     ("editor.move_line_down", &[keys(ALT, KeyCode::ArrowDown)]),
     (
         "editor.insert_line_above",

@@ -217,7 +217,17 @@ impl Plugin for CodePlugin {
             .add_editor_command::<UnfoldAll>()
             .add_editor_command::<NextChange>()
             .add_editor_command::<PreviousChange>()
-            .add_editor_command::<RevertChange>();
+            .add_editor_command::<RevertChange>()
+            .add_editor_command::<SortLines>()
+            .add_editor_command::<ReverseLines>()
+            .add_editor_command::<UniqueLines>()
+            .add_editor_command::<ToUpperCase>()
+            .add_editor_command::<ToLowerCase>()
+            .add_editor_command::<ToggleCase>()
+            .add_editor_command::<ToTitleCase>()
+            .add_editor_command::<ToCamelCase>()
+            .add_editor_command::<ToSnakeCase>()
+            .add_editor_command::<ToKebabCase>();
         // Their menu items: a Selection menu while an editor is open (as VS
         // Code's), comments in Edit, folding in View.
         let selection = StandardMenu::Custom("Selection");
@@ -241,6 +251,16 @@ impl Plugin for CodePlugin {
             .add_menu_item::<AddNextOccurrence>(selection, "carets")
             .add_menu_item::<SelectAllOccurrences>(selection, "carets")
             .add_menu_item::<JumpToBracket>(selection, "brackets")
+            .add_menu_item::<SortLines>(selection, "transform")
+            .add_menu_item::<ReverseLines>(selection, "transform")
+            .add_menu_item::<UniqueLines>(selection, "transform")
+            .add_menu_item::<ToUpperCase>(selection, "transform")
+            .add_menu_item::<ToLowerCase>(selection, "transform")
+            .add_menu_item::<ToggleCase>(selection, "transform")
+            .add_menu_item::<ToTitleCase>(selection, "transform")
+            .add_menu_item::<ToCamelCase>(selection, "transform")
+            .add_menu_item::<ToSnakeCase>(selection, "transform")
+            .add_menu_item::<ToKebabCase>(selection, "transform")
             .add_menu_item::<ToggleLineComment>(Edit, "code")
             .add_menu_item::<ToggleBlockComment>(Edit, "code")
             .add_menu_item::<Fold>(View, "editor")
