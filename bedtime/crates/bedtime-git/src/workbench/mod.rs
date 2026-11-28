@@ -1086,6 +1086,7 @@ mod presume_tests {
                 entry("srcx/d.rs", ' ', 'M'),
             ],
             branches: Vec::new(),
+            stashes: Vec::new(),
             snapshot: String::new(),
         };
         let stage = Operation::Stage { paths: vec!["src".into()] };
