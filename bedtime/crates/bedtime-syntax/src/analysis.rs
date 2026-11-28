@@ -16,6 +16,8 @@ struct Queries {
     injections: Option<Query>,
     outline: Option<Query>,
     captures: Vec<Arc<str>>,
+    /// Per capture: the finer names it can take, by where its node is.
+    refinements: Vec<Refinement>,
 }
 impl Queries {
     fn new(name: &str) -> Result<Self, AnalysisStatus> {
@@ -32,13 +34,15 @@ impl Queries {
             }
         };
         let highlights = compile(&source.highlights)?;
-        let captures = highlights
+        let captures: Vec<Arc<str>> = highlights
             .capture_names()
             .iter()
             .map(|s| Arc::from(*s))
             .collect();
+        let refinements = captures.iter().map(|name| Refinement::of(name)).collect();
         Ok(Self {
             captures,
+            refinements,
             highlights,
             locals: optional(source.locals)?,
             injections: optional(&source.injections)?,
@@ -415,9 +419,12 @@ impl Backend {
                 }
                 let name = &queries.captures[capture.index as usize];
                 if !name.starts_with('_') && !name.starts_with("injection.") {
+                    let refined = queries.refinements[capture.index as usize]
+                        .apply(capture.node, bytes)
+                        .unwrap_or(name);
                     spans.push(RawSpan {
                         range: capture.node.byte_range(),
-                        capture: name.clone(),
+                        capture: refined.clone(),
                         priority: (depth, found.pattern_index),
                     });
                 }
@@ -640,6 +647,113 @@ fn local_ranges(
     }
     Ok(local.into_iter().collect())
 }
+/// What the highlight queries can't say alike in every language, told by
+/// the syntax tree: whether a function's name is called or declared (Rust's
+/// and Kotlin's queries say `function` for both), `self`/`this`, enum
+/// entries, type parameters and doc comments. Each gives a finer capture
+/// name (`function.call`, `comment.documentation`) whose first part is the
+/// same, so themes without the finer colour show what they did.
+enum Refinement {
+    None,
+    Function {
+        call: Arc<str>,
+        method_call: Arc<str>,
+        declaration: Arc<str>,
+    },
+    Builtin { this: Arc<str> },
+    Constant { enum_member: Arc<str> },
+    Type { parameter: Arc<str> },
+    Comment { documentation: Arc<str> },
+}
+
+impl Refinement {
+    fn of(name: &str) -> Self {
+        let finer = |suffix: &str| Arc::from(format!("{name}.{suffix}"));
+        match name {
+            // Only names that don't say yet: `function.call`, `function.builtin`
+            // and `function.macro` stay as they are.
+            "function" | "method" | "function.method" => Self::Function {
+                call: finer("call"),
+                method_call: if name == "function" {
+                    Arc::from("function.method.call")
+                } else {
+                    finer("call")
+                },
+                declaration: finer("declaration"),
+            },
+            "variable.builtin" => Self::Builtin {
+                this: finer("self"),
+            },
+            "constant" | "constructor" => Self::Constant {
+                enum_member: finer("enum_member"),
+            },
+            "type" => Self::Type {
+                parameter: finer("parameter"),
+            },
+            "comment" => Self::Comment {
+                documentation: finer("documentation"),
+            },
+            _ => Self::None,
+        }
+    }
+
+    fn apply<'a>(&'a self, node: tree_sitter::Node<'_>, bytes: &[u8]) -> Option<&'a Arc<str>> {
+        let parent_kind = || node.parent().map_or("", |parent| parent.kind());
+        match self {
+            Self::None => None,
+            Self::Function {
+                call,
+                method_call,
+                declaration,
+            } => {
+                // The nearest ancestor (within three) that's a call or a
+                // declaration says which; a call through something (`a.b()`,
+                // `a?.b()`) is a method's.
+                let mut ancestor = node.parent();
+                for depth in 0..3 {
+                    let kind = ancestor?.kind();
+                    if kind.contains("call") || kind.contains("invocation") {
+                        let through = ["navigation", "field", "member", "selector", "attribute", "method"];
+                        return Some(if through.iter().any(|t| parent_kind().contains(t)) {
+                            method_call
+                        } else {
+                            call
+                        });
+                    }
+                    if depth < 2
+                        && ["declaration", "definition", "declarator", "signature", "function_item"]
+                            .iter()
+                            .any(|d| kind.contains(d))
+                    {
+                        return Some(declaration);
+                    }
+                    ancestor = ancestor?.parent();
+                }
+                None
+            }
+            Self::Builtin { this } => {
+                let text = bytes.get(node.byte_range()).unwrap_or_default();
+                (matches!(node.kind(), "self" | "this" | "super" | "this_expression" | "super_expression")
+                    || matches!(text, b"self" | b"Self" | b"this" | b"super"))
+                .then_some(this)
+            }
+            Self::Constant { enum_member } => {
+                // `enum_entry`, `enum_variant`, `enum_constant`, `enumerator`.
+                parent_kind().contains("enum").then_some(enum_member)
+            }
+            Self::Type { parameter } => parent_kind().contains("type_parameter").then_some(parameter),
+            Self::Comment { documentation } => {
+                let text = bytes.get(node.byte_range()).unwrap_or_default();
+                let doc = (text.starts_with(b"/**") && !text.starts_with(b"/**/"))
+                    || (text.starts_with(b"///") && !text.starts_with(b"////"))
+                    || text.starts_with(b"//!")
+                    || text.starts_with(b"/*!");
+                doc.then_some(documentation)
+            }
+        }
+    }
+}
+
 struct RawSpan {
     range: Range<usize>,
     capture: Arc<str>,

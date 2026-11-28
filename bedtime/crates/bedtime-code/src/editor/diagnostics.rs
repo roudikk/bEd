@@ -17,6 +17,8 @@ pub struct Diagnostic {
     /// Code that does nothing (unused, unreachable): drawn faded, as
     /// IntelliJ greys it (LSP's `Unnecessary` tag).
     pub unnecessary: bool,
+    /// Code that's deprecated: struck through (LSP's `Deprecated` tag).
+    pub deprecated: bool,
 }
 #[derive(Debug)]
 pub struct Diagnostics {
@@ -86,6 +88,7 @@ mod tests {
                     severity: DiagnosticSeverity::Error,
                     message: "problem".into(),
                     unnecessary: false,
+                    deprecated: false,
                 })
                 .collect(),
         );

@@ -48,6 +48,26 @@ required; colors are `"#rrggbb"`, or `"#rrggbbaa"` when not opaque.
 `syntax` colors the editor (and documentation popups) by role; `terminal` is
 for terminals, with all sixteen colors named.
 
+`syntax` may also have finer roles, the same in every language, each falling
+back to the role it refines when absent: `function_declaration`,
+`function_call`, `method_call` (calls are told from declarations by the
+syntax tree), `constructor`, `macro`, `builtin` (predefined functions and
+variables), `self_keyword`, `boolean` (and `null`), `attribute`
+(annotations), `label`, `escape`, `doc_comment`, `regexp`, `tag`,
+`namespace`, `brace`, `field`, `enum_member`, `type_parameter`; `italic`, a
+list of role names drawn in italics; and the editor's own colors, as an
+IntelliJ scheme sets them: `current_line`, `matched_brace`, `indent_guide`,
+`indent_guide_selected`, `caret`, `selection`, `line_number`,
+`line_number_current`, `occurrence`, `search_match`, `folded`,
+`folded_background`, `error`, `warning`, `weak_warning`, `info`, `unused`,
+`deprecated`, `diff_inserted`, `diff_deleted`. Settings → Editor color
+scheme takes a theme's whole `syntax` table, so a scheme carries all of them.
+
+Omorfia Dark is the IntelliJ theme of the same name (its `colors`: the frame
+shows between panes, as its islands); Omorfia Editor is its editor scheme
+alone, converted from the scheme's attributes (`DEFAULT_*` keys over
+Kotlin-only ones, so it suits every language).
+
 Font, size, opacity and effects are settings, not part of a theme.
 
 Converted from bed's earlier JSON themes: roles those didn't have were derived

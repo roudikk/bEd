@@ -756,6 +756,7 @@ fn show(world: &mut World, document: Entity, revision: u64, findings: &[Finding]
                 severity: finding.severity,
                 message: format!("detekt · {}: {}", finding.rule, finding.message).into(),
                 unnecessary: false,
+                deprecated: false,
             }
         })
         .collect();

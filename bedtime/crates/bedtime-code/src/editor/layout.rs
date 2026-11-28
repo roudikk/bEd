@@ -374,6 +374,15 @@ impl Geometry<'_> {
     }
 }
 
+/// Code a diagnostic marks, drawn as IntelliJ does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marked {
+    /// Faded: the `Unnecessary` tag.
+    Unused,
+    /// Struck through: the `Deprecated` tag.
+    Deprecated,
+}
+
 impl VisibleLine {
     pub fn apply_syntax(
         &mut self,
@@ -382,17 +391,16 @@ impl VisibleLine {
         observation: &crate::syntax::Observation,
         changes: &[crate::editor::TextDelta],
         palette: &crate::editor::syntax::SyntaxPalette,
-        faded: &[std::ops::Range<usize>],
+        marked: &[(std::ops::Range<usize>, Marked)],
     ) {
         let spans =
             crate::editor::syntax::mapped_highlights(observation, changes, self.start..self.end);
         if spans.is_empty() {
             return;
         }
-        let faded: Vec<std::ops::Range<usize>> = faded
+        let marked: Vec<&(std::ops::Range<usize>, Marked)> = marked
             .iter()
-            .filter(|range| range.start < self.end && range.end > self.start)
-            .cloned()
+            .filter(|(range, _)| range.start < self.end && range.end > self.start)
             .collect();
         let mut job = (*self.galley.job).clone();
         let offsets: Vec<usize> = job
@@ -425,10 +433,13 @@ impl VisibleLine {
                 job.sections.push(egui::text::LayoutSection {
                     leading_space: 0.0,
                     byte_range: egui::text::ByteIndex(from)..egui::text::ByteIndex(to),
-                    format: egui::TextFormat::simple(
-                        metrics.font.clone(),
-                        palette.color(&span.capture, normal),
-                    ),
+                    format: {
+                        let (color, italics) = palette.format(&span.capture, normal);
+                        egui::TextFormat {
+                            italics,
+                            ..egui::TextFormat::simple(metrics.font.clone(), color)
+                        }
+                    },
                 });
             }
             start = to;
@@ -440,14 +451,16 @@ impl VisibleLine {
                 format: egui::TextFormat::simple(metrics.font.clone(), normal),
             });
         }
-        // Unnecessary code faded: sections split where it starts and ends.
-        if !faded.is_empty() {
-            let cuts: Vec<(usize, usize)> = faded
+        // Unused code faded, deprecated code struck through: sections split
+        // where each starts and ends.
+        if !marked.is_empty() {
+            let cuts: Vec<(usize, usize, Marked)> = marked
                 .iter()
-                .map(|range| {
+                .map(|(range, mark)| {
                     (
                         display_byte(range.start.max(self.start)),
                         display_byte(range.end.min(self.end)),
+                        *mark,
                     )
                 })
                 .collect();
@@ -455,7 +468,7 @@ impl VisibleLine {
             for section in std::mem::take(&mut job.sections) {
                 let (from, to) = (section.byte_range.start.0, section.byte_range.end.0);
                 let mut points = vec![from, to];
-                for &(a, b) in &cuts {
+                for &(a, b, _) in &cuts {
                     for point in [a, b] {
                         if from < point && point < to {
                             points.push(point);
@@ -467,9 +480,17 @@ impl VisibleLine {
                 for pair in points.windows(2) {
                     let mut part = section.clone();
                     part.byte_range = egui::text::ByteIndex(pair[0])..egui::text::ByteIndex(pair[1]);
-                    if cuts.iter().any(|&(a, b)| a <= pair[0] && pair[1] <= b) {
-                        // Grey, as IntelliJ shows unused code.
-                        part.format.color = palette.comment;
+                    for &(_, _, mark) in cuts.iter().filter(|&&(a, b, _)| a <= pair[0] && pair[1] <= b) {
+                        match mark {
+                            // Grey, as IntelliJ shows unused code.
+                            Marked::Unused => part.format.color = palette.unused,
+                            Marked::Deprecated => {
+                                part.format.strikethrough = egui::Stroke::new(
+                                    1.0,
+                                    palette.deprecated.unwrap_or(part.format.color),
+                                );
+                            }
+                        }
                     }
                     sections.push(part);
                 }

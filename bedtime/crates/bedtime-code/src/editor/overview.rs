@@ -84,6 +84,7 @@ impl Overview {
         geometry: &Geometry,
         folds: &[Range<usize>],
         content: f32,
+        palette: &crate::editor::syntax::SyntaxPalette,
     ) {
         let marks = self.marks(report, geometry, folds, content, viewport.height());
         if marks.is_empty() {
@@ -98,8 +99,8 @@ impl Overview {
         let height = (geometry.metrics.height * 0.2).clamp(2.0, 3.0);
         for &(pixel, severity) in marks {
             let color = match severity {
-                DiagnosticSeverity::Error => ui.visuals().error_fg_color,
-                _ => ui.visuals().warn_fg_color,
+                DiagnosticSeverity::Error => palette.error.unwrap_or(ui.visuals().error_fg_color),
+                _ => palette.warning.unwrap_or(ui.visuals().warn_fg_color),
             }
             .gamma_multiply(fade);
             let top = strip.top() + pixel as f32;
@@ -128,6 +129,7 @@ mod tests {
                     severity,
                     message: "problem".into(),
                     unnecessary: false,
+                    deprecated: false,
                 })
                 .collect(),
         ))

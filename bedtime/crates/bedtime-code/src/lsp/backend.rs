@@ -441,6 +441,7 @@ fn merge_duplicates(items: &mut Vec<Diagnostic>) {
                 && words(&other.message) == words(&item.message)
         }) {
             same.unnecessary |= item.unnecessary;
+            same.deprecated |= item.deprecated;
         } else {
             kept.push(item);
         }
@@ -467,6 +468,7 @@ fn a_problem_reported_twice_shows_once() {
         severity: DiagnosticSeverity::Warning,
         message: message.into(),
         unnecessary,
+        deprecated: false,
     };
     let mut items = vec![
         item("Expression is unused", true),
@@ -1487,11 +1489,16 @@ impl Runtime {
                 .as_array()
                 .is_some_and(|tags| tags.iter().any(|tag| tag.as_u64() == Some(1)))
                 || unused(&code, &message);
+            // Tag 2: deprecated code, struck through.
+            let deprecated = value["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|tag| tag.as_u64() == Some(2)));
             items.push(Diagnostic {
                 range,
                 severity,
                 message: message.into(),
                 unnecessary,
+                deprecated,
             });
         }
         merge_duplicates(&mut items);

@@ -355,6 +355,15 @@ impl Navigation {
     }
 }
 impl EditorView {
+    /// The caret's ink (and its line number's): bEd's rainbow when it's on,
+    /// else the editor scheme's `own` colour, else the accent.
+    fn ink(&self, ui: &egui::Ui, motion: MotionPolicy, own: Option<egui::Color32>) -> egui::Color32 {
+        match own {
+            Some(own) if !(motion.enabled && motion.rainbow) => own,
+            _ => bedtime_ui::rainbow_ink(ui, motion),
+        }
+    }
+
     pub fn scroll_to_line(
         &mut self,
         snapshot: &TextSnapshot,
@@ -902,18 +911,28 @@ impl EditorView {
         let mut laid_out_bytes = 0;
         let mut mark_clicked = None;
         let mut breakpoint_clicked = None;
-        // Unnecessary (unused) code, at this revision: drawn faded.
-        let faded: Vec<std::ops::Range<usize>> = self
+        // Unnecessary (unused) code, at this revision, drawn faded; and
+        // deprecated code, struck through.
+        let faded: Vec<(std::ops::Range<usize>, layout::Marked)> = self
             .drawn_diagnostics(snapshot.revision)
             .map(|diagnostics| {
                 diagnostics
                     .items()
                     .iter()
-                    .filter(|item| item.unnecessary)
-                    .map(|item| item.range.clone())
+                    .flat_map(|item| {
+                        [
+                            item.unnecessary.then(|| (item.range.clone(), layout::Marked::Unused)),
+                            item.deprecated.then(|| (item.range.clone(), layout::Marked::Deprecated)),
+                        ]
+                    })
+                    .flatten()
                     .collect()
             })
             .unwrap_or_default();
+        let selection_fill = self
+            .syntax_palette
+            .selection
+            .unwrap_or(ui.visuals().selection.bg_fill);
         let caret_line = snapshot.text.line_of(self.selection.head.min(snapshot.text.len()));
         let (gutter, scroll) = ui
             .horizontal_top(|ui| {
@@ -1619,7 +1638,9 @@ impl EditorView {
                                                 egui::pos2(clip.right(), y + metrics.height),
                                             ),
                                             0.0,
-                                            ui.visuals().error_fg_color.gamma_multiply(0.12),
+                                            self.syntax_palette.diff_deleted.unwrap_or_else(|| {
+                                                ui.visuals().error_fg_color.gamma_multiply(0.12)
+                                            }),
                                         );
                                         if let Some((chunk, selected)) = &old_selected
                                             && projection.chunk(row) == Some(*chunk)
@@ -1643,7 +1664,7 @@ impl EditorView {
                                                     ),
                                                 ),
                                                 0.0,
-                                                ui.visuals().selection.bg_fill,
+                                                selection_fill,
                                             );
                                         }
                                         painter.galley(
@@ -1693,7 +1714,9 @@ impl EditorView {
                                             egui::pos2(clip.right(), y + metrics.height),
                                         ),
                                         0.0,
-                                        egui::Color32::from_rgb(70, 180, 90).gamma_multiply(0.12),
+                                        self.syntax_palette.diff_inserted.unwrap_or_else(|| {
+                                            egui::Color32::from_rgb(70, 180, 90).gamma_multiply(0.12)
+                                        }),
                                     );
                                 }
                             }
@@ -1792,7 +1815,9 @@ impl EditorView {
                                             ),
                                         ),
                                         2.0,
-                                        ui.visuals().selection.bg_fill.gamma_multiply(0.35),
+                                        self.syntax_palette.occurrence.unwrap_or_else(|| {
+                                            ui.visuals().selection.bg_fill.gamma_multiply(0.35)
+                                        }),
                                     );
                                 }
                             }
@@ -1826,7 +1851,7 @@ impl EditorView {
                                         egui::pos2(origin.x + 8.0 + right, y + metrics.height),
                                     ),
                                     0.0,
-                                    ui.visuals().selection.bg_fill,
+                                    selection_fill,
                                 );
                             }
                             if self.search.open
@@ -1852,7 +1877,9 @@ impl EditorView {
                                             ),
                                         ),
                                         0.0,
-                                        ui.visuals().warn_fg_color.gamma_multiply(0.25),
+                                        self.syntax_palette.search_match.unwrap_or_else(|| {
+                                            ui.visuals().warn_fg_color.gamma_multiply(0.25)
+                                        }),
                                     );
                                 }
                             }
@@ -1861,15 +1888,35 @@ impl EditorView {
                             if segment.bytes.end == display.line_range(segment.line).end
                                 && self.folding.collapsed_at(&display, segment.line)
                             {
+                                let folded_ink = self
+                                    .syntax_palette
+                                    .folded
+                                    .unwrap_or(ui.visuals().weak_text_color());
+                                let at = egui::pos2(
+                                    origin.x + 8.0 + layout::FOLD_MARKER_GAP + line.right(),
+                                    y,
+                                );
+                                // IntelliJ's folded text sits on a box: behind
+                                // the marker's glyphs (not its leading space).
+                                if let Some(fill) = self.syntax_palette.folded_background {
+                                    let glyphs = layout::FOLD_MARKER.trim_start().chars().count() as f32;
+                                    let right = at.x
+                                        + layout::FOLD_MARKER.chars().count() as f32 * metrics.cell;
+                                    painter.rect_filled(
+                                        egui::Rect::from_min_max(
+                                            egui::pos2(right - glyphs * metrics.cell - 2.0, y + 1.0),
+                                            egui::pos2(right + 2.0, y + metrics.height - 1.0),
+                                        ),
+                                        3.0,
+                                        fill,
+                                    );
+                                }
                                 painter.text(
-                                    egui::pos2(
-                                        origin.x + 8.0 + layout::FOLD_MARKER_GAP + line.right(),
-                                        y,
-                                    ),
+                                    at,
                                     egui::Align2::LEFT_TOP,
                                     layout::FOLD_MARKER,
                                     metrics.font.clone(),
-                                    ui.visuals().weak_text_color(),
+                                    folded_ink,
                                 );
                             }
                             if ui.input(|i| i.modifiers.command)
@@ -1930,10 +1977,20 @@ impl EditorView {
                                     let right = line
                                         .x_at(diagnostic.range.end.min(line.end))
                                         .max(left + metrics.cell);
+                                    let palette = &self.syntax_palette;
                                     let color = match diagnostic.severity {
-                                        DiagnosticSeverity::Error => ui.visuals().error_fg_color,
-                                        DiagnosticSeverity::Warning => ui.visuals().warn_fg_color,
-                                        _ => ui.visuals().weak_text_color(),
+                                        DiagnosticSeverity::Error => {
+                                            palette.error.unwrap_or(ui.visuals().error_fg_color)
+                                        }
+                                        DiagnosticSeverity::Warning => {
+                                            palette.warning.unwrap_or(ui.visuals().warn_fg_color)
+                                        }
+                                        DiagnosticSeverity::Information => {
+                                            palette.info.unwrap_or(ui.visuals().weak_text_color())
+                                        }
+                                        DiagnosticSeverity::Hint => palette
+                                            .weak_warning
+                                            .unwrap_or(ui.visuals().weak_text_color()),
                                     }
                                     .gamma_multiply(if report.verified { 1.0 } else { 0.6 });
                                     let baseline = y + metrics.height - 1.5;
@@ -2139,7 +2196,7 @@ impl EditorView {
                         {
                             let painter =
                                 ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-                            let ink = bedtime_ui::rainbow_ink(ui, motion);
+                            let ink = self.ink(ui, motion, self.syntax_palette.caret);
                             for rect in &other_caret_rects {
                                 painter.rect_filled(
                                     egui::Rect::from_center_size(
@@ -2171,7 +2228,7 @@ impl EditorView {
                             selection.head,
                             local_caret,
                             motion.enabled && self.settings.animate_caret,
-                            bedtime_ui::rainbow_ink(ui, motion),
+                            self.ink(ui, motion, self.syntax_palette.caret),
                             !self.settings.read_only,
                         );
                         response
@@ -2206,6 +2263,7 @@ impl EditorView {
                 &geometry,
                 &self.folding.collapsed,
                 scroll.content_size.y,
+                &self.syntax_palette,
             );
             self.overview = overview;
         }
@@ -2361,9 +2419,11 @@ impl EditorView {
                                 .folding
                                 .visible_line(&snapshot.text, self.selection.head)
                         {
-                            bedtime_ui::rainbow_ink(ui, motion)
+                            self.ink(ui, motion, self.syntax_palette.line_number_current)
                         } else {
-                            ui.visuals().weak_text_color()
+                            self.syntax_palette
+                                .line_number
+                                .unwrap_or(ui.visuals().weak_text_color())
                         },
                     );
                 }

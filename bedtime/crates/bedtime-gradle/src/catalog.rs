@@ -808,6 +808,7 @@ fn diagnostics(
                     severity: DiagnosticSeverity::Hint,
                     message: format!("Unused: no build script uses {}", entry.accessor()).into(),
                     unnecessary: false,
+                    deprecated: false,
                 });
             }
         }
@@ -834,6 +835,7 @@ fn diagnostics(
                     severity: DiagnosticSeverity::Warning,
                     message: format!("A newer version of {coordinates} is available: {newest}").into(),
                     unnecessary: false,
+                    deprecated: false,
                 });
             }
         } else if let Some(name) = &entry.version_ref
@@ -860,6 +862,7 @@ fn diagnostics(
             severity: DiagnosticSeverity::Warning,
             message: format!("A newer version is available:\n{}", lines.join("\n")).into(),
             unnecessary: false,
+            deprecated: false,
         });
     }
     items

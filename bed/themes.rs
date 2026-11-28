@@ -45,6 +45,8 @@ pub const BUILT_IN: &[(&str, &str)] = &[
         "everforest-light-soft",
         include_str!("themes/everforest-light-soft.ron"),
     ),
+    ("omorfia-dark", include_str!("themes/omorfia-dark.ron")),
+    ("omorfia-editor", include_str!("themes/omorfia-editor.ron")),
     ("oxocarbon-dark", include_str!("themes/oxocarbon-dark.ron")),
     (
         "oxocarbon-light",

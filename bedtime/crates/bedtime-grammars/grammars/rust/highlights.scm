@@ -6,13 +6,14 @@
 
 ; Identifier conventions
 
-; Assume all-caps names are constants
-((identifier) @constant
- (#match? @constant "^[A-Z][A-Z\\d_]+$'"))
-
 ; Assume uppercase names are enum constructors
 ((identifier) @constructor
  (#match? @constructor "^[A-Z]"))
+
+; Assume all-caps names are constants (after the rule above, which they
+; match too: where patterns overlap, the later one wins)
+((identifier) @constant
+ (#match? @constant "^[A-Z][A-Z\\d_]+$"))
 
 ; Assume that uppercase names in paths are types
 ((scoped_identifier
@@ -98,6 +99,7 @@
 (parameter (identifier) @variable.parameter)
 
 (lifetime (identifier) @label)
+(label (identifier) @label)
 
 "auto" @keyword
 "as" @keyword
@@ -154,8 +156,8 @@
 (raw_string_literal) @string
 
 (boolean_literal) @constant.builtin
-(integer_literal) @constant.builtin
-(float_literal) @constant.builtin
+(integer_literal) @number
+(float_literal) @number
 
 (escape_sequence) @escape
 

@@ -359,6 +359,7 @@ fn job(
             TextFormat {
                 font_id: font.clone(),
                 color: role.map_or(palette.text, |role| palette.role(role)),
+                italics: role.is_some_and(|role| palette.italic(role)),
                 background,
                 ..Default::default()
             },

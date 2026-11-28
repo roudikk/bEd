@@ -105,9 +105,167 @@ pub struct Syntax {
     /// The indent guide of the block the caret's in.
     #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
     pub indent_guide_selected: Option<Rgba>,
+    // Finer roles of code, for every language: each optional, falling
+    // back to the coarser role it refines.
+    /// The name where a function or method is declared; without one, `function`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub function_declaration: Option<Rgba>,
+    /// A function called; without one, `function`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub function_call: Option<Rgba>,
+    /// A method called on something (`a.b()`); without one, `function_call`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub method_call: Option<Rgba>,
+    /// A constructor, or a type called as one; without one, `function`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub constructor: Option<Rgba>,
+    /// A macro invoked (`println!`); without one, `function_call`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub r#macro: Option<Rgba>,
+    /// Functions and variables the language or its standard library predefines (IntelliJ's "predefined symbol"); without one, what they are (`function_call`, `variable`).
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<Rgba>,
+    /// `self`, `this`, `super`: keywords in IntelliJ; without one, `builtin`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub self_keyword: Option<Rgba>,
+    /// `true`, `false`, `null` and built-in constants like them; without one, `number` (booleans) or `constant`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub boolean: Option<Rgba>,
+    /// Annotations and attributes (`@Composable`, `#[derive]`: IntelliJ's "metadata"); without one, `type`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<Rgba>,
+    /// Labels (`loop@`, `'outer`); without one, `special`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub label: Option<Rgba>,
+    /// Escapes in strings (`\n`); without one, `string` (or `special`).
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub escape: Option<Rgba>,
+    /// Documentation comments (`///`, `/** */`); without one, `comment`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub doc_comment: Option<Rgba>,
+    /// Regular expressions; without one, `string`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub regexp: Option<Rgba>,
+    /// Markup tags; without one, `type`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub tag: Option<Rgba>,
+    /// Packages, modules and namespaces; without one, `type`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<Rgba>,
+    /// Brackets, braces and parentheses; without one, `punctuation`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub brace: Option<Rgba>,
+    /// Fields (`variable.member`, `field` captures); without one, `variable`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub field: Option<Rgba>,
+    /// Enum entries where they're declared; without one, `constant`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub enum_member: Option<Rgba>,
+    /// Type parameters where they're declared; without one, `type`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub type_parameter: Option<Rgba>,
+    /// The roles drawn in italics, by name (`doc_comment`, `constant`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub italic: Vec<String>,
+    // The editor's own colors, as IntelliJ's scheme sets them.
+    /// The caret, when the rainbow is off; without one, the accent.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub caret: Option<Rgba>,
+    /// Behind selected text; without one, the theme's selection.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Rgba>,
+    /// Line numbers; without one, the muted text color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub line_number: Option<Rgba>,
+    /// The caret line's number, when the rainbow is off; without one, the accent.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub line_number_current: Option<Rgba>,
+    /// Behind the other occurrences of the word at the caret; without one, a tint of the selection.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<Rgba>,
+    /// Behind search matches; without one, a tint of the warning color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub search_match: Option<Rgba>,
+    /// The " …" a folded block shows; without one, the muted text color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub folded: Option<Rgba>,
+    /// Behind it; without one, nothing.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub folded_background: Option<Rgba>,
+    /// Errors' waves; without one, the theme's error color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub error: Option<Rgba>,
+    /// Warnings' waves; without one, the theme's warning color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Rgba>,
+    /// Hints' underlines; without one, the muted text color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub weak_warning: Option<Rgba>,
+    /// Information diagnostics' underlines; without one, the muted text color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub info: Option<Rgba>,
+    /// Unused code (the `Unnecessary` tag); without one, `comment`.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub unused: Option<Rgba>,
+    /// The line through deprecated code (the `Deprecated` tag); without one, the text's color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<Rgba>,
+    /// Behind inserted lines in a diff; without one, a faint green.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub diff_inserted: Option<Rgba>,
+    /// Behind deleted lines in a diff; without one, a faint tint of the error color.
+    #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]
+    pub diff_deleted: Option<Rgba>,
 }
 
 impl Syntax {
+    /// Its optional colors that are set.
+    fn optional_colors(&self) -> impl Iterator<Item = Rgba> {
+        [
+            self.function_declaration,
+            self.function_call,
+            self.method_call,
+            self.constructor,
+            self.r#macro,
+            self.builtin,
+            self.self_keyword,
+            self.boolean,
+            self.attribute,
+            self.label,
+            self.escape,
+            self.doc_comment,
+            self.regexp,
+            self.tag,
+            self.namespace,
+            self.brace,
+            self.field,
+            self.enum_member,
+            self.type_parameter,
+            self.caret,
+            self.selection,
+            self.line_number,
+            self.line_number_current,
+            self.occurrence,
+            self.search_match,
+            self.folded,
+            self.folded_background,
+            self.error,
+            self.warning,
+            self.weak_warning,
+            self.info,
+            self.unused,
+            self.deprecated,
+            self.diff_inserted,
+            self.diff_deleted,
+            self.current_line,
+            self.matched_brace,
+            self.indent_guide,
+            self.indent_guide_selected,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     fn colors(&self) -> [Rgba; 14] {
         [
             self.text,
@@ -232,10 +390,14 @@ impl Theme {
         .into_iter()
         .chain(p.terminal)
         .chain(p.syntax.colors())
+        .chain(p.syntax.optional_colors())
         .flatten()
         .any(|v| !v.is_finite() || !(0.0..=1.0).contains(&v))
         {
             return Err("Theme colors must be finite values in 0..=1".into());
+        }
+        if let Some(name) = p.syntax.italic.iter().find(|name| SyntaxRole::named(name).is_none()) {
+            return Err(format!("{name:?} in `italic` isn't a syntax role"));
         }
         Ok(())
     }

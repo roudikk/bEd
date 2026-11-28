@@ -1,0 +1,93 @@
+// Omorfia Dark (IntelliJ: omorfia-dark.theme.json): near-black purple
+// panes on a lighter frame, with the Omorfia editor scheme.
+(
+    name: "Omorfia Dark",
+    appearance: Dark,
+    palette: (
+        background: "#1d1b2a", // frame: the gaps between panes (islands), titlebar
+        panel_background: "#0f1117",
+        surface: "#262136",
+        elevated: "#262136",
+        border: "#3e3852",
+        text: "#e0e1e4",
+        muted: "#78797e",
+        accent: "#a660d4",
+        selection: "#493759",
+        success: "#169068",
+        warning: "#b07203",
+        error: "#e1465e",
+        terminal: (
+            black: "#4d4a56",
+            red: "#eb4056",
+            green: "#88dbd7",
+            yellow: "#fad075",
+            blue: "#4b8dec",
+            magenta: "#eb83e2",
+            cyan: "#2ccce6",
+            white: "#e0e1e4",
+            bright_black: "#4d4a56",
+            bright_red: "#c7001b",
+            bright_green: "#009e6f",
+            bright_yellow: "#e09119",
+            bright_blue: "#0067e6",
+            bright_magenta: "#eb4dde",
+            bright_cyan: "#00bad6",
+            bright_white: "#9d9d9f",
+        ),
+        syntax: (
+            text: "#dcdcdc", // DEFAULT_IDENTIFIER
+            comment: "#7e88a5", // DEFAULT_LINE_COMMENT
+            keyword: "#f48fb1", // DEFAULT_KEYWORD
+            string: "#81c784", // DEFAULT_STRING
+            number: "#80deea", // DEFAULT_NUMBER
+            function: "#f0baaa", // DEFAULT_FUNCTION_DECLARATION
+            type: "#ffcc80", // DEFAULT_CLASS_NAME
+            variable: "#dcdcdc", // DEFAULT_LOCAL_VARIABLE
+            parameter: "#dcdcdc", // DEFAULT_PARAMETER
+            property: "#f48fb1", // DEFAULT_INSTANCE_FIELD
+            constant: "#b39ddb", // DEFAULT_CONSTANT, italic
+            operator: "#dcdcdc", // DEFAULT_OPERATION_SIGN
+            punctuation: "#dcdcdc", // DEFAULT_COMMA, DEFAULT_DOT, DEFAULT_SEMICOLON
+            special: "#ffb74d", // DEFAULT_VALID_STRING_ESCAPE
+            current_line: "#2f2a38", // CARET_ROW_COLOR
+            matched_brace: "#b174d9", // MATCHED_BRACE_ATTRIBUTES
+            indent_guide: "#2e3036", // INDENT_GUIDE
+            indent_guide_selected: "#4e5055", // SELECTED_INDENT_GUIDE
+            function_declaration: "#f0baaa", // DEFAULT_FUNCTION_DECLARATION
+            function_call: "#64b5f6", // DEFAULT_FUNCTION_CALL
+            method_call: "#90caf9", // DEFAULT_INSTANCE_METHOD
+            constructor: "#ffcc80", // DEFAULT_CONSTRUCTOR_CALL
+            builtin: "#e1bee7", // DEFAULT_PREDEFINED_SYMBOL
+            self_keyword: "#f48fb1", // DEFAULT_KEYWORD
+            boolean: "#f48fb1", // DEFAULT_KEYWORD
+            attribute: "#ffb74d", // DEFAULT_METADATA
+            label: "#4db6ac", // DEFAULT_LABEL
+            escape: "#ffb74d", // DEFAULT_VALID_STRING_ESCAPE
+            doc_comment: "#9aa7d9", // DEFAULT_DOC_COMMENT, italic
+            regexp: "#6897bb", // DEFAULT_REGEXP
+            tag: "#ffecb3", // DEFAULT_TAG
+            namespace: "#dcdcdc", // DEFAULT_IDENTIFIER
+            brace: "#dcdcdc", // DEFAULT_BRACES, DEFAULT_BRACKETS, DEFAULT_PARENTHS
+            field: "#f48fb1", // DEFAULT_INSTANCE_FIELD
+            enum_member: "#80cbc4", // KOTLIN_ENUM_ENTRY, DEFAULT_STATIC_FIELD, italic
+            type_parameter: "#ffcc80", // KOTLIN_TYPE_PARAMETER
+            italic: ["constant", "doc_comment", "enum_member"],
+            caret: "#e0e1e4", // CARET_COLOR
+            selection: "#3c275c", // SELECTION_BACKGROUND
+            line_number: "#dcdcdc", // LINE_NUMBERS_COLOR
+            line_number_current: "#a6accf", // LINE_NUMBER_ON_CARET_ROW_COLOR
+            occurrence: "#2b1d3c", // IDENTIFIER_UNDER_CARET_ATTRIBUTES
+            search_match: "#6c4b18", // SEARCH_RESULT_ATTRIBUTES
+            folded: "#78797e", // FOLDED_TEXT_ATTRIBUTES
+            folded_background: "#3e3852", // FOLDED_TEXT_ATTRIBUTES
+            error: "#e1465e", // ERRORS_ATTRIBUTES
+            warning: "#b07203", // WARNING_ATTRIBUTES
+            weak_warning: "#b07203", // WEAK_WARNING_ATTRIBUTES
+            info: "#4b8dec", // INFO_ATTRIBUTES
+            unused: "#78797e", // NOT_USED_ELEMENT_ATTRIBUTES
+            deprecated: "#78797e", // DEPRECATED_ATTRIBUTES
+            diff_inserted: "#102a27", // DIFF_INSERTED
+            diff_deleted: "#3b1824", // DIFF_DELETED
+        ),
+    ),
+)

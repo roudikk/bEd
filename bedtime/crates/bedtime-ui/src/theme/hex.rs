@@ -11,7 +11,9 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<
     parse(&text).ok_or_else(|| D::Error::custom(format!("{text:?} isn't a #rrggbb color")))
 }
 
-/// An optional color: absent from the file, `None`.
+/// An optional color: absent from the file, `None`; present, written as any
+/// other (`"#rrggbb"`, not `Some("#rrggbb")`). Fields using it need
+/// `#[serde(default, skip_serializing_if = "Option::is_none")]`.
 pub(super) mod option {
     use super::*;
 
@@ -20,7 +22,7 @@ pub(super) mod option {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         match color {
-            Some(color) => serializer.serialize_some(&format(color)),
+            Some(color) => serializer.serialize_str(&format(color)),
             None => serializer.serialize_none(),
         }
     }
@@ -28,9 +30,7 @@ pub(super) mod option {
     pub(in crate::theme) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Rgba>, D::Error> {
-        let text = Option::<String>::deserialize(deserializer)?;
-        text.map(|text| parse(&text).ok_or_else(|| D::Error::custom(format!("{text:?} isn't a #rrggbb color"))))
-            .transpose()
+        super::deserialize(deserializer).map(Some)
     }
 }
 

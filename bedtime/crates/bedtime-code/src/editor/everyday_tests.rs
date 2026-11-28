@@ -714,6 +714,7 @@ fn diagnostics_follow_the_text_as_it_is_edited() {
             severity: DiagnosticSeverity::Warning,
             message: "Variable 'unused' is never used".into(),
             unnecessary: true,
+            deprecated: false,
         }],
     ))));
     at(&mut view, &doc, 0, 0);

@@ -376,3 +376,43 @@ fn analysis_time_on_a_big_kotlin_file() {
         again.highlights.len()
     );
 }
+
+/// The capture of the first highlight covering `word`'s `nth` occurrence.
+fn capture_of(observation: &Observation, text: &str, word: &str, nth: usize) -> String {
+    let at = text.match_indices(word).nth(nth).unwrap_or_else(|| panic!("{word}")).0;
+    observation
+        .highlights_in(at..at + word.len())
+        .first()
+        .map(|h| h.capture.to_string())
+        .unwrap_or_default()
+}
+
+#[test]
+fn calls_and_declarations_are_told_apart_in_every_language() {
+    let rust = "/// Doc.\nfn greet(cat: Cat) -> u32 {\n    helper();\n    cat.purr();\n    Cat::make();\n    self.x;\n    42\n}\nstruct S<T> { t: T }\nenum Mood { Happy }\nconst LIMIT: u32 = 1;\nfn f() { 'outer: loop { break 'outer; } }\n";
+    let observation = analyze(&mut Backend::default(), "rust", rust, 0, None);
+    let capture = |word, nth| capture_of(&observation, rust, word, nth);
+    assert_eq!(capture("greet", 0), "function.declaration");
+    assert_eq!(capture("helper", 0), "function.call");
+    assert_eq!(capture("purr", 0), "function.method.call");
+    assert_eq!(capture("make", 0), "function.call");
+    assert_eq!(capture("self", 0), "variable.builtin.self");
+    assert_eq!(capture("/// Doc.", 0), "comment.documentation");
+    assert_eq!(capture("42", 0), "number");
+    assert_eq!(capture("Happy", 0), "constructor.enum_member");
+    assert_eq!(capture("LIMIT", 0), "constant");
+    assert_eq!(capture("outer", 0), "label");
+
+    let kotlin = "/** Doc. */\nfun greet(cat: Cat) {\n    helper()\n    cat.purr()\n    this.x\n    return cat.name.uppercase()\n}\nenum class Color { RED }\nclass Box<T>\n// plain\n";
+    let observation = analyze(&mut Backend::default(), "kotlin", kotlin, 0, None);
+    let capture = |word, nth| capture_of(&observation, kotlin, word, nth);
+    assert_eq!(capture("greet", 0), "function.declaration");
+    assert_eq!(capture("helper", 0), "function.call");
+    assert_eq!(capture("purr", 0), "function.method.call");
+    assert_eq!(capture("this", 0), "variable.builtin.self");
+    // Inside a `return`, too.
+    assert_eq!(capture("uppercase", 0), "function.method.call");
+    assert_eq!(capture("RED", 0), "constant.enum_member");
+    assert_eq!(capture("/** Doc. */", 0), "comment.documentation");
+    assert_eq!(capture("// plain", 0), "comment");
+}

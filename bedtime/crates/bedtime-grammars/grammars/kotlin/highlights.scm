@@ -4,6 +4,11 @@
 ;; The only difference in this file is that queries using #lua-match?
 ;; have been removed.
 
+;; First, so what a jump returns or throws keeps its own colours: a later
+;; pattern wins where captures overlap, and this one covers the whole
+;; expression (`return a.b()`), its keyword included.
+(jump_expression) @keyword.return
+
 ;;; Identifiers
 
 (simple_identifier) @variable
@@ -275,7 +280,6 @@
 
 ("fun") @keyword.function
 
-(jump_expression) @keyword.return
 
 [
 	"if"
