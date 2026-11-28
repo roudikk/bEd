@@ -348,6 +348,10 @@ fn a_files_imports_are_one_fold() {
     // One import line isn't a fold.
     let observation = analyze(&mut backend, "rust", "use a::b;\nfn main() {}\n", 0, None);
     assert!(observation.imports.is_none());
+    // Documented re-exports aren't imports to fold away (a lib.rs).
+    let lib = "use a::b;\n/// The app.\npub use c::d;\n/// More.\npub use e::f;\npub use g::h;\npub use i::j;\n";
+    let observation = analyze(&mut backend, "rust", lib, 0, None);
+    assert!(observation.imports.is_none(), "{:?} {}", observation.imports, observation.tree.root_node().to_sexp());
 }
 /// How long analysis takes on a big Kotlin file, fresh and after a one-byte
 /// edit: `cargo test --release -p bedtime-syntax analysis_time -- --ignored --nocapture`.

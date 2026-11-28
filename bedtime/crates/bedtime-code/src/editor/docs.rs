@@ -3,7 +3,6 @@
 //! (paragraphs, `code`, [links], @tags) instead of `/** * */`. The caret
 //! going in shows the source again; the gutter's icon switches a comment
 //! between the two.
-use super::TextBuffer;
 use bedtime_ui::egui;
 use std::ops::Range;
 
@@ -15,28 +14,37 @@ pub(super) struct DocShown {
     pub rendered: bool,
 }
 
-/// The doc comments in `text`, as whole lines: each from its first line's
-/// start to its last line's end. `docs` are the ranges analysis captured as
-/// `comment.documentation` (a `/** */` whole, or each `///` line).
-pub(super) fn blocks(text: &TextBuffer, docs: impl Iterator<Item = Range<usize>>) -> Vec<Range<usize>> {
-    let mut blocks: Vec<Range<usize>> = Vec::new();
-    for range in docs {
-        let range = range.start.min(text.len())..range.end.min(text.len());
-        let first = text.line_of(range.start);
-        // Only comments that start their line: a doc after code isn't one.
-        let start = text.line_start(first);
-        if !text.range_text(start..range.start).trim().is_empty() {
-            continue;
-        }
-        let last = text.line_of(range.end.saturating_sub(1).max(range.start));
-        let line = text.line_range(last);
-        let end = line.start + text.range_text(line).trim_end_matches(['\n', '\r']).len();
-        match blocks.last_mut() {
-            // `///` lines one after another are one comment.
-            Some(previous) if text.line_of(previous.end) + 1 == first || text.line_of(previous.end) == first => {
-                previous.end = end.max(previous.end);
+/// The doc comments in `text`, from the text itself (so they're current
+/// while typing, a keystroke before analysis is): runs of `///` or `//!`
+/// lines, and `/** … */` starting their lines; whole lines each.
+pub(super) fn blocks_in(text: &str) -> Vec<Range<usize>> {
+    let mut blocks = Vec::new();
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        lines.push((at, at + line.trim_end_matches(['\n', '\r']).len(), line.trim_start()));
+        at += line.len();
+    }
+    let mut index = 0;
+    while index < lines.len() {
+        let (start, _, body) = lines[index];
+        if body.starts_with("///") && !body.starts_with("////") || body.starts_with("//!") {
+            let marker = &body[..3];
+            let mut last = index;
+            while last + 1 < lines.len() && lines[last + 1].2.starts_with(marker) {
+                last += 1;
             }
-            _ => blocks.push(start..end),
+            blocks.push(start..lines[last].1);
+            index = last + 1;
+        } else if (body.starts_with("/**") && !body.starts_with("/**/")) || body.starts_with("/*!") {
+            let mut last = index;
+            while !lines[last].2[if last == index { 3 } else { 0 }..].contains("*/") && last + 1 < lines.len() {
+                last += 1;
+            }
+            blocks.push(start..lines[last].1);
+            index = last + 1;
+        } else {
+            index += 1;
         }
     }
     blocks
@@ -210,7 +218,8 @@ fn inline(job: &mut egui::text::LayoutJob, text: &str, style: &Style) {
         if let Some(after) = rest.strip_prefix('[')
             && let Some(end) = after.find(']')
         {
-            let name = &after[..end];
+            // Rust's intra-doc links: [`Name`].
+            let name = after[..end].trim_matches('`');
             let mut tail = &after[end + 1..];
             // `[text](url)`: the text; `[name]`: the name.
             if let Some(url) = tail.strip_prefix('(')
@@ -276,25 +285,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocks_are_found_in_the_text() {
+        let text = "//! Crate.\n//! More.\nuse a;\n\n/**\n * Doc.\n */\nfun f() {}\n// plain\n    /// Inner.\nfn g() {}\n/** One. */\n";
+        let found: Vec<&str> = blocks_in(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(found, ["//! Crate.\n//! More.", "/**\n * Doc.\n */", "    /// Inner.", "/** One. */"]);
+    }
+
+    #[test]
     fn comment_syntax_is_stripped() {
         let kdoc = "/**\n * The trailing row.\n *\n * Buttons are `sized`.\n * @param onDelete what it does\n */";
         assert_eq!(strip(kdoc), "The trailing row.\n\nButtons are `sized`.\n@param onDelete what it does");
         assert_eq!(strip("/// Doc.\n/// More: **bold**."), "Doc.\nMore: **bold**.");
         assert_eq!(strip("/** One line. */"), "One line.");
-    }
-
-    #[test]
-    fn blocks_are_whole_lines_and_runs_of_slashes() {
-        let text = TextBuffer::from("/// A\n/// B\nfn f() {}\n    /** C\n     */\nx /** not */\n");
-        let a = 0..5;
-        let b = 6..11;
-        let c_start = text.line_start(3) + 4;
-        let c = c_start..text.line_range(4).end - 1;
-        let late = text.line_start(5) + 2..text.line_start(5) + 11;
-        let found = blocks(&text, [a, b, c, late].into_iter());
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert_eq!(text.range_text(found[0].clone()), "/// A\n/// B");
-        assert_eq!(text.range_text(found[1].clone()), "    /** C\n     */");
     }
 
     #[test]

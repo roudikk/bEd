@@ -287,6 +287,15 @@ impl Backend {
         let mut walker = root.walk();
         for child in root.named_children(&mut walker) {
             let kind = child.kind();
+            // A documented import, or a re-export (`pub use`), is part of
+            // the file's API, not an import to fold away: it ends the run.
+            let source = text.get(child.start_byte()..child.end_byte()).unwrap_or_default();
+            let api = ["///", "//!", "/**", "/*!", "pub ", "pub("]
+                .iter()
+                .any(|start| source.trim_start().starts_with(start));
+            if import_kinds.contains(&kind) && api {
+                break;
+            }
             if import_kinds.contains(&kind) {
                 let start = imports.map_or(child.start_byte(), |(start, _)| start);
                 // A list of imports (Kotlin's) can hold the comments after
@@ -299,6 +308,14 @@ impl Backend {
                     .map_or(child.end_byte(), |import| import.end_byte());
                 imports = Some((start, end));
             } else if imports.is_some() && !kind.contains("comment") {
+                break;
+            } else if imports.is_some()
+                && text
+                    .get(child.start_byte()..child.end_byte())
+                    .is_some_and(|comment| ["///", "//!", "/**", "/*!"].iter().any(|doc| comment.starts_with(doc)))
+            {
+                // A doc comment documents what follows (a re-export, a
+                // module): the imports ended before it.
                 break;
             }
         }

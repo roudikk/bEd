@@ -48,6 +48,14 @@ These came from you during the work; they're done when ticked.
   alone at the right (no long scrolling list), and each page looks good.
 - [x] **Rendered doc comments** (S, on) (IntelliJ's Reader Mode): KDoc/Javadoc/Rust
   docs drawn as formatted text instead of `/** * */`, with a gutter toggle.
+- [x] **Doc comments stay rendered while typing**, and a click doesn't
+  switch them to source (only the gutter's pencil does).
+- [x] **A file starting with a doc comment opens rendered.**
+- [x] **lib.rs no longer folds whole**: documented imports and `pub use`
+  re-exports aren't folded away as imports.
+- [x] **Markdown preview blocks no longer overlap** when one is hovered.
+- [ ] **Sticky headers name the declaration**, not the doc comment or
+  attributes above it.
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 

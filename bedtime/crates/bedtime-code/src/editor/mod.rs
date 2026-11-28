@@ -2419,23 +2419,14 @@ impl EditorView {
                             && geometry.diff.is_none()
                             && self.composition.is_none()
                         {
-                            if let Some(observation) = self
-                                .syntax_highlights
-                                .as_ref()
-                                .filter(|o| o.key.revision == snapshot.revision)
+                            // From the text: current at every keystroke.
+                            if matches!(self.language, Some("kotlin" | "java" | "rust" | "swift" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "dart" | "scala" | "go"))
                                 && self
                                     .doc_blocks
                                     .as_ref()
                                     .is_none_or(|(at, _)| *at != snapshot.revision)
                             {
-                                let found = docs::blocks(
-                                    &snapshot.text,
-                                    observation
-                                        .highlights
-                                        .iter()
-                                        .filter(|h| h.capture.starts_with("comment.documentation"))
-                                        .map(|h| h.range.clone()),
-                                );
+                                let found = docs::blocks_in(&snapshot.text.to_string());
                                 self.doc_blocks = Some((snapshot.revision, found));
                             }
                             let blocks = self
@@ -2444,7 +2435,6 @@ impl EditorView {
                                 .filter(|(at, _)| *at == snapshot.revision)
                                 .map(|(_, blocks)| blocks.clone())
                                 .unwrap_or_default();
-                            let carets = self.selections();
                             let normal = ui.visuals().text_color();
                             let style = docs::Style {
                                 font: egui::FontId::proportional(metrics.font.size * 0.95),
@@ -2463,12 +2453,9 @@ impl EditorView {
                                 if last_row + 1 < first || first_row > last {
                                     continue;
                                 }
-                                let caret_inside = carets.iter().any(|s| {
-                                    let r = s.range();
-                                    r.start <= block.end && r.end >= block.start
-                                });
                                 let folded = self.folding.collapsed_at(&snapshot.text, line);
-                                let rendered = !caret_inside && !folded && !self.raw_docs.contains(&line);
+                                // Only the gutter's pencil shows the source.
+                                let rendered = !folded && !self.raw_docs.contains(&line);
                                 self.docs_shown.push(docs::DocShown { line, rendered });
                                 if !rendered {
                                     continue;
