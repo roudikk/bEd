@@ -51,6 +51,16 @@ fn place(
     Placement { x, name_x, galley }
 }
 
+/// Where a row's name starts, and its font.
+pub fn name_start(context: &UiContext<'_>, row: &Row<'_>, rect: egui::Rect, indent: f32) -> (f32, egui::FontId) {
+    let x = rect.left() + INSET + row.depth as f32 * indent;
+    let side = context.metrics.font_size.min(18.0);
+    (
+        x + 18.0 + row.icon.map_or(0.0, |_| side + 5.0),
+        egui::FontId::proportional(context.metrics.font_size),
+    )
+}
+
 /// The part of a row in `rect` that takes the pointer: the disclosure, the
 /// icon and the name, not the empty space after them.
 pub fn item_rect(

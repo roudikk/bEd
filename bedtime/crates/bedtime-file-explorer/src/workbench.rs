@@ -459,7 +459,10 @@ fn draw_tree(
     if shown.keys {
         keyboard(ui, view, tree::row_height(context), intents);
         editing_keys(ui, view, root, intents);
+    } else if !view.typed.is_empty() && !ctx.memory(|m| m.top_modal_layer().is_some()) {
+        view.typed.clear();
     }
+    search_badge(ui, context, view);
 
     let height = tree::row_height(context);
     let mut scroll = egui::ScrollArea::vertical()
@@ -610,6 +613,7 @@ fn draw_tree(
                 }
             } else if response.clicked() {
                 view.selected = Some(row.path.clone());
+                view.typed.clear();
                 intents.push(if row.kind == EntryKind::Directory {
                     Intent::Toggle(row.path.clone())
                 } else {
@@ -777,6 +781,35 @@ fn paint(
         alpha * if row.loading { 0.6 } else { 1.0 },
         tree::INDENT,
     );
+    // Speed search: the matched letters, marked over the name (the
+    // selected row's too).
+    if !view.typed.is_empty()
+        && let Some(at) = row.name.to_lowercase().find(&view.typed)
+        && row.name.is_char_boundary(at)
+        && row.name.is_char_boundary(at + view.typed.len())
+    {
+        let spec = tree_row(context, row, view);
+        let (x, font) = tree::name_start(context, &spec, rect, tree::INDENT);
+        let width = |text: &str| {
+            ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x
+            })
+        };
+        let left = x + width(&row.name[..at]);
+        let right = x + width(&row.name[..at + view.typed.len()]);
+        let height = context.metrics.font_size + 4.0;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(left - 1.0, rect.center().y - height / 2.0),
+                egui::pos2(right + 1.0, rect.center().y + height / 2.0),
+            ),
+            3.0,
+            color(context.theme.palette.warning).gamma_multiply(0.3 * alpha),
+        );
+    }
 }
 
 /// The hovered entry's metadata, read once while its tooltip shows.
@@ -1082,6 +1115,56 @@ fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, ink: egui::Color32, hover: egui
         }
     }
     response
+}
+
+/// What speed search has typed, at the tree's top right, and how many
+/// names have it.
+fn search_badge(ui: &egui::Ui, context: &UiContext<'_>, view: &ExplorerView) {
+    if view.typed.is_empty() {
+        return;
+    }
+    let found = view
+        .rows
+        .iter()
+        .filter(|row| row.name.to_lowercase().contains(&view.typed))
+        .count();
+    let palette = &context.theme.palette;
+    let font = egui::FontId::proportional((context.metrics.font_size - 1.0).max(10.0));
+    let ink = if found == 0 {
+        color(palette.error)
+    } else {
+        color(palette.text)
+    };
+    let text = format!("Search: {}", view.typed);
+    let count = match found {
+        0 => "no match".to_owned(),
+        1 => "1 match".to_owned(),
+        n => format!("{n} matches"),
+    };
+    let area = ui.max_rect();
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        ui.id().with("speed-search"),
+    ));
+    let galley = painter.layout_no_wrap(text, font.clone(), ink);
+    let detail = painter.layout_no_wrap(count, font, color(palette.muted));
+    let width = galley.size().x + detail.size().x + 22.0;
+    let height = galley.size().y + 8.0;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(area.right() - width - 6.0, area.bottom() - height - 4.0),
+        egui::vec2(width, height),
+    );
+    painter.rect(
+        rect,
+        4.0,
+        ui.visuals().window_fill,
+        ui.visuals().window_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let y = rect.top() + 4.0;
+    let detail_x = rect.left() + 8.0 + galley.size().x + 6.0;
+    painter.galley(egui::pos2(rect.left() + 8.0, y), galley, ink);
+    painter.galley(egui::pos2(detail_x, y), detail, color(palette.muted));
 }
 
 /// The view modes, as the footer and menus name them.
@@ -1531,6 +1614,37 @@ fn keyboard(ui: &mut egui::Ui, view: &mut ExplorerView, height: f32, intents: &m
     let last = rows.len() - 1;
     let page = (ui.available_height() / height).max(1.0) as usize;
     let pressed = |ui: &mut egui::Ui, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+    // Speed search: Up and Down go to the previous and next match.
+    if !view.typed.is_empty() {
+        let step = if pressed(ui, egui::Key::ArrowDown) {
+            Some(true)
+        } else if pressed(ui, egui::Key::ArrowUp) {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(forward) = step {
+            if let Some(index) = step_match(&rows, &view.typed, at, forward) {
+                view.selected = Some(rows[index].path.clone());
+                view.reveal = view.selected.clone();
+            }
+            return;
+        }
+        if current.is_some() && pressed(ui, egui::Key::Enter) {
+            let row = &rows[at];
+            intents.push(if row.kind == EntryKind::Directory {
+                Intent::Toggle(row.path.clone())
+            } else {
+                Intent::Open {
+                    path: row.path.clone(),
+                    preview: false,
+                    viewer: None,
+                }
+            });
+            view.typed.clear();
+            return;
+        }
+    }
     let moved = if pressed(ui, egui::Key::ArrowDown) {
         Some(current.map_or(0, |at| (at + 1).min(last)))
     } else if pressed(ui, egui::Key::ArrowUp) {
@@ -1588,13 +1702,28 @@ fn keyboard(ui: &mut egui::Ui, view: &mut ExplorerView, height: f32, intents: &m
     }
 }
 
-/// Typed letters select the next row whose name starts with them.
+/// Speed search, as IntelliJ's: typed letters select the nearest row
+/// whose name has them (a name starting with them first); Backspace takes
+/// one back, Escape stops.
 pub(crate) fn type_to_select(
     ui: &mut egui::Ui,
     view: &mut ExplorerView,
     rows: &[Row],
     at: usize,
 ) -> Option<usize> {
+    if !view.typed.is_empty() {
+        let none = egui::Modifiers::NONE;
+        if ui.input_mut(|input| input.consume_key(none, egui::Key::Escape)) {
+            view.typed.clear();
+            return None;
+        }
+        if ui.input_mut(|input| input.consume_key(none, egui::Key::Backspace)) {
+            view.typed.pop();
+            return (!view.typed.is_empty())
+                .then(|| find_match(rows, &view.typed, at))
+                .flatten();
+        }
+    }
     let typed: String = ui.input(|input| {
         input
             .events
@@ -1613,21 +1742,25 @@ pub(crate) fn type_to_select(
             .events
             .retain(|event| !matches!(event, egui::Event::Text(_)))
     });
-    let now = ui.input(|input| input.time);
-    if now - view.typed_at > 0.8 {
-        view.typed.clear();
-    }
-    view.typed_at = now;
     view.typed.push_str(&typed.to_lowercase());
-    // Typing more of the selected row's name keeps it selected.
-    let start = if view.typed.chars().count() > 1 {
-        at
-    } else {
-        at + 1
-    };
-    (0..rows.len())
-        .map(|offset| (start + offset) % rows.len())
-        .find(|&index| rows[index].name.to_lowercase().starts_with(&view.typed))
+    find_match(rows, &view.typed, at)
+}
+
+/// The row nearest from `at` on (it first, so typing on keeps it) whose
+/// name starts with `query`, else whose name has it.
+fn find_match(rows: &[Row], query: &str, at: usize) -> Option<usize> {
+    let order = || (0..rows.len()).map(|offset| (at + offset) % rows.len());
+    order()
+        .find(|&index| rows[index].name.to_lowercase().starts_with(query))
+        .or_else(|| order().find(|&index| rows[index].name.to_lowercase().contains(query)))
+}
+
+/// The next (or previous) row after `at` whose name has `query`, round the end.
+fn step_match(rows: &[Row], query: &str, at: usize, forward: bool) -> Option<usize> {
+    let len = rows.len();
+    (1..len)
+        .map(|offset| if forward { (at + offset) % len } else { (at + len - offset) % len })
+        .find(|&index| rows[index].name.to_lowercase().contains(query))
 }
 
 pub(crate) fn apply(world: &mut World, panel: Entity, root: &Path, intent: Intent) {

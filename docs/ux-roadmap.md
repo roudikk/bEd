@@ -87,7 +87,7 @@ default; `[x]` is done.
 39. [x] **Select Opened File** (Alt+F1 / a target button) and **Always Select
     Opened File** (S, off).
 40. [x] **Collapse All**, **Expand to the selection**.
-41. [ ] **Speed search**: type in the tree to filter/highlight matches.
+41. [x] **Speed search**: type in the tree to filter/highlight matches.
 42. [ ] **File nesting** (S, on): `Foo.kt` + `FooTest.kt`? no: generated or
     companion files (`.d.ts` under `.ts`, `.map`, `Cargo.lock` under
     `Cargo.toml`, `build.gradle.kts` siblings) nested under their source, as
