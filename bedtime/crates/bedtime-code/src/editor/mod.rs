@@ -39,7 +39,7 @@ pub use commands::{
     DeleteLine, EditorAction, EditorCommand, ExpandSelection, Fold, FoldAll, IndentLines,
     InsertLineAbove, InsertLineBelow, JoinLines, JumpToBracket, MoveLineDown, MoveLineUp,
     OutdentLines, SelectAllOccurrences, SelectLine, ShrinkSelection, ToggleBlockComment,
-    ToggleFold, ToggleLineComment, Unfold, UnfoldAll, NextChange, PreviousChange, RevertChange,
+    ToggleFold, ToggleLineComment, Unfold, UnfoldAll, NextChange, PreviousChange, RevertChange, FillParagraph,
     SortLines, ReverseLines, UniqueLines, ToUpperCase, ToLowerCase, ToggleCase, ToTitleCase, ToCamelCase, ToSnakeCase, ToKebabCase,
 };
 mod diagnostics;

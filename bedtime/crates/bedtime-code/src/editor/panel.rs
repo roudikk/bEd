@@ -385,6 +385,7 @@ impl Plugin for CodePlugin {
             .add_editor_command::<NextChange>()
             .add_editor_command::<PreviousChange>()
             .add_editor_command::<RevertChange>()
+            .add_editor_command::<FillParagraph>()
             .add_editor_command::<SortLines>()
             .add_editor_command::<ReverseLines>()
             .add_editor_command::<UniqueLines>()
@@ -437,7 +438,8 @@ impl Plugin for CodePlugin {
             .add_menu_item::<UnfoldAll>(View, "editor")
             .add_menu_item::<NextChange>(Edit, "navigate")
             .add_menu_item::<PreviousChange>(Edit, "navigate")
-            .add_menu_item::<RevertChange>(Edit, "code");
+            .add_menu_item::<RevertChange>(Edit, "code")
+            .add_menu_item::<FillParagraph>(Edit, "code");
         app.register_type::<EditorPanel>()
             .register_viewer::<TextBuffer, EditorPanel>("Text Editor")
             .formats([bedtime_workbench::TEXT])

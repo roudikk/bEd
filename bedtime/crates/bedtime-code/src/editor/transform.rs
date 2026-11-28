@@ -246,7 +246,101 @@ fn words(text: &str) -> Vec<String> {
     words
 }
 
+/// A line's prefix kept when filling: its indentation and comment marker
+/// (`//`, `///`, `#`, `*`, `--`, `>`), with the space after it.
+fn fill_prefix(line: &str) -> &str {
+    let indent = line.len() - line.trim_start().len();
+    let rest = &line[indent..];
+    let marker = ["///", "//!", "//", "#", "* ", "*", "--", ">"]
+        .iter()
+        .find(|marker| rest.starts_with(**marker))
+        .map_or(0, |marker| marker.len());
+    let after = &rest[marker..];
+    let space = if marker > 0 { after.len() - after.trim_start_matches(' ').len() } else { 0 };
+    &line[..indent + marker + space.min(1)]
+}
+
+/// The paragraph around `line` (lines with its prefix and text after it),
+/// filled to `width` columns: its byte range and the new text.
+pub(super) fn fill_paragraph(text: &str, line: usize, width: usize) -> Option<(std::ops::Range<usize>, String)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let at = *lines.get(line)?;
+    let at = at.strip_suffix('\r').unwrap_or(at);
+    let prefix = fill_prefix(at);
+    let body = |l: &str| -> Option<String> {
+        let l = l.strip_suffix('\r').unwrap_or(l);
+        let rest = l.strip_prefix(prefix)?;
+        (!rest.trim().is_empty() && fill_prefix(l) == prefix).then(|| rest.trim().to_owned())
+    };
+    body(at)?;
+    let mut first = line;
+    while first > 0 && body(lines[first - 1]).is_some() {
+        first -= 1;
+    }
+    let mut last = line;
+    while last + 1 < lines.len() && body(lines[last + 1]).is_some() {
+        last += 1;
+    }
+    let words: Vec<String> = (first..=last)
+        .filter_map(|i| body(lines[i]))
+        .flat_map(|l| l.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .collect();
+    let ending = if lines[line].ends_with('\r') { "\r\n" } else { "\n" };
+    let room = width.saturating_sub(prefix.chars().count()).max(10);
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in words {
+        if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > room {
+            out.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(&word);
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    let start: usize = lines[..first].iter().map(|l| l.len() + 1).sum();
+    let end: usize = start + lines[first..=last].iter().map(|l| l.len()).sum::<usize>() + (last - first);
+    let filled = out
+        .iter()
+        .map(|l| format!("{prefix}{l}"))
+        .collect::<Vec<_>>()
+        .join(ending);
+    let filled = if lines[last].ends_with('\r') { format!("{filled}\r") } else { filled };
+    Some((start..end, filled))
+}
+
 impl super::EditorView {
+    /// Fill (rewrap) the caret's paragraph at the right margin (80 without
+    /// one).
+    pub(super) fn fill_paragraph(
+        &mut self,
+        id: bedtime_ui::egui::Id,
+        session: &mut dyn super::TextSession,
+        snapshot: &mut TextSnapshot,
+        now: f64,
+    ) -> Result<(), super::EditorError> {
+        if self.settings.read_only {
+            return Ok(());
+        }
+        let text = snapshot.text.to_string();
+        let line = snapshot.text.line_of(self.selection.head);
+        let width = self.settings.right_margin.unwrap_or(80);
+        let Some((range, filled)) = fill_paragraph(&text, line, width) else {
+            return Ok(());
+        };
+        if text[range.clone()] == filled {
+            return Ok(());
+        }
+        let caret = TextSelection { anchor: range.start, head: range.start };
+        session.end_undo_group();
+        self.apply_edit(id, session, snapshot, TextEdit { range, replacement: filled }, caret, now)?;
+        session.end_undo_group();
+        Ok(())
+    }
+
     pub(super) fn run_transform(
         &mut self,
         id: bedtime_ui::egui::Id,
@@ -278,6 +372,17 @@ mod tests {
         assert_eq!(apply("b\r\na\r\n", Transform::SortLines), "a\r\nb\r\n");
         assert_eq!(apply("1\n2\n3", Transform::ReverseLines), "3\n2\n1");
         assert_eq!(apply("a\nb\na\nc\nb\n", Transform::UniqueLines), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn paragraphs_fill_to_the_width_keeping_their_prefix() {
+        let text = "fn f() {}\n    // one two three four five six\n    // seven eight\n\n// other\n";
+        let (range, filled) = fill_paragraph(text, 1, 24).unwrap();
+        assert_eq!(&text[range], "    // one two three four five six\n    // seven eight");
+        assert_eq!(filled, "    // one two three\n    // four five six\n    // seven eight");
+        assert_eq!(fill_paragraph(text, 3, 24), None, "a blank line is no paragraph");
+        let prose = "A long sentence that goes on.\nAnd on.\n";
+        assert_eq!(fill_paragraph(prose, 0, 80).unwrap().1, "A long sentence that goes on. And on.");
     }
 
     #[test]

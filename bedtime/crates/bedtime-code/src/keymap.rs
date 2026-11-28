@@ -122,6 +122,8 @@ pub const VSCODE: &Keymap = &[
         ],
     ),
     ("editor.revert_change", &[keys(PRIMARY_ALT, KeyCode::KeyZ)]),
+    // VS Code's Rewrap.
+    ("editor.fill_paragraph", &[keys(ALT, KeyCode::KeyQ)]),
     // IntelliJ's Toggle Case.
     ("editor.toggle_case", &[keys(PRIMARY_SHIFT, KeyCode::KeyU)]),
     ("editor.move_line_down", &[keys(ALT, KeyCode::ArrowDown)]),

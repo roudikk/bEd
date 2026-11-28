@@ -51,7 +51,7 @@ These came from you during the work; they're done when ticked.
     (S, on).
 14. [x] **Smart Home** (S, on): Home goes to the first non-blank, again to
     column 0.
-15. [ ] **Hard wrap / rewrap** (Ctrl+Shift+Q style "Fill Paragraph") for
+15. [x] **Hard wrap / rewrap** (Ctrl+Shift+Q style "Fill Paragraph") for
     comments and Markdown at the right margin.
 16. [x] **Right margin guide** (S, 100 / off) and visual guides.
 17. [x] **Toggle read-only** for a file (lock icon in the status bar).

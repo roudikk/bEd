@@ -72,6 +72,8 @@ pub enum EditorCommand {
     PreviousChange,
     /// Put back the committed lines of the change at the caret.
     RevertChange,
+    /// Rewrap the caret's paragraph (or comment) at the right margin.
+    FillParagraph,
     // Text actions (`transform`): the selection, its lines, or the caret's word.
     SortLines,
     ReverseLines,
@@ -103,6 +105,7 @@ impl EditorCommand {
                 | EditorCommand::ToggleLineComment
                 | EditorCommand::ToggleBlockComment
                 | EditorCommand::RevertChange
+                | EditorCommand::FillParagraph
                 | EditorCommand::SortLines
                 | EditorCommand::ReverseLines
                 | EditorCommand::UniqueLines
@@ -169,6 +172,7 @@ editor_actions! {
     NextChange, "editor.next_change", "Next Change", NextChange;
     PreviousChange, "editor.previous_change", "Previous Change", PreviousChange;
     RevertChange, "editor.revert_change", "Revert Lines", RevertChange;
+    FillParagraph, "editor.fill_paragraph", "Fill Paragraph", FillParagraph;
     SortLines, "editor.sort_lines", "Sort Lines", SortLines;
     ReverseLines, "editor.reverse_lines", "Reverse Lines", ReverseLines;
     UniqueLines, "editor.unique_lines", "Remove Duplicate Lines", UniqueLines;
@@ -279,6 +283,7 @@ impl EditorView {
             EditorCommand::NextChange => self.navigate_change(snapshot, true)?,
             EditorCommand::PreviousChange => self.navigate_change(snapshot, false)?,
             EditorCommand::RevertChange => self.revert_change_at_caret(id, session, snapshot, now)?,
+            EditorCommand::FillParagraph => self.fill_paragraph(id, session, snapshot, now)?,
             EditorCommand::SortLines => self.run_transform(id, session, snapshot, super::transform::Transform::SortLines, now)?,
             EditorCommand::ReverseLines => self.run_transform(id, session, snapshot, super::transform::Transform::ReverseLines, now)?,
             EditorCommand::UniqueLines => self.run_transform(id, session, snapshot, super::transform::Transform::UniqueLines, now)?,
