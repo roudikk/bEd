@@ -230,6 +230,14 @@ pub struct EditorView {
     raw_docs: std::collections::HashSet<usize>,
     /// The doc comments in view this frame, for the gutter.
     docs_shown: Vec<docs::DocShown>,
+    /// The rendered doc comments painted last frame, to select in.
+    docs_text: Vec<docs::DocText>,
+    /// Text selected in a rendered doc comment (Copy takes it).
+    doc_selection: Option<docs::DocSelection>,
+    /// A drag selecting in a rendered doc comment.
+    doc_selecting: bool,
+    /// Rendered doc comments' heights, at (revision, width, font size).
+    doc_heights: Option<((u64, u32, u32), Vec<docs::DocHeight>)>,
     /// The box Column Select last made: its corners (line, column), at
     /// which revision, with how many carets.
     column_box: Option<((usize, usize), (usize, usize), u64, usize)>,
@@ -1154,6 +1162,7 @@ impl EditorView {
                             self.diff.prepare(ui.ctx(), &snapshot, wrap);
                         }
                         self.prepare_folds(&snapshot, wrap_width);
+                        self.folding.shrinks = self.doc_shrinks(ui, &snapshot, &metrics, wrap_width, viewport.right());
                         self.folding.animate(
                             &snapshot.text,
                             self.wrapping.index.as_ref().filter(|index| {
@@ -1232,12 +1241,52 @@ impl EditorView {
                             }
                         }
                         if ui.input(|i| i.pointer.any_released()) {
+                            self.doc_selecting = false;
                             self.box_anchor = None;
                             self.diff.selecting = false;
                         }
                         let pressed = ui.input(|i| i.pointer.primary_pressed());
+                        // In a rendered doc comment: select its text, the
+                        // caret staying where it is.
+                        let doc_press = (response.hovered() && pressed && !box_press)
+                            .then(|| ui.input(|i| i.pointer.interact_pos()))
+                            .flatten()
+                            .and_then(|p| {
+                                self.docs_text
+                                    .iter()
+                                    .find(|d| d.area.contains(p))
+                                    .map(|d| (d.line, d.galley.clone(), p, p - d.at))
+                            });
+                        if let Some((line, galley, position, local)) = &doc_press {
+                            self.cancel_composition(session, id);
+                            response.request_focus();
+                            let clicks = ui.ctx().options(|options| {
+                                self.pointer_presses.press(
+                                    *position,
+                                    now,
+                                    options.input_options.max_double_click_delay,
+                                    options.input_options.max_click_dist,
+                                )
+                            });
+                            let at = galley.cursor_from_pos(*local).index.0;
+                            let range = match clicks {
+                                3 => 0..galley.text().chars().count(),
+                                2 => docs::word_at(galley.text(), at),
+                                _ => at..at,
+                            };
+                            let anchor = match self.doc_selection {
+                                Some(s) if s.line == *line && clicks == 1 && ui.input(|i| i.modifiers.shift) => s.anchor,
+                                _ => range.start,
+                            };
+                            self.doc_selection = Some(docs::DocSelection { line: *line, anchor, head: range.end });
+                            self.doc_selecting = true;
+                            self.diff.deselect();
+                        } else if response.hovered() && pressed {
+                            self.doc_selection = None;
+                        }
                         if response.hovered()
                             && pressed
+                            && doc_press.is_none()
                             && !box_press
                             && !(self.language_tools && ui.input(|i| i.modifiers.command))
                         {
@@ -1382,7 +1431,17 @@ impl EditorView {
                             }
                             response.request_focus();
                         }
+                        if self.doc_selecting
+                            && response.dragged_by(egui::PointerButton::Primary)
+                            && let Some(position) = ui.input(|i| i.pointer.interact_pos())
+                            && let Some(selection) = self.doc_selection
+                            && let Some(doc) = self.docs_text.iter().find(|d| d.line == selection.line)
+                        {
+                            let head = doc.galley.cursor_from_pos(position - doc.at).index.0;
+                            self.doc_selection = Some(docs::DocSelection { head, ..selection });
+                        }
                         if response.dragged_by(egui::PointerButton::Primary)
+                            && !self.doc_selecting
                             && self.box_anchor.is_none()
                             && !(self.language_tools && ui.input(|i| i.modifiers.command))
                         {
@@ -1450,7 +1509,8 @@ impl EditorView {
                             for queued in &queued {
                                 let handled = match queued {
                                     Queued::Event(event)
-                                        if self.old_lines_event(ui, event, snapshot.revision) =>
+                                        if self.old_lines_event(ui, event, snapshot.revision)
+                                            || self.doc_text_event(ui, event) =>
                                     {
                                         Ok(false)
                                     }
@@ -1486,7 +1546,7 @@ impl EditorView {
                             let events = ui.input(|input| input.events.clone());
                             let mut consumed = Vec::new();
                             for (index, event) in events.iter().enumerate() {
-                                if self.old_lines_event(ui, event, snapshot.revision) {
+                                if self.old_lines_event(ui, event, snapshot.revision) || self.doc_text_event(ui, event) {
                                     consumed.push(index);
                                     continue;
                                 }
@@ -2415,6 +2475,7 @@ impl EditorView {
                         }
                         // Doc comments, rendered over their lines.
                         self.docs_shown.clear();
+                        self.docs_text.clear();
                         if self.settings.render_docs
                             && geometry.diff.is_none()
                             && self.composition.is_none()
@@ -2435,16 +2496,7 @@ impl EditorView {
                                 .filter(|(at, _)| *at == snapshot.revision)
                                 .map(|(_, blocks)| blocks.clone())
                                 .unwrap_or_default();
-                            let normal = ui.visuals().text_color();
-                            let style = docs::Style {
-                                font: egui::FontId::proportional(metrics.font.size * 0.95),
-                                mono: egui::FontId::monospace(metrics.font.size * 0.88),
-                                text: self.syntax_palette.format("comment.documentation", normal).0,
-                                code: normal,
-                                code_background: self.syntax_palette.current_line,
-                                link: self.syntax_palette.format("function", normal).0,
-                                tag: self.syntax_palette.format("keyword", normal).0,
-                            };
+                            let style = self.doc_style(ui, &metrics);
                             let mut fades: Vec<egui::Mesh> = Vec::new();
                             for block in blocks {
                                 let line = display.line_of(block.start);
@@ -2461,7 +2513,14 @@ impl EditorView {
                                     continue;
                                 }
                                 let top = origin.y + 6.0 + geometry.row_y(first_row) * metrics.height;
-                                let bottom = origin.y + 6.0 + (geometry.row_y(last_row) + 1.0) * metrics.height;
+                                // To the row after it: its rendering's height,
+                                // the source's rows below that hidden.
+                                let bottom = origin.y + 6.0 + geometry.row_y(last_row + 1) * metrics.height;
+                                let source_rows = self
+                                    .doc_heights
+                                    .as_ref()
+                                    .and_then(|(_, heights)| heights.iter().find(|h| h.line == line))
+                                    .map_or(last_row + 1 - first_row, |h| h.end - h.first);
                                 let indent = display
                                     .range_text(block.start..block.end.min(display.line_range(line).end))
                                     .chars()
@@ -2478,27 +2537,12 @@ impl EditorView {
                                     (top + 3.0)..=(bottom - 3.0),
                                     egui::Stroke::new(2.0, style.text.gamma_multiply(0.45)),
                                 );
-                                let width = (clip.right() - left - 28.0).clamp(80.0, metrics.cell * 110.0);
+                                let width = docs::text_width(viewport.right(), indent, metrics.cell);
                                 let markdown = docs::strip(&display.range_text(block.clone()));
-                                // As large as fits in its lines (a narrow editor
-                                // wraps it more), down to three quarters.
-                                let room = bottom - top - 4.0;
-                                let mut galley = None;
-                                for scale in [1.0, 0.92, 0.84, 0.76] {
-                                    let sized = docs::Style {
-                                        font: egui::FontId::new(style.font.size * scale, style.font.family.clone()),
-                                        mono: egui::FontId::new(style.mono.size * scale, style.mono.family.clone()),
-                                        ..style.clone()
-                                    };
-                                    let job = docs::layout(&markdown, &sized, width);
-                                    let laid = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                                    let fits = laid.size().y <= room;
-                                    galley = Some(laid);
-                                    if fits {
-                                        break;
-                                    }
-                                }
-                                let galley = galley.unwrap();
+                                // As large as fits in its source's lines (a
+                                // narrow editor wraps it more).
+                                let room = source_rows as f32 * metrics.height - if source_rows == 1 { 2.0 } else { 8.0 };
+                                let mut galley = docs::galley(ui, &markdown, &style, width, room);
                                 let height = galley.size().y;
                                 if height > room {
                                     // Still more than fits: it fades out at the bottom.
@@ -2518,11 +2562,28 @@ impl EditorView {
                                 }
                                 // From its first line down (a long comment's
                                 // rendering is far shorter than its source).
-                                let _ = height;
-                                let y = top + 4.0;
+                                let at = egui::pos2(left + 14.0, top + if source_rows == 1 { 1.0 } else { 4.0 });
+                                if let Some(selection) = self.doc_selection.filter(|s| s.line == line && s.anchor != s.head) {
+                                    let range = selection.range();
+                                    egui::text_selection::visuals::paint_text_selection(
+                                        &mut galley,
+                                        ui.visuals(),
+                                        &egui::text_selection::CCursorRange::two(
+                                            egui::text::CCursor::new(range.start),
+                                            egui::text::CCursor::new(range.end),
+                                        ),
+                                        None,
+                                    );
+                                }
+                                self.docs_text.push(docs::DocText {
+                                    line,
+                                    area: area.intersect(clip),
+                                    at,
+                                    galley: galley.clone(),
+                                });
                                 painter
                                     .with_clip_rect(area.intersect(clip))
-                                    .galley(egui::pos2(left + 14.0, y), galley, style.text);
+                                    .galley(at, galley, style.text);
                                 for mesh in fades.drain(..) {
                                     painter.with_clip_rect(area.intersect(clip)).add(mesh);
                                 }
@@ -3111,7 +3172,13 @@ impl EditorView {
                     &self.debug,
                 );
                 breakpoint_clicked = breakpoint_clicked.or(clicked);
-                if self.settings.line_numbers && !hides_number {
+                // A rendered doc comment's lines are hidden
+                // or under its rendering: no numbers (Android Studio's).
+                let in_doc = self.settings.render_docs
+                    && self.doc_heights.as_ref().is_some_and(|(_, heights)| {
+                        heights.iter().any(|h| row >= h.line && row <= h.last_line && !self.raw_docs.contains(&h.line))
+                    });
+                if self.settings.line_numbers && !hides_number && !in_doc {
                     painter.text(
                         egui::pos2(
                             gutter.right()
@@ -3985,6 +4052,104 @@ fn word_boundary(text: &TextBuffer, from: usize, forward: bool) -> usize {
 pub fn word_at(text: &TextBuffer, byte: usize) -> Range<usize> {
     word_range(text, byte)
 }
+impl EditorView {
+    /// How rendered doc comments look.
+    fn doc_style(&self, ui: &egui::Ui, metrics: &layout::Metrics) -> docs::Style {
+        let normal = ui.visuals().text_color();
+        docs::Style {
+            font: egui::FontId::proportional(metrics.font.size * 0.95),
+            mono: egui::FontId::monospace(metrics.font.size * 0.88),
+            text: self.syntax_palette.format("comment.documentation", normal).0,
+            code: normal,
+            code_background: self.syntax_palette.current_line,
+            link: self.syntax_palette.format("function", normal).0,
+            tag: self.syntax_palette.format("keyword", normal).0,
+        }
+    }
+
+    /// The rows each rendered doc comment hides below its rendering, which
+    /// is shorter than its source: measured again when the text, the
+    /// width or the font changes.
+    fn doc_shrinks(
+        &mut self,
+        ui: &egui::Ui,
+        snapshot: &TextSnapshot,
+        metrics: &layout::Metrics,
+        wrap_width: Option<usize>,
+        right: f32,
+    ) -> Vec<(f32, usize)> {
+        if !self.settings.render_docs || self.composition.is_some() || self.diff_active() {
+            return Vec::new();
+        }
+        let Some((revision, blocks)) = self.doc_blocks.as_ref() else {
+            return Vec::new();
+        };
+        if *revision != snapshot.revision {
+            return Vec::new();
+        }
+        let key = (snapshot.revision, right.round() as u32, metrics.font.size.to_bits());
+        if self.doc_heights.as_ref().is_none_or(|(at, _)| *at != key) {
+            let text = &snapshot.text;
+            let wrap = self
+                .wrapping
+                .index
+                .as_ref()
+                .filter(|index| wrap_width.is_some() && index.snapshot.revision == snapshot.revision);
+            let row = |line: usize| {
+                if line >= text.line_count() {
+                    wrap.map_or(text.line_count(), |w| w.rows())
+                } else {
+                    wrap.map_or(line, |w| w.visual_row(text.line_start(line)))
+                }
+            };
+            let style = self.doc_style(ui, metrics);
+            let heights = blocks
+                .iter()
+                .map(|block| {
+                    let line = text.line_of(block.start);
+                    let first = row(line);
+                    let end = row(text.line_of(block.end) + 1);
+                    let source = text.range_text(block.clone());
+                    let indent = source.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+                    let room = (end - first) as f32 * metrics.height - if end - first == 1 { 2.0 } else { 8.0 };
+                    let galley = docs::galley(
+                        ui,
+                        &docs::strip(&source),
+                        &style,
+                        docs::text_width(right, indent, metrics.cell),
+                        room,
+                    );
+                    let shown = ((galley.size().y + 8.0) / metrics.height).clamp(1.0, (end - first) as f32);
+                    docs::DocHeight { line, last_line: text.line_of(block.end), first, end, shown }
+                })
+                .collect();
+            self.doc_heights = Some((key, heights));
+        }
+        let heights = &self.doc_heights.as_ref().unwrap().1;
+        heights
+            .iter()
+            .filter(|h| !self.raw_docs.contains(&h.line) && !self.folding.collapsed_at(&snapshot.text, h.line))
+            .map(|h| (h.first as f32 + h.shown, h.end))
+            .collect()
+    }
+
+    /// Copy with text selected in a rendered doc comment takes it.
+    fn doc_text_event(&self, ui: &egui::Ui, event: &egui::Event) -> bool {
+        let Some(selection) = self.doc_selection.filter(|s| s.anchor != s.head) else {
+            return false;
+        };
+        let Some(doc) = self.docs_text.iter().find(|d| d.line == selection.line) else {
+            return false;
+        };
+        match event {
+            egui::Event::Copy => ui.ctx().copy_text(docs::chars(doc.galley.text(), selection.range())),
+            egui::Event::Cut => {}
+            _ => return false,
+        }
+        true
+    }
+}
+
 fn word_range(text: &TextBuffer, from: usize) -> Range<usize> {
     let category = class(text, from);
     run_boundary(text, from, category, false)..run_boundary(text, from, category, true)

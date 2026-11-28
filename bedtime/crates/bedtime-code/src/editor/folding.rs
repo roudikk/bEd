@@ -12,6 +12,9 @@ pub(crate) struct Folding {
     visual_targets: Vec<Range<usize>>,
     motions: std::collections::BTreeMap<(usize, usize), FoldMotion>,
     map_key: Option<(Option<u64>, Option<(usize, usize)>, bool)>,
+    /// Rows shown only in part, set each frame: a rendered doc comment
+    /// hides its source's rows below its rendering (from, to).
+    pub shrinks: Vec<(f32, usize)>,
 }
 #[derive(Default)]
 pub(crate) struct FoldMap {
@@ -338,6 +341,7 @@ impl Folding {
             }
             hidden.push((start as f32 + (end - start) as f32 * openness, end));
         }
+        hidden.extend(self.shrinks.iter().copied().filter(|(from, to)| *from < *to as f32));
         hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut merged: Vec<(f32, usize)> = Vec::new();
         for (start, end) in hidden {

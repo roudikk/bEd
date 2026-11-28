@@ -14,6 +14,90 @@ pub(super) struct DocShown {
     pub rendered: bool,
 }
 
+/// A rendered doc comment in view: where its text is, to select in it.
+pub(super) struct DocText {
+    pub line: usize,
+    pub area: egui::Rect,
+    pub at: egui::Pos2,
+    pub galley: std::sync::Arc<egui::Galley>,
+}
+
+/// Text selected in a rendered doc comment: characters of its rendering.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct DocSelection {
+    pub line: usize,
+    pub anchor: usize,
+    pub head: usize,
+}
+impl DocSelection {
+    pub fn range(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+}
+
+/// A rendered doc comment's height, measured: its source's rows
+/// (`first..end`) and the rows its rendering takes (fewer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DocHeight {
+    pub line: usize,
+    pub last_line: usize,
+    pub first: usize,
+    pub end: usize,
+    pub shown: f32,
+}
+
+/// The characters of the word around character `at` of `text`.
+pub(super) fn word_at(text: &str, at: usize) -> Range<usize> {
+    let chars: Vec<char> = text.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let at = at.min(chars.len());
+    let mut start = at;
+    while start > 0 && word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = at;
+    while end < chars.len() && word(chars[end]) {
+        end += 1;
+    }
+    start..end
+}
+
+/// The characters `range` of `text`.
+pub(super) fn chars(text: &str, range: Range<usize>) -> String {
+    text.chars().skip(range.start).take(range.len()).collect()
+}
+
+/// The rendered text's width for a comment indented `indent` columns, in a
+/// view `right` wide.
+pub(super) fn text_width(right: f32, indent: usize, cell: f32) -> f32 {
+    (right - 8.0 - indent as f32 * cell - 28.0).clamp(80.0, cell * 110.0)
+}
+
+/// `markdown` laid out as large as fits in `room` (down to three quarters).
+pub(super) fn galley(
+    ui: &egui::Ui,
+    markdown: &str,
+    style: &Style,
+    width: f32,
+    room: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut galley = None;
+    for scale in [1.0, 0.92, 0.84, 0.76] {
+        let sized = Style {
+            font: egui::FontId::new(style.font.size * scale, style.font.family.clone()),
+            mono: egui::FontId::new(style.mono.size * scale, style.mono.family.clone()),
+            ..style.clone()
+        };
+        let laid = ui.fonts_mut(|fonts| fonts.layout_job(layout(markdown, &sized, width)));
+        let fits = laid.size().y <= room;
+        galley = Some(laid);
+        if fits {
+            break;
+        }
+    }
+    galley.unwrap()
+}
+
 /// The doc comments in `text`, from the text itself (so they're current
 /// while typing, a keystroke before analysis is): runs of `///` or `//!`
 /// lines, and `/** … */` starting their lines; whole lines each.
@@ -283,6 +367,14 @@ fn capitalized(tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_and_selections_are_by_character() {
+        assert_eq!(word_at("one tw\u{e9}o three", 5), 4..8);
+        assert_eq!(chars("a\u{e9}bc", 1..3), "\u{e9}b");
+        let selection = DocSelection { line: 0, anchor: 5, head: 2 };
+        assert_eq!(selection.range(), 2..5);
+    }
 
     #[test]
     fn blocks_are_found_in_the_text() {

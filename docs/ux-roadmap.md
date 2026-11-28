@@ -62,8 +62,19 @@ These came from you during the work; they're done when ticked.
   of blank lines).
 - [x] **Rust struct fields in the property colour Kotlin's have** (off-white,
   not red).
-- [ ] **Rendered doc comments are selectable text**: drag to select, copy,
-  the I-beam where the text is, and no blank line's worth above and below.
+- [x] **Rendered doc comments are selectable text**: drag (or double/triple
+  click) to select, Ctrl+C copies; they take only their rendering's height,
+  without line numbers (Android Studio's), the caret staying put.
+- [ ] **Settings' Keyboard Shortcuts page keeps the sidebar**: its list
+  covered the sections, and long shortcut lists pushed rows' names aside.
+- [ ] **Rerun the last run with Ctrl+T** (rebindable in the keymap): the
+  last run target, test or task, again.
+- [ ] **Run button in the toolbar for Rust projects** too (cargo run / the
+  binaries), as Gradle projects have.
+- [ ] **Shared run targets in `.bed/run.toml`**: a name and a command (and
+  working folder, env), listed with the detected targets and run from the
+  toolbar; checked into git so the team sees them (IntelliJ's run
+  configurations, Zed's tasks.json).
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 
