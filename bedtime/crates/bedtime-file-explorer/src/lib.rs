@@ -478,7 +478,7 @@ impl Default for Folders {
 }
 
 /// More open folders than this aren't read.
-pub const MAX_FOLDERS: usize = 512;
+pub const MAX_FOLDERS: usize = 4096;
 const POLL: Duration = Duration::from_secs(2);
 
 impl Folders {
@@ -563,7 +563,7 @@ fn update_folders(world: &mut World) {
         Some(root) => {
             let mut explorers = world.query::<(&FileExplorer, Option<&ExplorerView>)>();
             let listed = world.resource::<Folders>();
-            let mut wanted: Vec<PathBuf> = explorers
+            let wanted: Vec<PathBuf> = explorers
                 .iter(world)
                 .flat_map(|(tree, view)| match view {
                     // Columns show the folders down to the selection.
@@ -576,9 +576,14 @@ fn update_folders(world: &mut World) {
                     }
                 })
                 .collect();
-            wanted.sort();
-            wanted.dedup();
+            // In the order they matter (shallow folders first), so a cap
+            // drops deep ones, never the top's (whose listings give rows their
+            // module icons and compacted paths).
+            let mut seen = std::collections::HashSet::new();
+            let mut wanted: Vec<PathBuf> =
+                wanted.into_iter().filter(|path| seen.insert(path.clone())).collect();
             wanted.truncate(MAX_FOLDERS);
+            wanted.sort();
             wanted
         }
         None => Vec::new(),
@@ -798,22 +803,24 @@ pub fn rows(root: &Path, tree: &FileExplorer, folders: &Folders, filter: TreeFil
 /// `open` and the folders read to show them compacted: each open folder's
 /// folders, to learn which hold just one folder, and the folders down such
 /// chains (`com` in `com/example/app`).
-fn compacted(open: Vec<PathBuf>, folders: &Folders, filter: TreeFilter) -> Vec<PathBuf> {
+fn compacted(mut open: Vec<PathBuf>, folders: &Folders, filter: TreeFilter) -> Vec<PathBuf> {
+    // Shallow first, breadth first: past the cap, what's left out is deep.
+    open.sort_by_key(|path| path.components().count());
     let mut wanted = open.clone();
-    let mut chains: Vec<PathBuf> = Vec::new();
+    let mut chains: std::collections::VecDeque<PathBuf> = std::collections::VecDeque::new();
     for folder in &open {
         for entry in visible(folders, folder, filter) {
             if entry.kind == EntryKind::Directory {
-                chains.push(entry.path.clone());
+                chains.push_back(entry.path.clone());
             }
         }
     }
-    while let Some(folder) = chains.pop() {
+    while let Some(folder) = chains.pop_front() {
         if wanted.len() >= MAX_FOLDERS {
             break;
         }
         if let Some(only) = only_folder(folders, &folder, filter) {
-            chains.push(only.path.clone());
+            chains.push_back(only.path.clone());
         }
         wanted.push(folder);
     }
