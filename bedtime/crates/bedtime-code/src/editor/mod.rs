@@ -185,6 +185,8 @@ pub struct EditorView {
     shifted: Option<(usize, u64, std::sync::Arc<Diagnostics>)>,
     /// Their marks along the scroll bar.
     overview: overview::Overview,
+    /// The caret word's occurrences along it.
+    occurrence_marks: overview::Occurrences,
     /// Report the word under the pointer (for hover) and Cmd/Ctrl-clicks on
     /// it (go to definition) instead of moving the caret.
     pub language_tools: bool,
@@ -1007,6 +1009,7 @@ impl EditorView {
         let mut sticky_rows: Vec<(usize, f32)> = Vec::new();
         // Wrapped lines' continued rows (their y), for the gutter's marks.
         let mut continued_rows: Vec<f32> = Vec::new();
+        let mut occurrence_shown: Option<(String, bool)> = None;
         let mut sticky_clicked = None;
         let mut rendered_lines = 0;
         let mut laid_out_bytes = 0;
@@ -1489,6 +1492,7 @@ impl EditorView {
                             } else {
                                 None
                             };
+                        occurrence_shown = occurrence.clone();
                         let (display, selection) = if let Some(composition) = &self.composition {
                             let mut display = snapshot.text.clone();
                             BufferEdit::new(
@@ -2560,6 +2564,29 @@ impl EditorView {
         }
         self.scroll = scroll.state.offset;
         self.observed_revision = Some(snapshot.revision);
+        if let Some((needle, whole_word)) = &occurrence_shown {
+            let mut marks = std::mem::take(&mut self.occurrence_marks);
+            let wrap = self.active_wrap(&snapshot, self.settings.wrap.then_some(1));
+            let geometry = layout::Geometry {
+                text: &snapshot.text,
+                metrics: &metrics,
+                wrap,
+                folds: &self.folding.display_map,
+                diff: self.diff.current(snapshot.revision, wrap),
+            };
+            let color = self.syntax_palette.matched_brace.gamma_multiply(0.85);
+            marks.paint(
+                ui,
+                scroll.inner_rect,
+                snapshot.revision,
+                needle,
+                *whole_word,
+                &geometry,
+                scroll.content_size.y,
+                color,
+            );
+            self.occurrence_marks = marks;
+        }
         if self.composition.is_none()
             && let Some(report) = self.drawn_diagnostics(snapshot.revision).cloned()
         {

@@ -113,6 +113,79 @@ impl Overview {
     }
 }
 
+/// The other occurrences of the word at the caret, along the scroll bar
+/// (as IntelliJ marks them), under the problems' marks.
+#[derive(Default)]
+pub(crate) struct Occurrences {
+    key: Option<(u64, String, bool, Option<(usize, usize)>, u32, u32)>,
+    marks: Vec<u32>,
+}
+
+/// Past this many, a word's occurrences aren't marked.
+const MOST: usize = 5000;
+
+impl Occurrences {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        viewport: egui::Rect,
+        revision: u64,
+        needle: &str,
+        whole_word: bool,
+        geometry: &Geometry,
+        content: f32,
+        color: egui::Color32,
+    ) {
+        let track = viewport.height();
+        let key = (
+            revision,
+            needle.to_owned(),
+            whole_word,
+            geometry.wrap.map(|w| (w.width, w.rows())),
+            content.to_bits(),
+            track.to_bits(),
+        );
+        if self.key.as_ref() != Some(&key) {
+            self.marks.clear();
+            let text = geometry.text.to_string();
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if content > 0.0 && track >= 1.0 && !needle.is_empty() {
+                for (count, (at, _)) in text.match_indices(needle).enumerate() {
+                    if count > MOST {
+                        self.marks.clear();
+                        break;
+                    }
+                    let after = at + needle.len();
+                    if whole_word && (word(text[..at].chars().next_back()) || word(text[after..].chars().next())) {
+                        continue;
+                    }
+                    let row = geometry.visual_row(at);
+                    let y = 6.0 + geometry.row_y(row) * geometry.metrics.height;
+                    let pixel = ((y / content).clamp(0.0, 1.0) * (track - 1.0)) as u32;
+                    if self.marks.last() != Some(&pixel) {
+                        self.marks.push(pixel);
+                    }
+                }
+            }
+            self.key = Some(key);
+        }
+        // One occurrence (the caret's own) isn't worth a mark.
+        if self.marks.len() < 2 {
+            return;
+        }
+        let strip = egui::Rect::from_min_max(egui::pos2(viewport.right() - WIDTH, viewport.top()), viewport.max);
+        let painter = ui.painter().with_clip_rect(strip.intersect(ui.clip_rect()));
+        for &pixel in &self.marks {
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + pixel as f32), egui::vec2(WIDTH, 3.0)),
+                0.5,
+                color,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
