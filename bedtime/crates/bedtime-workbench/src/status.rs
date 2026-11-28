@@ -211,6 +211,8 @@ pub struct GlobalStatus {
     lines: Vec<GlobalLine>,
     refresh: Option<Duration>,
     menu: Vec<StatusMenuItem>,
+    /// Run when it's clicked (without a menu).
+    click: Option<ActionId>,
 }
 
 impl GlobalStatus {
@@ -255,6 +257,12 @@ impl GlobalStatus {
     /// ("60 fps").
     pub fn refresh_after(&mut self, after: Duration) {
         self.refresh = Some(self.refresh.map_or(after, |current| current.min(after)));
+    }
+
+    /// Run `action` when the item's clicked (an item without a menu).
+    pub fn on_click(&mut self, action: ActionId) -> &mut Self {
+        self.click = Some(action);
+        self
     }
 
     /// Add an entry to the menu a click on the item shows: `label` runs
@@ -1089,10 +1097,11 @@ fn draw_global(
         x += bit_width;
     }
     let has_menu = !item.menu.is_empty();
+    let clickable = has_menu || item.click.is_some();
     let response = ui.interact(
         rect,
         ui.id().with(("status-global", index)),
-        if has_menu {
+        if clickable {
             egui::Sense::click()
         } else {
             egui::Sense::hover()
@@ -1100,15 +1109,21 @@ fn draw_global(
     );
     // Its text and rows, for automation and screen readers (they can't hover).
     response.widget_info(|| {
-        let kind = if has_menu {
+        let kind = if clickable {
             egui::WidgetType::Button
         } else {
             egui::WidgetType::Label
         };
         egui::WidgetInfo::labeled(kind, true, item.described())
     });
-    if has_menu && response.hovered() {
+    if clickable && response.hovered() {
         ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if !has_menu
+        && response.clicked()
+        && let Some(action) = &item.click
+    {
+        chosen.push(action.clone());
     }
     let open = has_menu && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     if !item.lines.is_empty() && !open {

@@ -77,6 +77,8 @@ pub fn global_item(world: &World, status: &mut GlobalStatus) {
         return;
     }
     status.icon(BuiltinIcon::GitBranch);
+    // A click: the branches, to switch (IntelliJ's branch widget).
+    status.on_click(bedtime_workbench::ActionId::of::<super::branches::ShowBranches>());
     status.heading("Git");
     if let Some(view) = view {
         let summary = summary(&view.status, view.staged_count);

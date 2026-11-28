@@ -1239,6 +1239,19 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
                 repo.done(&["switch", name], None)
             }
         }
+        Operation::RenameBranch { from, to } => {
+            if to.starts_with('-') || from.starts_with('-') {
+                return Err(Error::new(ErrorKind::InvalidInput, "Invalid branch name"));
+            }
+            repo.checked(&["check-ref-format", "--branch", to], None)?;
+            repo.done(&["branch", "-m", from, to], None)
+        }
+        Operation::DeleteBranch { name, force } => {
+            if name.starts_with('-') {
+                return Err(Error::new(ErrorKind::InvalidInput, "Invalid branch name"));
+            }
+            repo.done(&["branch", if *force { "-D" } else { "-d" }, name], None)
+        }
         Operation::Fetch => repo.done(&["fetch"], None),
         Operation::Stash => repo.done(&["stash", "push", "--include-untracked"], None),
         Operation::StashApply { index, drop } => {

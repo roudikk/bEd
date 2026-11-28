@@ -123,6 +123,15 @@ pub enum Operation {
     SwitchBranch {
         name: String,
     },
+    RenameBranch {
+        from: String,
+        to: String,
+    },
+    /// `force`: even when it isn't merged.
+    DeleteBranch {
+        name: String,
+        force: bool,
+    },
     Fetch,
     /// As Git is configured to pull. It stops when the branch and its upstream
     /// have both moved and nothing says how to combine them.

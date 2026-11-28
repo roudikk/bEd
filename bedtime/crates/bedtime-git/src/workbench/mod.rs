@@ -3,6 +3,7 @@
 //! `Root`. One `GitSession` owns the repository's state and the operation in
 //! flight; panels only show it. All Git and file I/O runs on workers.
 mod baselines;
+pub mod branches;
 pub mod diff;
 mod history;
 mod panel;
@@ -63,6 +64,7 @@ pub struct GitPlugin;
 impl Plugin for GitPlugin {
     fn build(&self, app: &mut App) {
         bedtime_workbench::status::StatusAppExt::add_global_status(app, status::global_item);
+        branches::install(app);
         #[cfg(feature = "persistence")]
         {
             use bedtime_workbench::settings::SettingsAppExt;

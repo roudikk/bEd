@@ -173,8 +173,9 @@ These came from you during the work; they're done when ticked.
 59. [ ] **File History** (Show History for a file, done; for a selection) and
     **Compare with Branch**.
 60. [x] **Cherry-pick, revert, reset** from the log.
-61. [ ] **Branch switcher popup** in the status bar with checkout / new /
-    rename / delete / compare.
+61. [x] **Branch switcher popup** from the status bar's branch: filter, checkout
+    (Enter), New Branch, Rename, Delete (and Force Delete). Compare with a
+    branch is item 59's.
 
 ## Markdown
 
