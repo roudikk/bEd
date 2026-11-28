@@ -427,7 +427,8 @@ fn draw_header(
         let button_width = 22.0;
         let gap = ui.spacing().item_spacing.x.min(4.0);
         ui.spacing_mut().item_spacing.x = gap;
-        let branch_width = (ui.available_width() - (button_width + gap) * 5.0).max(24.0);
+        // Room for the buttons: options, stash, fetch, pull, push, refresh.
+        let branch_width = (ui.available_width() - (button_width + gap) * 6.0).max(24.0);
         ui.add_enabled_ui(enabled, |ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(branch_width, button_width),
