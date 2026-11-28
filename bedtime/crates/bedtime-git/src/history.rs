@@ -73,32 +73,36 @@ pub struct Detail {
 const FIELD: char = '\x1f';
 
 /// Up to `limit` commits reachable from HEAD, newest first, after the first
-/// `skip`. A repository without commits has none.
+/// `skip`; with `path`, those that changed it (across renames), their
+/// parents those of the file's history. A repository without commits has
+/// none.
 pub fn log(
     root: &Path,
     skip: usize,
     limit: usize,
+    path: Option<&str>,
     canceled: &Arc<AtomicBool>,
 ) -> Result<Vec<Commit>> {
     let skip = format!("--skip={skip}");
     let limit = format!("--max-count={limit}");
-    let run = process::git(
-        root,
-        &[
-            "log",
-            "-z",
-            "--no-show-signature",
-            "--decorate=full",
-            "--date=format-local:%e %b %Y %H:%M",
-            "--format=%H%x1f%P%x1f%an%x1f%at%x1f%ad%x1f%D%x1f%s",
-            &skip,
-            &limit,
-            "HEAD",
-            "--",
-        ],
-        None,
-        canceled,
-    )?;
+    let mut args = vec![
+        "log",
+        "-z",
+        "--no-show-signature",
+        "--decorate=full",
+        "--date=format-local:%e %b %Y %H:%M",
+        "--format=%H%x1f%P%x1f%an%x1f%at%x1f%ad%x1f%D%x1f%s",
+        &skip,
+        &limit,
+    ];
+    if path.is_some() {
+        args.extend(["--follow", "--parents"]);
+    }
+    args.extend(["HEAD", "--"]);
+    if let Some(path) = path {
+        args.push(path);
+    }
+    let run = process::git(root, &args, None, canceled)?;
     if !run.status.success() {
         let stderr = String::from_utf8_lossy(&run.stderr);
         if stderr.contains("not a git repository") {

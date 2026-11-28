@@ -70,6 +70,32 @@ impl Plugin for GitPlugin {
             .register_type::<CommitDiffPanel>()
             .add_panel::<HistoryPanel>()
             .add_systems(Update, (update, history::update_diffs, baselines::update))
+            .add_action_handler::<history::ShowFileHistory>(
+                Handler::new(|world, invocation| {
+                    let file = invocation
+                        .entity
+                        .and_then(|panel| world.get::<DocumentReference>(panel))
+                        .map(DocumentReference::document)
+                        .and_then(|document| world.bedtime().document_file(document))
+                        .ok_or("No file is focused")?;
+                    history::show_file_history(world, &file)
+                })
+                .available_when(|world, panel| {
+                    panel.is_some_and(|panel| world.get::<DocumentReference>(panel).is_some())
+                }),
+            )
+            .add_menu_item::<history::ShowFileHistory>(StandardMenu::View, "panels")
+            .add_path_action(PathAction {
+                label: |world, path| {
+                    (world.contains_resource::<Root>() && path.is_file())
+                        .then(|| "Show History".to_owned())
+                },
+                run: |world, path| {
+                    if let Err(error) = history::show_file_history(world, path) {
+                        world.bedtime_mut().notify(Notification::warning(error));
+                    }
+                },
+            })
             // The session is the workspace folder's; the next one makes its own.
             .add_systems(OnWorkspaceClose, |world: &mut World| {
                 world.remove_resource::<GitSession>();
