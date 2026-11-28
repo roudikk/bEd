@@ -222,4 +222,4 @@ These came from you during the work; they're done when ticked.
     filters by severity.
 83. [x] **TODO panel** exists, with tag filters: add custom patterns (S).
 84. [x] **Power save mode** (no background analysis) toggle.
-85. [ ] **Tip of the day / What's new** page after updates (S, on).
+85. [x] **Tip of the day / What's new** page after updates (S, on).

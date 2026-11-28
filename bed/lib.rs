@@ -39,6 +39,7 @@ pub mod visuals;
 pub mod window;
 pub mod workbench;
 pub mod workspace;
+pub mod whats_new;
 
 /// Started as a terminal's shell command (`+open` and the like, which run
 /// this program again): does it and returns how to exit. Call it first in
@@ -92,6 +93,7 @@ impl PluginGroup for BedPlugins {
             .add(bedtime::datatree::DataTreePlugin)
             .add(bedtime::schedules::SchedulesPlugin)
             .add(bedtime::notes::NotesPlugin)
+            .add(whats_new::WhatsNewPlugin)
             // In the status bar, last.
             .add(bedtime::frame_rate::FrameRatePlugin)
             .add(bedtime::automation::AutomationPlugin::from_env())
