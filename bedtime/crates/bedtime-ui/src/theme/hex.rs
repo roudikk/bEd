@@ -34,6 +34,37 @@ pub(super) mod option {
     }
 }
 
+/// Colors by name (a theme's colours for highlight captures).
+pub(super) mod map {
+    use super::*;
+    use serde::ser::SerializeMap;
+    use std::collections::BTreeMap;
+
+    pub(in crate::theme) fn serialize<S: Serializer>(
+        colors: &BTreeMap<String, Rgba>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(colors.len()))?;
+        for (name, color) in colors {
+            map.serialize_entry(name, &format(color))?;
+        }
+        map.end()
+    }
+
+    pub(in crate::theme) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<String, Rgba>, D::Error> {
+        BTreeMap::<String, String>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(name, text)| {
+                parse(&text)
+                    .map(|color| (name, color))
+                    .ok_or_else(|| D::Error::custom(format!("{text:?} isn't a #rrggbb color")))
+            })
+            .collect()
+    }
+}
+
 /// The terminal's sixteen colors, by name: `black` … `white`, then
 /// `bright_black` … `bright_white`.
 pub(super) mod terminal {

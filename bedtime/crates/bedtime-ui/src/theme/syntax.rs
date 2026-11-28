@@ -298,6 +298,8 @@ pub struct SyntaxPalette {
     pub added_lines: Color32,
     pub modified_lines: Color32,
     pub deleted_lines: Color32,
+    /// The theme's colours for particular captures, longest name first.
+    captures: Vec<(String, Color32)>,
 }
 
 impl Default for SyntaxPalette {
@@ -376,6 +378,15 @@ impl SyntaxPalette {
             added_lines: color(syntax.added_lines.unwrap_or(theme.palette.success)),
             modified_lines: color(syntax.modified_lines.unwrap_or(theme.palette.terminal[4])),
             deleted_lines: color(syntax.deleted_lines.unwrap_or(theme.palette.error)),
+            captures: {
+                let mut captures: Vec<(String, Color32)> = syntax
+                    .captures
+                    .iter()
+                    .map(|(name, rgba)| (name.clone(), color(*rgba)))
+                    .collect();
+                captures.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+                captures
+            },
         }
     }
 
@@ -414,14 +425,37 @@ impl SyntaxPalette {
 
     /// The colour of highlight `capture` and whether it's in italics.
     pub fn format(&self, capture: &str, normal: Color32) -> (Color32, bool) {
-        SyntaxRole::of_capture(capture)
-            .map_or((normal, false), |role| (self.role(role), self.italic(role)))
+        let role = SyntaxRole::of_capture(capture);
+        let italic = role.is_some_and(|role| self.italic(role));
+        // The theme's colour for this capture, if it has one.
+        if let Some((_, own)) = self.captures.iter().find(|(name, _)| {
+            capture == name
+                || capture
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.starts_with('.'))
+        }) {
+            return (*own, italic);
+        }
+        role.map_or((normal, false), |role| (self.role(role), italic))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_colours_its_own_captures_and_the_rest_by_role() {
+        let mut theme = Theme::default();
+        let pink = [1.0, 0.0, 0.5, 1.0];
+        theme.palette.syntax.captures.insert("property.instance".into(), pink);
+        let palette = SyntaxPalette::from_theme(&theme);
+        let normal = Color32::WHITE;
+        assert_eq!(palette.format("property.instance", normal).0, color(pink));
+        assert_eq!(palette.format("property.instance.more", normal).0, color(pink));
+        assert_eq!(palette.format("property", normal).0, palette.property);
+        assert_eq!(palette.format("property.instances", normal).0, palette.property);
+    }
 
     #[test]
     fn captures_take_the_role_of_their_first_part() {

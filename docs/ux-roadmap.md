@@ -6,6 +6,22 @@ release notes up to 1.30 (Nov 2026) and its features and docs, VS Code
 in order, committed item by item. (S) means it gets a setting with a sensible
 default; `[x]` is done.
 
+## Asked for directly
+
+These came from you during the work; they're done when ticked.
+
+- [x] **Alt+Enter** shows the fixes for the problem at the caret (or on its
+  line), and the server's other actions: imports, quick fixes, refactorings.
+- [x] **Select Opened File** at the tree's top right (with Collapse All).
+- [x] **Run a package's tests** from the tree's menu, across its classes;
+  Test Results lists each class's file.
+- [x] **Omorfia's Kotlin colours** as Android Studio shows them: property
+  reads, named arguments, top-level calls, `it`, annotations. Shipped themes
+  now update in the config folder unless you've changed them.
+- [ ] **Implementations in the gutter** (IntelliJ's "Is implemented by" and
+  "Overrides" icons) on interfaces, abstract and open members, Kotlin and
+  Rust; click to list them and jump.
+
 ## Editor
 
 1. [x] **Git change markers in the gutter** (S, on): added / modified / deleted

@@ -75,6 +75,14 @@
             enum_member: "#80cbc4", // KOTLIN_ENUM_ENTRY, DEFAULT_STATIC_FIELD, italic
             type_parameter: "#ffcc80", // KOTLIN_TYPE_PARAMETER
             italic: ["constant", "doc_comment", "enum_member"],
+            // Kotlin's own colours (IntelliJ's KOTLIN_* keys), by capture.
+            captures: {
+                "property.instance": "#eef5f5", // KOTLIN_INSTANCE_PROPERTY
+                "variable.parameter.named": "#99afd7", // KOTLIN_NAMED_ARGUMENT
+                "function.call.package": "#e7d795", // KOTLIN_PACKAGE_FUNCTION_CALL
+                "function.method.call": "#90caf9", // KOTLIN_FUNCTION_CALL
+                "attribute.annotation": "#aed581", // KOTLIN_ANNOTATION
+            },
             caret: "#e0e1e4", // CARET_COLOR
             selection: "#3c275c", // SELECTION_BACKGROUND
             line_number: "#dcdcdc", // LINE_NUMBERS_COLOR

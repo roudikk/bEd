@@ -183,6 +183,48 @@ const KOTLIN_ADDITIONS: &str = r#"
   (simple_identifier) @function.call)
 
 (interpolated_identifier) @variable
+
+; What IntelliJ's Kotlin colours apart, as finer captures (themes without
+; them show the role: property, parameter, function call, attribute).
+; A property read through something: `user.id`, `it.url`.
+(navigation_suffix
+  (simple_identifier) @property.instance)
+(class_parameter
+  (simple_identifier) @property.instance)
+(class_body
+  (property_declaration
+    (variable_declaration
+      (simple_identifier) @property.instance)))
+
+; ...unless it's called: `user.save()`.
+(call_expression
+  (navigation_expression
+    (navigation_suffix
+      (simple_identifier) @function.method.call) .))
+
+; `id = user.id` in a call's arguments.
+(value_argument
+  (simple_identifier) @variable.parameter.named
+  .
+  "=")
+
+; A call without a receiver: a top-level (or composable) function's.
+(call_expression
+  .
+  (simple_identifier) @function.call.package)
+
+; `it` is the lambda's parameter, not a keyword.
+((simple_identifier) @variable.parameter
+  (#eq? @variable.parameter "it"))
+
+(annotation) @attribute.annotation
+(annotation
+  (user_type
+    (type_identifier) @attribute.annotation))
+(annotation
+  (constructor_invocation
+    (user_type
+      (type_identifier) @attribute.annotation)))
 "#;
 
 /// How a language writes comments: a line comment's start, and a block

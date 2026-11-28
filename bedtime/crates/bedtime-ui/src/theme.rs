@@ -167,6 +167,13 @@ pub struct Syntax {
     /// The roles drawn in italics, by name (`doc_comment`, `constant`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub italic: Vec<String>,
+    /// Colours for particular highlight captures, finer than the roles: a
+    /// capture takes the longest name here it is or starts with (`property`
+    /// covers `property.instance`). bEd's Kotlin captures `property.instance`,
+    /// `variable.parameter.named`, `function.call.package` and
+    /// `attribute.annotation` for what IntelliJ's Kotlin colours apart.
+    #[serde(default, with = "hex::map", skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub captures: std::collections::BTreeMap<String, Rgba>,
     // The editor's own colors, as IntelliJ's scheme sets them.
     /// The caret, when the rainbow is off; without one, the accent.
     #[serde(default, with = "hex::option", skip_serializing_if = "Option::is_none")]

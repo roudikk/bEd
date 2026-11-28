@@ -234,14 +234,61 @@ impl ShippedThemes {
     }
 }
 
-/// Write the shipped themes whose files are missing.
+/// Write the shipped themes whose files are missing, and bring up to date
+/// those the app wrote and nobody has changed since. `.shipped` records a
+/// hash of each file as written; a file from before that record existed is
+/// kept beside as `<id>.ron.bak` when it's replaced.
 fn install(folder: &std::path::Path, shipped: &[(&str, &str)]) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
+    let record_path = folder.join(".shipped");
+    let mut record: std::collections::BTreeMap<String, u64> = std::fs::read_to_string(&record_path)
+        .ok()
+        .map(|text| {
+            text.lines()
+                .filter_map(|line| {
+                    let (id, hash) = line.split_once('=')?;
+                    Some((id.trim().to_owned(), hash.trim().parse().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let fingerprint = |text: &str| {
+        // Line endings aside: a checkout may have either.
+        let text = text.replace("\r\n", "\n");
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in text.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        hash
+    };
+    let mut changed = false;
     for (id, text) in shipped {
         let path = folder.join(format!("{id}.ron"));
-        if !path.exists() {
-            std::fs::write(path, text)?;
+        let new = fingerprint(text);
+        match std::fs::read_to_string(&path) {
+            Err(_) => std::fs::write(&path, text)?,
+            Ok(installed) => {
+                let current = fingerprint(&installed);
+                if current == new {
+                    // Already this version.
+                } else if record.get(*id) == Some(&current) {
+                    std::fs::write(&path, text)?;
+                } else if !record.contains_key(*id) {
+                    std::fs::write(folder.join(format!("{id}.ron.bak")), &installed)?;
+                    std::fs::write(&path, text)?;
+                } else {
+                    // Changed by its user: theirs now.
+                    continue;
+                }
+            }
         }
+        if record.insert((*id).to_owned(), new) != Some(new) {
+            changed = true;
+        }
+    }
+    if changed {
+        let text: String = record.iter().map(|(id, hash)| format!("{id} = {hash}\n")).collect();
+        std::fs::write(record_path, text)?;
     }
     Ok(())
 }
@@ -617,5 +664,30 @@ mod tests {
             .clear::<FontSize>(global)
             .unwrap();
         assert_eq!(world.resource::<AppearanceSettings>().font_size, 13.0);
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::install;
+
+    #[test]
+    fn shipped_themes_update_unless_their_user_changed_them() {
+        let dir = std::env::temp_dir().join(format!("bed-themes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let read = |id: &str| std::fs::read_to_string(dir.join(format!("{id}.ron"))).unwrap();
+        // An install from before the record: replaced, the old kept beside.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.ron"), "old a").unwrap();
+        install(&dir, &[("a", "a 1"), ("b", "b 1")]).unwrap();
+        assert_eq!(read("a"), "a 1");
+        assert_eq!(std::fs::read_to_string(dir.join("a.ron.bak")).unwrap(), "old a");
+        assert_eq!(read("b"), "b 1");
+        // A new version: unchanged files take it, a changed one stays.
+        std::fs::write(dir.join("b.ron"), "my b").unwrap();
+        install(&dir, &[("a", "a 2"), ("b", "b 2")]).unwrap();
+        assert_eq!(read("a"), "a 2");
+        assert_eq!(read("b"), "my b");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

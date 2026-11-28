@@ -407,12 +407,25 @@ fn calls_and_declarations_are_told_apart_in_every_language() {
     let observation = analyze(&mut Backend::default(), "kotlin", kotlin, 0, None);
     let capture = |word, nth| capture_of(&observation, kotlin, word, nth);
     assert_eq!(capture("greet", 0), "function.declaration");
-    assert_eq!(capture("helper", 0), "function.call");
+    // A call without a receiver: a top-level function's, as IntelliJ tells.
+    assert_eq!(capture("helper", 0), "function.call.package");
     assert_eq!(capture("purr", 0), "function.method.call");
     assert_eq!(capture("this", 0), "variable.builtin.self");
     // Inside a `return`, too.
     assert_eq!(capture("uppercase", 0), "function.method.call");
     assert_eq!(capture("RED", 0), "constant.enum_member");
+    let named = "fun f(user: User) {
+    save(id = user.id, rows.map { it.url })
+    @Composable fun g() {}
+}
+";
+    let finer = analyze(&mut Backend::default(), "kotlin", named, 0, None);
+    let named_capture = |word, nth| capture_of(&finer, named, word, nth);
+    assert_eq!(named_capture("id", 0), "variable.parameter.named");
+    assert_eq!(named_capture("id", 1), "property.instance");
+    assert_eq!(named_capture("it", 0), "variable.parameter");
+    assert_eq!(named_capture("url", 0), "property.instance");
+    assert_eq!(named_capture("Composable", 0), "attribute.annotation");
     assert_eq!(capture("/** Doc. */", 0), "comment.documentation");
     assert_eq!(capture("// plain", 0), "comment");
 }
