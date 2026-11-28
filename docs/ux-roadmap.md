@@ -101,7 +101,7 @@ These came from you during the work; they're done when ticked.
 ## Navigation
 
 25. [x] **Go to Line:Column** (Ctrl+G).
-26. [ ] **Recent Files** (Ctrl+E, done) with a preview of where you were, and
+26. [x] **Recent Files** (Ctrl+E, done) with a preview of where you were, and
     **Recent Locations** (Ctrl+Shift+E): code snippets of recent places.
 27. [x] **Ctrl+Tab switcher**: open tabs and tool windows, hold to cycle.
 28. [x] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with

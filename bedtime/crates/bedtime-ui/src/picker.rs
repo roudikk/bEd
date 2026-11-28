@@ -89,6 +89,8 @@ pub struct Picker {
     hint: String,
     empty: String,
     max_rows: usize,
+    /// How many lines tall a row is.
+    lines: f32,
 }
 
 impl Picker {
@@ -101,6 +103,7 @@ impl Picker {
             hint: String::new(),
             empty: "No matches".into(),
             max_rows: 12,
+            lines: 1.0,
         }
     }
 
@@ -113,6 +116,12 @@ impl Picker {
     /// Shown when no row matches.
     pub fn empty(mut self, empty: impl Into<String>) -> Self {
         self.empty = empty.into();
+        self
+    }
+
+    /// Rows `lines` lines tall (a row with code under its name).
+    pub fn row_lines(mut self, lines: f32) -> Self {
+        self.lines = lines.max(1.0);
         self
     }
 
@@ -203,7 +212,7 @@ impl Picker {
         let moved = state.selected != before;
         state.scroll |= moved;
         let mut chosen = enter.then_some(state.selected).filter(|_| count > 0);
-        let row_height = crate::tree::row_height(context);
+        let row_height = crate::tree::row_height(context) * self.lines;
         let field_width = ui.available_width();
         let field = ui.add(
             egui::TextEdit::singleline(&mut state.query)
