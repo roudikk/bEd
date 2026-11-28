@@ -75,6 +75,7 @@ pub(crate) fn feed(world: &mut World) {
             line: breakpoint.line,
             enabled: breakpoint.enabled,
             condition: breakpoint.condition.clone(),
+            log: breakpoint.log.trim().to_owned(),
             invalid,
         });
     }

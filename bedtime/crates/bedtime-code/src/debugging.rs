@@ -24,6 +24,8 @@ pub struct LineBreakpoint {
     pub enabled: bool,
     /// Empty for none.
     pub condition: String,
+    /// A logpoint's message (it prints and doesn't stop); empty for none.
+    pub log: String,
     /// The debugger found no code on its line.
     pub invalid: bool,
 }
@@ -57,6 +59,8 @@ pub enum BreakpointRequest {
         line: usize,
         enabled: bool,
         condition: String,
+        /// A logpoint's message; empty to stop.
+        log: String,
     },
     Remove { file: PathBuf, line: usize },
 }
@@ -172,6 +176,22 @@ pub(crate) fn gutter_row(
     let mut hides = false;
     let ink = if state.muted { egui::Color32::GRAY } else { red() };
     match breakpoint {
+        Some(breakpoint) if breakpoint.enabled && !breakpoint.log.is_empty() && !breakpoint.invalid => {
+            // A logpoint: a diamond, as IntelliJ's non-suspending ones are
+            // set apart (it prints and goes on).
+            let r = radius * 1.15;
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    center + egui::vec2(0.0, -r),
+                    center + egui::vec2(r, 0.0),
+                    center + egui::vec2(0.0, r),
+                    center + egui::vec2(-r, 0.0),
+                ],
+                if state.muted { egui::Color32::GRAY } else { egui::Color32::from_rgb(0xE5, 0xA5, 0x4B) },
+                egui::Stroke::NONE,
+            ));
+            hides = true;
+        }
         Some(breakpoint) if breakpoint.enabled => {
             painter.circle_filled(center, radius, ink);
             if breakpoint.invalid {
@@ -253,9 +273,11 @@ pub(crate) fn line_background(ui: &egui::Ui, painter: &egui::Painter, rect: egui
     if state.execution == Some(line) {
         painter.rect_filled(rect, 0.0, execution_fill(ui));
     } else if !state.muted
-        && state.breakpoint(line).is_some_and(|breakpoint| breakpoint.enabled)
+        && let Some(breakpoint) = state.breakpoint(line).filter(|breakpoint| breakpoint.enabled)
     {
-        painter.rect_filled(rect, 0.0, red().gamma_multiply(if ui.visuals().dark_mode { 0.16 } else { 0.12 }));
+        // A logpoint's line in its amber: it doesn't stop.
+        let ink = if breakpoint.log.is_empty() { red() } else { egui::Color32::from_rgb(0xE5, 0xA5, 0x4B) };
+        painter.rect_filled(rect, 0.0, ink.gamma_multiply(if ui.visuals().dark_mode { 0.16 } else { 0.12 }));
     }
 }
 
@@ -298,6 +320,7 @@ enum PopupKind {
         line: usize,
         enabled: bool,
         condition: String,
+        log: String,
     },
 }
 
@@ -350,6 +373,7 @@ pub(crate) fn gutter_clicked(world: &mut World, ui: &egui::Ui, panel: Entity, fi
             line: click.row,
             enabled: breakpoint.enabled,
             condition: breakpoint.condition,
+            log: breakpoint.log,
         },
     });
 }
@@ -407,6 +431,7 @@ pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'
                     line,
                     enabled,
                     condition,
+                    log,
                 } => {
                     ui.set_min_width(280.0);
                     let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -422,7 +447,15 @@ pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'
                     if popup.opened + 1 >= ui.ctx().cumulative_frame_nr() {
                         field.request_focus();
                     }
-                    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let mut entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.label("Log message (prints, doesn't stop):");
+                    let logged = ui.add(
+                        egui::TextEdit::singleline(log)
+                            .hint_text("e.g. count = {count}")
+                            .desired_width(260.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    entered |= logged.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     ui.horizontal(|ui| {
                         if ui.button("Remove").clicked() {
                             let (file, line) = (file.clone(), *line);
@@ -432,14 +465,15 @@ pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'
                             close = true;
                         }
                         if ui.button("Done").clicked() || entered {
-                            let (file, line, enabled, condition) =
-                                (file.clone(), *line, *enabled, condition.trim().to_owned());
+                            let (file, line, enabled, condition, log) =
+                                (file.clone(), *line, *enabled, condition.trim().to_owned(), log.trim().to_owned());
                             send.push(Box::new(move |world| {
                                 world.write_message(BreakpointRequest::Edit {
                                     file,
                                     line,
                                     enabled,
                                     condition,
+                                    log,
                                 });
                             }));
                             close = true;
@@ -460,6 +494,7 @@ pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'
             line,
             enabled,
             condition,
+            log,
         } = &popup.kind
         {
             let request = BreakpointRequest::Edit {
@@ -467,6 +502,7 @@ pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'
                 line: *line,
                 enabled: *enabled,
                 condition: condition.trim().to_owned(),
+                log: log.trim().to_owned(),
             };
             send.push(Box::new(move |world| {
                 world.write_message(request);
@@ -597,8 +633,8 @@ mod tests {
         lines.breakpoints.insert(
             file_key(file),
             vec![
-                LineBreakpoint { line: 9, enabled: true, condition: String::new(), invalid: false },
-                LineBreakpoint { line: 2, enabled: false, condition: "x > 1".into(), invalid: false },
+                LineBreakpoint { line: 9, enabled: true, condition: String::new(), log: String::new(), invalid: false },
+                LineBreakpoint { line: 2, enabled: false, condition: "x > 1".into(), log: String::new(), invalid: false },
             ],
         );
         lines.execution = Some((file_key(file), 9));

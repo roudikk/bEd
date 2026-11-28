@@ -434,6 +434,41 @@ impl Jvm {
         }
     }
 
+    /// A logpoint's `message` where `thread` stopped: each `{expression}`
+    /// (a variable, a field path) replaced by its value.
+    pub(super) fn log_message(&mut self, thread: u64, message: &str) -> String {
+        self.thread = Some(thread);
+        self.by_event = true;
+        let mut out = String::new();
+        let mut rest = message;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('}') else {
+                out.push_str(&rest[open..]);
+                rest = "";
+                break;
+            };
+            let expression = after[..close].trim();
+            let value = (|| -> Result<String, String> {
+                let parsed = expressions::parse_condition(expression)?;
+                let frame = self.frame_handle(thread, 0);
+                Ok(match self.operand(frame, &parsed.left)? {
+                    Scalar::Number(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{}", n as i64),
+                    Scalar::Number(n) => n.to_string(),
+                    Scalar::Text(text) => text,
+                    Scalar::Bool(b) => b.to_string(),
+                    Scalar::Null => "null".into(),
+                    Scalar::Object(id) => format!("@{id}"),
+                })
+            })();
+            out.push_str(&value.unwrap_or_else(|error| format!("<{expression}: {error}>")));
+            rest = &after[close + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     /// Whether a breakpoint's condition holds where `thread` stopped. One
     /// that can't be read stops there, as IntelliJ does, and says why.
     pub(super) fn condition_holds(&mut self, thread: u64, condition: &str, placed: &Placed) -> bool {

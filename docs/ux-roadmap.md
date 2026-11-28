@@ -238,7 +238,9 @@ These came from you during the work; they're done when ticked.
 
 72. [x] **Run configurations editor**: arguments, env, working directory, in
    `.bed/run.toml` (Run menu → Edit Run Targets writes an example and opens it).
-73. [ ] **Logpoints** (IntelliJ 2026.2): breakpoints that log instead of stop.
+73. [x] **Logpoints** (IntelliJ 2026.2): breakpoints that log instead of stop:
+    a Log message in the breakpoint's popup (`{expression}`s filled in), an
+    amber diamond in the gutter; lldb's logMessage, and the JVM's own.
 74. [x] **Inline values** while debugging: variables' values after the lines.
 75. [x] **Test coverage** gutter (Rust via llvm-cov, JVM via Kover) (later).
 

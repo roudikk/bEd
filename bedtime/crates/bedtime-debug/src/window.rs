@@ -739,6 +739,12 @@ impl Panel for BreakpointsPanel {
                                 .desired_width(180.0)
                                 .font(egui::TextStyle::Monospace),
                         );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut breakpoint.log)
+                                .hint_text("log message (doesn't stop)")
+                                .desired_width(200.0)
+                                .font(egui::TextStyle::Monospace),
+                        );
                         if ui.small_button("✕").on_hover_text("Remove").clicked() {
                             remove = Some(index);
                         }

@@ -13,6 +13,9 @@ use std::{
 pub struct LineBreakpoint {
     pub line: usize,
     pub condition: Option<String>,
+    /// A logpoint's message (`{expression}`s filled in): printed, and the
+    /// program goes on without stopping.
+    pub log: Option<String>,
 }
 
 /// Every file's breakpoints (enabled, not muted), as the backend is to have

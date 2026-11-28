@@ -263,6 +263,8 @@ struct Placed {
     file: PathBuf,
     line: usize,
     condition: Option<String>,
+    /// A logpoint's message.
+    log: Option<String>,
 }
 
 pub(crate) struct Jvm {
@@ -396,7 +398,11 @@ impl Jvm {
                             Some(condition) => self.condition_holds(thread, condition, &placed),
                             None => true,
                         };
-                        if hit && stop.is_none() {
+                        if hit && let Some(log) = &placed.log {
+                            // A logpoint: its message, and on.
+                            let text = self.log_message(thread, log);
+                            self.say(format!("{text}\n"));
+                        } else if hit && stop.is_none() {
                             stop = Some((thread, "Breakpoint".into()));
                         }
                     }
@@ -482,6 +488,7 @@ impl Jvm {
                         file: file.to_owned(),
                         line: breakpoint.line,
                         condition: breakpoint.condition.clone(),
+                        log: breakpoint.log.clone(),
                     },
                 );
                 placed_lines.push(breakpoint.line);

@@ -25,6 +25,10 @@ pub struct Breakpoint {
     /// Stop only when this holds; empty for always.
     #[serde(default)]
     pub condition: String,
+    /// A logpoint's message: printed instead of stopping; empty for a
+    /// breakpoint that stops.
+    #[serde(default)]
+    pub log: String,
 }
 
 fn enabled() -> bool {
@@ -61,6 +65,7 @@ impl Breakpoints {
                 line,
                 enabled: true,
                 condition: String::new(),
+                log: String::new(),
             }),
         }
     }
@@ -71,11 +76,12 @@ impl Breakpoints {
         }
     }
 
-    pub fn edit(&mut self, file: &Path, line: usize, enabled: bool, condition: String) {
+    pub fn edit(&mut self, file: &Path, line: usize, enabled: bool, condition: String, log: String) {
         if let Some(index) = self.position(file, line) {
             let breakpoint = &mut self.list[index];
             breakpoint.enabled = enabled;
             breakpoint.condition = condition;
+            breakpoint.log = log;
         }
     }
 
@@ -91,6 +97,7 @@ impl Breakpoints {
             let line = LineBreakpoint {
                 line: breakpoint.line,
                 condition: Some(breakpoint.condition.trim().to_owned()).filter(|c| !c.is_empty()),
+                log: Some(breakpoint.log.trim().to_owned()).filter(|l| !l.is_empty()),
             };
             match by_file.iter_mut().find(|(known, _)| file_key(known) == file_key(&file)) {
                 Some((_, lines)) => lines.push(line),
@@ -123,7 +130,8 @@ pub(crate) fn requests(world: &mut World, mut cursor: Local<MessageCursor<Breakp
                 line,
                 enabled,
                 condition,
-            } => breakpoints.edit(&file, line, enabled, condition),
+                log,
+            } => breakpoints.edit(&file, line, enabled, condition, log),
         }
     }
 }
@@ -261,22 +269,25 @@ mod tests {
         let file = Path::new("/p/Main.kt");
         breakpoints.toggle(file, 4);
         breakpoints.toggle(file, 9);
-        breakpoints.edit(file, 9, true, "count > 3".into());
+        breakpoints.edit(file, 9, true, "count > 3".into(), String::new());
         assert_eq!(
             breakpoints.set(),
             [(
                 PathBuf::from("/p/Main.kt"),
                 vec![
-                    LineBreakpoint { line: 4, condition: None },
-                    LineBreakpoint { line: 9, condition: Some("count > 3".into()) },
+                    LineBreakpoint { line: 4, condition: None, log: None },
+                    LineBreakpoint { line: 9, condition: Some("count > 3".into()), log: None },
                 ]
             )]
         );
         breakpoints.toggle(file, 4);
-        breakpoints.edit(file, 9, false, String::new());
+        breakpoints.edit(file, 9, false, String::new(), String::new());
         // Disabled: not given to the debugger.
         assert!(breakpoints.set().is_empty());
-        breakpoints.edit(file, 9, true, String::new());
+        breakpoints.edit(file, 9, true, String::new(), "n = {n}".into());
+        // A logpoint: its message goes to the debugger with it.
+        let set = breakpoints.set();
+        assert_eq!(set[0].1[0], LineBreakpoint { line: 9, condition: None, log: Some("n = {n}".into()) });
         breakpoints.muted = true;
         assert!(breakpoints.set().is_empty());
     }

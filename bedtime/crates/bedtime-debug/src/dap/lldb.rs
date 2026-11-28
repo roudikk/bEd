@@ -661,6 +661,10 @@ impl Session {
                 if let Some(condition) = &breakpoint.condition {
                     value["condition"] = json!(condition);
                 }
+                // lldb-dap prints it, `{expression}`s filled in, and goes on.
+                if let Some(log) = &breakpoint.log {
+                    value["logMessage"] = json!(format!("{log}\n"));
+                }
                 value
             })
             .collect();
@@ -691,7 +695,7 @@ impl Session {
             Command::StepOut => self.go("stepOut", thread),
             Command::RunTo { file, line } => {
                 let mut lines = self.breakpoints.get(&file).cloned().unwrap_or_default();
-                lines.push(LineBreakpoint { line, condition: None });
+                lines.push(LineBreakpoint { line, condition: None, log: None });
                 self.set_file_breakpoints(&file, &lines)?;
                 self.run_to = Some(file);
                 self.go("continue", thread)
