@@ -151,6 +151,52 @@ impl Default for EditorDefaults {
     }
 }
 
+/// Change the focused file's line endings: CRLF to LF, or LF to CRLF.
+pub struct ConvertLineEndings;
+impl bedtime_workbench::Action for ConvertLineEndings {
+    const KEY: &'static str = "editor.convert_line_endings";
+    const LABEL: &'static str = "Convert Line Endings";
+}
+
+fn convert_line_endings(
+    world: &mut World,
+    invocation: bedtime_workbench::ActionInvocation,
+) -> bedtime_workbench::ActionResult {
+    let panel = invocation
+        .entity
+        .filter(|panel| world.get::<EditorPanel>(*panel).is_some())
+        .ok_or("No editor is focused")?;
+    let document = world
+        .get::<DocumentReference>(panel)
+        .map(DocumentReference::document)
+        .ok_or("No editor is focused")?;
+    let workbench = world.bedtime();
+    let handle = workbench
+        .cast_document::<TextBuffer>(document)
+        .map_err(|e| e.to_string())?;
+    let text = workbench.read_document(handle).map_err(|e| e.to_string())?.clone();
+    let revision = workbench
+        .inspect_document(document)
+        .map_err(|e| e.to_string())?
+        .revision;
+    let whole = text.to_string();
+    let converted = if super::status::uses_crlf(&text) {
+        whole.replace("\r\n", "\n")
+    } else {
+        whole.replace("\r\n", "\n").replace('\n', "\r\n")
+    };
+    world
+        .bedtime_mut()
+        .edit_document(
+            handle,
+            revision,
+            BufferEdit::new(0..text.len(), converted),
+            EditOptions::new("Convert Line Endings"),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Wrap long lines in the focused editor, or stop.
 pub struct ToggleWordWrap;
 impl bedtime_workbench::Action for ToggleWordWrap {
@@ -198,6 +244,12 @@ impl Plugin for CodePlugin {
                 .register_setting::<TrimTrailingWhitespace>()
                 .register_setting::<InsertFinalNewline>();
         }
+        app.add_action_handler::<ConvertLineEndings>(
+            bedtime_workbench::Handler::new(convert_line_endings).available_when(|world, panel| {
+                panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
+            }),
+        )
+        .add_menu_item::<ConvertLineEndings>(StandardMenu::Edit, "code");
         app.init_resource::<EditorDefaults>()
             .add_action_handler::<ToggleWordWrap>(
                 bedtime_workbench::Handler::new(toggle_word_wrap).available_when(|world, panel| {
@@ -303,6 +355,9 @@ impl Plugin for CodePlugin {
             .add_plugins(crate::history::install)
             .add_plugins(crate::everywhere::install)
             .add_plugins(crate::goto::install)
+            .add_plugins(crate::bookmarks::install)
+            .add_menu_item::<crate::bookmarks::ToggleBookmark>(Edit, "navigate")
+            .add_menu_item::<crate::bookmarks::ShowBookmarks>(Edit, "navigate")
             .add_menu_item::<crate::goto::GoToLine>(Edit, "navigate")
             .add_menu_item::<crate::goto::RecentFiles>(Edit, "navigate")
             .add_message::<crate::runnables::RunRequest>()
@@ -706,6 +761,12 @@ fn draw(
     }
     editor.view.syntax_palette = syntax::SyntaxPalette::from_theme(context.theme);
     let server = crate::lsp::server_of(world, panel).is_some();
+    editor.view.bookmarks = world
+        .bedtime()
+        .document_file(document)
+        .zip(world.get_resource::<crate::bookmarks::Bookmarks>())
+        .map(|(file, bookmarks)| bookmarks.lines(&file))
+        .unwrap_or_default();
     gutter_marks(world, &mut editor, document, info.revision, server);
     let file = world.bedtime().document_file(document);
     editor.view.debug = crate::debugging::line_state(world, file.as_deref());

@@ -31,6 +31,22 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
         editor.view.caret_count(),
     ));
     status.weak(language_label(editor.view.language));
+    let crlf = uses_crlf(text);
+    status
+        .weak(if crlf { "CRLF" } else { "LF" })
+        .tooltip(if crlf {
+            "Lines end in CRLF (Windows). Click to change them to LF"
+        } else {
+            "Lines end in LF. Click to change them to CRLF (Windows)"
+        })
+        .on_click(bedtime_workbench::ActionId::of::<super::panel::ConvertLineEndings>());
+    status.weak("UTF-8").tooltip("The file's encoding");
+}
+
+/// Whether the text's lines end in CRLF: its first line break says.
+pub(super) fn uses_crlf(text: &TextBuffer) -> bool {
+    let first = text.line_start(1.min(text.line_count() - 1));
+    first >= 2 && text.range_text(first - 2..first) == "\r\n"
 }
 
 /// "Ln 12, Col 4", with what's selected after it, or how many carets.

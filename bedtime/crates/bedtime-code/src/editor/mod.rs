@@ -191,6 +191,8 @@ pub struct EditorView {
     /// What a debugger shows (breakpoints, the line it's suspended at,
     /// values), set by the host.
     pub debug: crate::debugging::LineState,
+    /// Bookmarked lines (sorted), set by the host: a ribbon by each number.
+    pub bookmarks: Vec<usize>,
     /// Lines changed since the last commit, for the gutter.
     pub(crate) line_changes: changes::LineChanges,
     /// The caret's line and since when it's been there: its blame shows
@@ -2515,6 +2517,24 @@ impl EditorView {
                         mark_clicked = Some(index);
                         ui.memory_mut(|memory| memory.request_focus(id));
                     }
+                }
+                // A bookmark: a ribbon at the gutter's left edge.
+                if self.bookmarks.binary_search(&row).is_ok() {
+                    let top = y + 2.0;
+                    let bottom = y + metrics.height - 2.0;
+                    let left = gutter.left() + 1.0;
+                    let right = left + 6.0;
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            egui::pos2(left, top),
+                            egui::pos2(right, top),
+                            egui::pos2(right, bottom),
+                            egui::pos2((left + right) / 2.0, bottom - 3.0),
+                            egui::pos2(left, bottom),
+                        ],
+                        egui::Color32::from_rgb(0xE5, 0xA5, 0x4B),
+                        egui::Stroke::NONE,
+                    ));
                 }
                 // Breakpoints, over the numbers.
                 let number_middle = y + ui.fonts_mut(|fonts| fonts.row_height(&metrics.font)) / 2.0;

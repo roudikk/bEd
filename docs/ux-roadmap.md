@@ -64,7 +64,7 @@ These came from you during the work; they're done when ticked.
     stops, a settings editor, and `sout`/`main`/`fn`… defaults.
 22. [ ] **EditorConfig** support: indent, line ending, final newline,
     trailing whitespace from `.editorconfig`.
-23. [ ] **Line endings and encoding** switchers in the status bar (LF/CRLF,
+23. [x] **Line endings and encoding** switchers in the status bar (LF/CRLF,
     UTF-8…) and Convert.
 24. [ ] **Diff with clipboard / compare two files / compare with branch**.
 
@@ -74,7 +74,7 @@ These came from you during the work; they're done when ticked.
 26. [ ] **Recent Files** (Ctrl+E, done) with a preview of where you were, and
     **Recent Locations** (Ctrl+Shift+E): code snippets of recent places.
 27. [ ] **Ctrl+Tab switcher**: open tabs and tool windows, hold to cycle.
-28. [ ] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with
+28. [x] **Bookmarks**: F11 toggle, Ctrl+F11 mnemonic (0–9, A–Z) with
     Ctrl+number to jump, a Bookmarks list/picker (Zed 1.29, IntelliJ), gutter
     marks, kept per project.
 29. [x] **File Structure popup** (Ctrl+F12): the file's outline, type to
