@@ -618,6 +618,15 @@ fn draw_tree(
                         viewer: None,
                     });
                 }
+            } else if response.clicked()
+                && row.nests
+                && response
+                    .interact_pointer_pos()
+                    .is_some_and(|at| at.x < item.left() + tree::INDENT)
+            {
+                // A nesting file's arrow opens or closes its companions.
+                view.selected = Some(row.path.clone());
+                intents.push(Intent::Toggle(row.path.clone()));
             } else if response.clicked() {
                 view.selected = Some(row.path.clone());
                 view.typed.clear();
@@ -744,7 +753,7 @@ fn tree_row<'a>(context: &UiContext<'_>, row: &'a Row, view: &ExplorerView) -> t
         label: Some(&row.name),
         depth: row.depth,
         icon: Some(icon),
-        expanded: (row.kind == EntryKind::Directory).then_some(row.expanded),
+        expanded: (row.kind == EntryKind::Directory || row.nests).then_some(row.expanded),
         selected: view.selected.as_ref() == Some(&row.path),
         ink: color(ink),
         icon_ink,
@@ -1722,7 +1731,7 @@ fn keyboard(ui: &mut egui::Ui, view: &mut ExplorerView, height: f32, intents: &m
         None
     };
     let row = &rows[at];
-    let directory = row.kind == EntryKind::Directory;
+    let directory = row.kind == EntryKind::Directory || row.nests;
     let target = if moved.is_some() {
         moved
     } else if pressed(ui, egui::Key::ArrowRight) {
@@ -1965,6 +1974,7 @@ mod tests {
             loading: false,
             error: None,
             role: FolderRole::Plain,
+            nests: false,
         }
     }
 

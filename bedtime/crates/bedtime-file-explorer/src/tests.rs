@@ -471,3 +471,22 @@ fn folders_holding_only_a_folder_show_as_one_row() {
     let row = view.rows().iter().find(|row| row.name == "com.example.app").unwrap();
     assert_eq!(row.path, package);
 }
+
+#[test]
+fn companion_files_nest_under_their_source() {
+    let names = [
+        "Cargo.toml", "Cargo.lock", "index.ts", "index.d.ts", "app.js", "app.js.map", "app.min.js",
+        "build.gradle.kts", "gradlew", "gradle.properties", "README.md",
+    ];
+    let under = |name| crate::nest_under(name, &names);
+    assert_eq!(under("Cargo.lock"), Some("Cargo.toml"));
+    assert_eq!(under("index.d.ts"), Some("index.ts"));
+    assert_eq!(under("app.js.map"), Some("app.js"));
+    assert_eq!(under("app.min.js"), Some("app.js"));
+    assert_eq!(under("gradlew"), Some("build.gradle.kts"));
+    assert_eq!(under("gradle.properties"), Some("build.gradle.kts"));
+    assert_eq!(under("README.md"), None);
+    assert_eq!(under("Cargo.toml"), None);
+    // Without its source beside it, a file stays where it is.
+    assert_eq!(crate::nest_under("Cargo.lock", &["Cargo.lock"]), None);
+}

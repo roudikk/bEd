@@ -68,7 +68,8 @@ impl Plugin for FileExplorerPlugin {
             use bedtime_workbench::settings::SettingsAppExt;
             app.register_setting::<ShowHiddenFiles>()
                 .register_setting::<ShowIgnoredFiles>()
-                .register_setting::<AlwaysSelectOpened>();
+                .register_setting::<AlwaysSelectOpened>()
+                .register_setting::<NestFiles>();
         }
         bedtime_workbench::PanelsAppExt::add_panel::<FileExplorer>(app);
         workbench::install_actions(app);
@@ -96,6 +97,14 @@ bedtime_workbench::settings! {
             label: "Show ignored files",
             apply: |world, shown| world.resource_mut::<FileExplorerDefaults>().show_ignored = *shown,
         }
+        /// Companion files under their source, as IntelliJ and VS Code nest them.
+        pub NestFiles: bool {
+            default: true,
+            key: "files.nest",
+            label: "File nesting",
+            description: "Companion files under the file they go with: Cargo.lock under Cargo.toml, .d.ts and .map files under their source, Gradle's files under build.gradle.kts",
+            apply: |world, on| world.resource_mut::<FileExplorerDefaults>().nest = *on,
+        }
         /// IntelliJ's Always Select Opened File.
         pub AlwaysSelectOpened: bool {
             default: false,
@@ -117,6 +126,8 @@ pub struct FileExplorerDefaults {
     pub show_ignored: bool,
     /// Select the focused editor's file in the trees as it changes.
     pub always_select_opened: bool,
+    /// Companion files nested under their source (`nest_under`).
+    pub nest: bool,
 }
 
 impl Default for FileExplorerDefaults {
@@ -125,6 +136,7 @@ impl Default for FileExplorerDefaults {
             show_hidden: false,
             show_ignored: true,
             always_select_opened: false,
+            nest: true,
         }
     }
 }
@@ -201,6 +213,7 @@ impl FileExplorer {
         TreeFilter {
             hidden: self.show_hidden.unwrap_or(defaults.show_hidden),
             ignored: self.show_ignored.unwrap_or(defaults.show_ignored),
+            nest: defaults.nest,
         }
     }
 
@@ -254,13 +267,50 @@ impl ViewMode {
 pub struct TreeFilter {
     pub hidden: bool,
     pub ignored: bool,
+    /// Companion files under their source file (`nest_under`).
+    pub nest: bool,
 }
 
 impl TreeFilter {
     pub const ALL: Self = Self {
         hidden: true,
         ignored: true,
+        nest: false,
     };
+}
+
+/// The file `name` nests under, of those beside it (`siblings`): a lock file
+/// under its manifest, generated files under their source, Gradle's files
+/// under the build script, as VS Code's file nesting patterns have them.
+pub fn nest_under<'a>(name: &str, siblings: &[&'a str]) -> Option<&'a str> {
+    let has = |wanted: &str| siblings.iter().copied().find(|s| *s == wanted && *s != name);
+    let manifest = match name {
+        "Cargo.lock" | "rust-toolchain.toml" | "rustfmt.toml" | ".rustfmt.toml" | "clippy.toml" => {
+            Some("Cargo.toml")
+        }
+        "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml" | "bun.lockb" | ".npmrc" => Some("package.json"),
+        "gradle.properties" | "gradlew" | "gradlew.bat" | "local.properties" | "gradle.lockfile"
+        | "settings.gradle.kts" | "settings.gradle" => {
+            return has("build.gradle.kts").or_else(|| has("build.gradle"));
+        }
+        _ => None,
+    };
+    if let Some(manifest) = manifest {
+        return has(manifest);
+    }
+    // Generated beside their source: `x.js.map`, `x.d.ts`, `x.min.js`.
+    if let Some(source) = name.strip_suffix(".map") {
+        return has(source);
+    }
+    if let Some(stem) = name.strip_suffix(".d.ts") {
+        return has(&format!("{stem}.ts")).or_else(|| has(&format!("{stem}.js")));
+    }
+    for (generated, source) in [(".min.js", ".js"), (".min.css", ".css")] {
+        if let Some(stem) = name.strip_suffix(generated) {
+            return has(&format!("{stem}{source}"));
+        }
+    }
+    None
 }
 
 /// What's drawn: the tree's rows, the columns, the selection (shared by
@@ -346,6 +396,9 @@ pub struct Row {
     /// What a folder is to its build (a module, a source root, a package);
     /// `Plain` for files.
     pub role: FolderRole,
+    /// A file with companion files nested under it: it opens and closes as
+    /// a folder does (`expanded`).
+    pub nests: bool,
 }
 
 /// What a folder is to the build it's in, as IntelliJ tells them apart: by
@@ -819,6 +872,7 @@ pub fn rows(root: &Path, tree: &FileExplorer, folders: &Folders, filter: TreeFil
         tree,
         folders,
         filter,
+        &[],
     );
     rows
 }
@@ -900,6 +954,7 @@ fn push(
     tree: &FileExplorer,
     folders: &Folders,
     filter: TreeFilter,
+    nested: &[&Entry],
 ) {
     // A folder holding only a folder shows as one row with it, down the
     // chain: the row is the last folder's. Its role is the first's
@@ -926,10 +981,11 @@ fn push(
         }
     }
     let path = path.as_path();
-    let open = kind == EntryKind::Directory
-        && path
-            .strip_prefix(root)
-            .is_ok_and(|relative| tree.is_expanded(relative));
+    let opened = path
+        .strip_prefix(root)
+        .is_ok_and(|relative| tree.is_expanded(relative));
+    let open = kind == EntryKind::Directory && opened;
+    let nest_open = !nested.is_empty() && opened;
     let entries = open.then(|| folders.entries(path)).flatten();
     rows.push(Row {
         path: path.to_owned(),
@@ -938,7 +994,7 @@ fn push(
         kind,
         hidden,
         ignored,
-        expanded: open,
+        expanded: open || nest_open,
         loading: open && entries.is_none() && folders.error(path).is_none(),
         error: open
             .then(|| folders.error(path).map(str::to_owned))
@@ -947,13 +1003,55 @@ fn push(
             FolderRole::Plain if depth > 0 => folder_role(folders, path, kind),
             role => role,
         },
+        nests: !nested.is_empty(),
     });
-    for entry in entries.into_iter().flatten() {
-        let hidden = hidden || entry.hidden;
-        let ignored = ignored || entry.ignored;
-        if hidden && !filter.hidden || ignored && !filter.ignored {
+    // A file's companions, under it while it's open.
+    if nest_open {
+        for entry in nested {
+            push(
+                rows,
+                root,
+                &entry.path,
+                entry.name.clone(),
+                depth + 1,
+                entry.kind,
+                (hidden || entry.hidden, ignored || entry.ignored),
+                tree,
+                folders,
+                filter,
+                &[],
+            );
+        }
+    }
+    let shown: Vec<&Entry> = entries
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            let hidden = hidden || entry.hidden;
+            let ignored = ignored || entry.ignored;
+            !(hidden && !filter.hidden || ignored && !filter.ignored)
+        })
+        .collect();
+    // Which files go under which (only files nest, under files).
+    let names: Vec<&str> = shown
+        .iter()
+        .filter(|entry| entry.kind != EntryKind::Directory)
+        .map(|entry| entry.name.as_str())
+        .collect();
+    let parent_of = |entry: &Entry| {
+        (filter.nest && entry.kind != EntryKind::Directory)
+            .then(|| nest_under(&entry.name, &names))
+            .flatten()
+    };
+    for entry in &shown {
+        if parent_of(entry).is_some() {
             continue;
         }
+        let companions: Vec<&Entry> = shown
+            .iter()
+            .copied()
+            .filter(|other| parent_of(other) == Some(entry.name.as_str()))
+            .collect();
         push(
             rows,
             root,
@@ -961,10 +1059,11 @@ fn push(
             entry.name.clone(),
             depth + 1,
             entry.kind,
-            (hidden, ignored),
+            (hidden || entry.hidden, ignored || entry.ignored),
             tree,
             folders,
             filter,
+            &companions,
         );
     }
 }
@@ -1025,6 +1124,7 @@ pub fn columns(
                     loading: false,
                     error: None,
                     role: folder_role(folders, &entry.path, entry.kind),
+                    nests: false,
                 })
             })
             .collect();
