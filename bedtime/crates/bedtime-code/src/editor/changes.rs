@@ -242,6 +242,35 @@ impl LineChanges {
     }
 }
 
+impl LineBlame {
+    /// The annotation column's text: "2026-11-28 Ada", "Uncommitted".
+    pub fn annotation(&self) -> String {
+        match self {
+            LineBlame::Uncommitted => "Uncommitted".into(),
+            LineBlame::Committed(commit) => {
+                let day = date(commit.time);
+                let day = day.split(' ').next().unwrap_or_default();
+                let who = if commit.yours { "You" } else { &commit.author };
+                format!("{day} {who}")
+            }
+        }
+    }
+
+    pub fn hash(&self) -> Option<&str> {
+        match self {
+            LineBlame::Committed(commit) => Some(&commit.hash),
+            LineBlame::Uncommitted => None,
+        }
+    }
+}
+
+impl LineChanges {
+    /// Whether the blame for the baseline shown has come.
+    pub fn has_blame(&self) -> bool {
+        self.blame.as_ref().zip(self.baseline.as_ref()).is_some_and(|(blame, baseline)| blame.baseline == baseline.id)
+    }
+}
+
 /// "just now", "5 minutes ago", "3 days ago", "2 years ago".
 fn ago(now: i64, time: i64) -> String {
     let seconds = (now - time).max(0);

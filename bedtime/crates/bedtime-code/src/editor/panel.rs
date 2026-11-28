@@ -179,6 +179,26 @@ impl Default for EditorDefaults {
     }
 }
 
+/// Each line's commit in the focused editor's gutter, or not (IntelliJ's
+/// Annotate with Git Blame).
+pub struct ToggleAnnotate;
+impl bedtime_workbench::Action for ToggleAnnotate {
+    const KEY: &'static str = "editor.annotate";
+    const LABEL: &'static str = "Annotate with Git Blame";
+}
+
+fn toggle_annotate(
+    world: &mut World,
+    invocation: bedtime_workbench::ActionInvocation,
+) -> bedtime_workbench::ActionResult {
+    let panel = invocation.entity.ok_or("No editor is focused")?;
+    let mut editor = world
+        .get_mut::<EditorPanel>(panel)
+        .ok_or("No editor is focused")?;
+    editor.annotate = !editor.annotate;
+    Ok(())
+}
+
 /// Lock the focused editor against edits, or unlock it (IntelliJ's lock
 /// in the status bar).
 pub struct ToggleReadOnly;
@@ -295,6 +315,12 @@ impl Plugin for CodePlugin {
                 .register_setting::<TrimTrailingWhitespace>()
                 .register_setting::<InsertFinalNewline>();
         }
+        app.add_action_handler::<ToggleAnnotate>(
+            bedtime_workbench::Handler::new(toggle_annotate).available_when(|world, panel| {
+                panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
+            }),
+        )
+        .add_menu_item::<ToggleAnnotate>(StandardMenu::View, "editor");
         app.add_action_handler::<ToggleReadOnly>(
             bedtime_workbench::Handler::new(toggle_read_only).available_when(|world, panel| {
                 panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
@@ -456,6 +482,9 @@ pub struct EditorPanel {
     /// written.
     #[reflect(default)]
     pub locked: bool,
+    /// Each line's commit shown in the gutter (Annotate with Git Blame).
+    #[reflect(default)]
+    pub annotate: bool,
     #[reflect(ignore)]
     pub view: EditorView,
     #[reflect(ignore)]
@@ -839,7 +868,8 @@ fn draw(
     editor.view.settings.rainbow_brackets = defaults.rainbow_brackets;
     editor.view.settings.show_whitespace = defaults.show_whitespace;
     editor.view.settings.sticky_scroll = defaults.sticky_scroll;
-    let file = (defaults.change_marks || defaults.inline_blame)
+    editor.view.settings.annotate = editor.annotate;
+    let file = (defaults.change_marks || defaults.inline_blame || editor.annotate)
         .then(|| world.bedtime().document_file(document))
         .flatten();
     let (baseline, blame) = match (&file, world.get_resource::<LineBaselines>()) {
@@ -852,8 +882,7 @@ fn draw(
     editor.view.line_changes.set_baseline(baseline);
     editor.view.line_changes.set_blame(blame);
     // The focused editor's blame is read (once per commit).
-    if defaults.inline_blame
-        && editor.view.has_keyboard()
+    if (defaults.inline_blame && editor.view.has_keyboard() || editor.annotate)
         && let Some(file) = file
     {
         world.resource_mut::<LineBaselines>().wanted_blame.insert(file);

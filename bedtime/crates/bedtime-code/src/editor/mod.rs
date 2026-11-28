@@ -139,6 +139,9 @@ pub struct EditorSettings {
     pub show_whitespace: bool,
     /// The declarations the top of the view is inside, pinned there.
     pub sticky_scroll: bool,
+    /// Each line's commit (day, author) in the gutter: Annotate with Git
+    /// Blame.
+    pub annotate: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -157,6 +160,7 @@ impl Default for EditorSettings {
             rainbow_brackets: false,
             show_whitespace: false,
             sticky_scroll: true,
+            annotate: false,
         }
     }
 }
@@ -928,7 +932,15 @@ impl EditorView {
         } else {
             0.0
         };
+        // Annotate with Git Blame: each line's day and author, left of the
+        // numbers.
+        let annotation_width = if self.settings.annotate && self.line_changes.has_blame() && !self.diff_active() {
+            metrics.cell * 22.0
+        } else {
+            0.0
+        };
         let gutter_width = gutter_width
+            + annotation_width
             + marks_width
             + change_lane
             + if fold_gutter {
@@ -2690,6 +2702,35 @@ impl EditorView {
                     if response.on_hover_text(&mark.tooltip).clicked() {
                         mark_clicked = Some(index);
                         ui.memory_mut(|memory| memory.request_focus(id));
+                    }
+                }
+                if annotation_width > 0.0
+                    && let Some(blame) = self.line_changes.blame(row, snapshot.revision)
+                {
+                    let text = blame.annotation();
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(gutter.left() + 8.0, y),
+                        egui::vec2(annotation_width - 12.0, metrics.height),
+                    );
+                    let ink = if blame.hash().is_some() {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        self.syntax_palette.modified_lines
+                    };
+                    painter.with_clip_rect(rect.intersect(painter.clip_rect())).text(
+                        rect.left_top(),
+                        egui::Align2::LEFT_TOP,
+                        &text,
+                        metrics.font.clone(),
+                        ink,
+                    );
+                    let response = ui
+                        .interact(rect, id.with(("annotation", row)), egui::Sense::click())
+                        .on_hover_text(format!("{}\n\nClick to copy the commit's hash", blame.detail()));
+                    if response.clicked()
+                        && let Some(hash) = blame.hash()
+                    {
+                        ui.ctx().copy_text(hash.to_owned());
                     }
                 }
                 // A bookmark: a ribbon at the gutter's left edge.
