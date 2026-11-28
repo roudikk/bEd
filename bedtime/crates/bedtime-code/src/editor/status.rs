@@ -30,6 +30,16 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
         editor.view.selection(),
         editor.view.caret_count(),
     ));
+    if editor.view.settings.read_only {
+        status
+            .warning("Read-only")
+            .tooltip(if editor.locked {
+                "Locked against edits. Click to unlock"
+            } else {
+                "The file can't be written"
+            })
+            .on_click(bedtime_workbench::ActionId::of::<super::panel::ToggleReadOnly>());
+    }
     status.weak(language_label(editor.view.language));
     let crlf = uses_crlf(text);
     status
