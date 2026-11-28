@@ -360,34 +360,80 @@ pub fn layer_tabs(
 
 /// Every section with a row shown for `layer`, in order.
 pub fn sections(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, layer: StoreId) {
+    sections_matching(ui, world, context, layer, "", None);
+}
+
+/// Whether a setting called `label` (described by `description`, saved as
+/// `key`) is what `query` looks for: each of its words somewhere in them.
+pub fn matches(query: &str, label: &str, description: Option<&str>, key: &str) -> bool {
+    let haystack = format!("{label} {} {key}", description.unwrap_or_default()).to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| haystack.contains(&word.to_lowercase()))
+}
+
+/// The sections with a row shown for `layer` and matching `query`, in
+/// order: each a heading and its rows. `jump` scrolls its section's heading
+/// to the top. Returns each section drawn and its heading's top on screen.
+pub fn sections_matching(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    context: &UiContext<'_>,
+    layer: StoreId,
+    query: &str,
+    jump: Option<&str>,
+) -> Vec<(&'static str, f32)> {
     let Some(registry) = world.get_resource::<SettingsUi>() else {
-        return;
+        return Vec::new();
     };
     let sections = registry.sections();
     // Leaves room for the value box beside each slider.
     ui.spacing_mut().slider_width = CONTROL_WIDTH - 76.0;
+    let mut drawn = Vec::new();
     for (section, rows) in sections {
-        let shown: Vec<_> = rows.iter().filter(|row| row.shown(world, layer)).collect();
+        let shown: Vec<_> = rows
+            .iter()
+            .filter(|row| row.shown(world, layer))
+            .filter(|row| {
+                query.trim().is_empty()
+                    || matches(query, &row.label, row.description, &row.key)
+                    || matches(query, section, None, "")
+            })
+            .collect();
         if shown.is_empty() {
             continue;
         }
-        heading(ui, section);
+        let top = heading(ui, section);
+        if jump == Some(section) {
+            ui.scroll_to_rect(top, Some(egui::Align::Min));
+        }
+        drawn.push((section, top.top()));
         for row in shown {
             row.draw(ui, world, context, layer);
         }
     }
+    drawn
 }
 
-/// A section's heading.
-pub fn heading(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(14.0);
-    ui.heading(title);
-    ui.add_space(2.0);
+/// A section's heading, large as Zed's; returns where it is.
+pub fn heading(ui: &mut egui::Ui, title: &str) -> egui::Rect {
+    ui.add_space(22.0);
+    let size = ui.style().text_styles[&egui::TextStyle::Heading].size * 1.15;
+    let response = ui.label(egui::RichText::new(title).size(size).strong());
+    ui.add_space(6.0);
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().hline(
+        rect.x_range(),
+        rect.top(),
+        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+    );
+    response.rect
 }
 
-/// One row: a label (then `marker`, such as an override warning), a control
-/// and then `state`, each in its own column at a fixed height so rows line up
-/// across sections.
+/// One row, as Zed's settings lay them: the name (then `marker`, such as an
+/// override warning) with its description under it at the left, and at the
+/// right edge the control, `state` (a reset button) just before it; a line
+/// under the row.
 pub fn columns<R>(
     ui: &mut egui::Ui,
     label: &str,
@@ -396,35 +442,66 @@ pub fn columns<R>(
     control: impl FnOnce(&mut egui::Ui) -> R,
     state: impl FnOnce(&mut egui::Ui),
 ) -> R {
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let width = ui.available_width();
     let row_height = ui.spacing().interact_size.y;
-    let row = egui::vec2(ui.available_width(), row_height);
-    ui.allocate_ui_with_layout(row, layout, |ui| {
-        ui.set_min_height(row_height);
-        ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, row_height), layout, |ui| {
-            ui.set_min_size(egui::vec2(LABEL_WIDTH, row_height));
-            ui.spacing_mut().item_spacing.x = 6.0;
-            // Leave room for the marker after a long label.
-            ui.scope(|ui| {
-                ui.set_max_width(LABEL_WIDTH - 28.0);
-                let label = ui.add(egui::Label::new(label).truncate());
-                if let Some(description) = description {
-                    label.on_hover_text(description);
+    // How wide the control was last time, to put it against the right edge.
+    let id = ui.id().with(("setting-control", label));
+    let control_width = ui
+        .data(|data| data.get_temp::<f32>(id))
+        .unwrap_or(CONTROL_WIDTH);
+    let reserve = control_width.max(48.0) + 40.0;
+    let text_width = (width - reserve - 24.0).max(LABEL_WIDTH * 0.8);
+    ui.add_space(10.0);
+    let inner = ui
+        .horizontal(|ui| {
+            ui.set_min_height(row_height);
+            ui.allocate_ui_with_layout(
+                egui::vec2(text_width, row_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(text_width);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add(egui::Label::new(egui::RichText::new(label).strong()).truncate());
+                        marker(ui);
+                    });
+                    if let Some(description) = description {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(description)
+                                    .weak()
+                                    .size(ui.style().text_styles[&egui::TextStyle::Body].size * 0.88),
+                            )
+                                .wrap(),
+                        );
+                    }
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let placed = ui.allocate_ui_with_layout(
+                    egui::vec2(control_width, row_height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    control,
+                );
+                let used = placed.response.rect.width().max(1.0);
+                if (used - control_width).abs() > 0.5 {
+                    ui.data_mut(|data| data.insert_temp(id, used));
+                    ui.ctx().request_repaint();
                 }
-            });
-            marker(ui);
-        });
-        let inner = ui
-            .allocate_ui_with_layout(egui::vec2(CONTROL_WIDTH, row_height), layout, |ui| {
-                ui.set_min_size(egui::vec2(CONTROL_WIDTH, row_height));
-                control(ui)
+                state(ui);
+                placed.inner
             })
-            .inner;
-        // As wide as it needs: past the panel's edge it scrolls sideways.
-        state(ui);
-        inner
-    })
-    .inner
+            .inner
+        })
+        .inner;
+    ui.add_space(10.0);
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().hline(
+        rect.x_range(),
+        rect.top(),
+        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6)),
+    );
+    inner
 }
 
 /// Setting `S`'s row for `layer`, showing the layer's own value (what it is

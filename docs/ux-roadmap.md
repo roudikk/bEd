@@ -40,7 +40,7 @@ These came from you during the work; they're done when ticked.
 - [x] **Optimize Imports** (Ctrl+Alt+O): unused imports go, the rest
   sorted as IntelliJ does, never folded into `*` (Kotlin, Java; others by
   their server).
-- [ ] **Settings redesigned** as Zed's: a sidebar of sections with search,
+- [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
 
 ## Editor
