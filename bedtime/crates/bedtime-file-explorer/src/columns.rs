@@ -270,7 +270,7 @@ fn interact(
             .filter(|(path, _)| path == &row.path)
             .map(|(_, viewers)| viewers.clone())
             .unwrap_or_default();
-        menu(ui, row, &viewers, &mut view.naming, intents);
+        menu(ui, row, shown.root, &viewers, &mut view.naming, intents);
         filter_menu(ui, shown.filter, shown.mode, intents);
     });
 }

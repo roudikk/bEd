@@ -96,7 +96,7 @@ default; `[x]` is done.
     copy with Ctrl held.
 44. [ ] **New from template**: Kotlin class/interface/object, Rust module,
     Markdown, with the package filled in.
-45. [ ] **Copy Path/Reference** submenu: absolute, relative, file name,
+45. [x] **Copy Path/Reference** submenu: absolute, relative, file name,
     `path:line`.
 46. [ ] **Compact middle packages** exists: add **Flatten packages** and
     **Show members** (classes' structure in the tree) options.

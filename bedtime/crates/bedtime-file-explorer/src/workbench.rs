@@ -640,7 +640,7 @@ fn draw_tree(
                     .filter(|(path, _)| path == &row.path)
                     .map(|(_, viewers)| viewers.clone())
                     .unwrap_or_default();
-                menu(ui, row, &viewers, &mut view.naming, intents);
+                menu(ui, row, root, &viewers, &mut view.naming, intents);
                 filter_menu(ui, filter, mode, intents);
             });
         }
@@ -938,6 +938,7 @@ pub fn file_kind(path: &Path) -> String {
 pub(crate) fn menu(
     ui: &mut egui::Ui,
     row: &Row,
+    workspace: &Path,
     viewers: &[(ViewerId, &'static str)],
     naming: &mut Option<Naming>,
     intents: &mut Vec<Intent>,
@@ -1013,12 +1014,41 @@ pub(crate) fn menu(
         intents.push(Intent::Paste(folder));
     }
     ui.separator();
-    if ui.button("Copy Path").clicked() {
-        ui.ctx().copy_text(row.path.display().to_string());
-    }
+    ui.menu_button("Copy Path/Reference", |ui| {
+        for (label, value) in path_references(&row.path, workspace) {
+            let response = ui
+                .button(label)
+                .on_hover_text(&value);
+            if response.clicked() {
+                ui.ctx().copy_text(value);
+                ui.close();
+            }
+        }
+    });
     if ui.button("Refresh").clicked() {
         intents.push(Intent::Refresh);
     }
+}
+
+/// What Copy Path/Reference offers for `path`: its absolute path, its path
+/// from the workspace's folder, and its name (and stem), as IntelliJ's.
+pub(crate) fn path_references(path: &Path, workspace: &Path) -> Vec<(&'static str, String)> {
+    let mut references = vec![("Absolute Path", path.display().to_string())];
+    if let Ok(relative) = path.strip_prefix(workspace)
+        && !relative.as_os_str().is_empty()
+    {
+        references.push((
+            "Path From Workspace Folder",
+            relative.to_string_lossy().replace('\\', "/"),
+        ));
+    }
+    if let Some(name) = path.file_name() {
+        references.push(("File Name", name.to_string_lossy().into_owned()));
+    }
+    if let (Some(stem), Some(_)) = (path.file_stem(), path.extension()) {
+        references.push(("File Name Without Extension", stem.to_string_lossy().into_owned()));
+    }
+    references
 }
 
 /// The menu of the empty space: the root folder.

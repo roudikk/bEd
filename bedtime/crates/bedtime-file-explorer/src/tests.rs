@@ -1,4 +1,14 @@
 use super::*;
+
+#[test]
+fn copy_path_offers_absolute_relative_and_names() {
+    let workspace = Path::new("/work/app");
+    let references = crate::workbench::path_references(Path::new("/work/app/src/Main.kt"), workspace);
+    let values: Vec<&str> = references.iter().map(|(_, value)| value.as_str()).collect();
+    assert_eq!(values[1..], ["src/Main.kt", "Main.kt", "Main"]);
+    let folder = crate::workbench::path_references(Path::new("/work/app/src"), workspace);
+    assert_eq!(folder.len(), 3, "a folder has no stem of its own");
+}
 use crate::workbench::{Intent, apply};
 use bedtime_document::TextBuffer;
 use bedtime_workbench::BedtimeWorldExt as _;
