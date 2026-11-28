@@ -1498,24 +1498,45 @@ fn draw(
                 hovered || close_hover,
                 hover_seconds,
             );
-            // Each tab a rounded chip inset in the bar: the open one filled
-            // (and, in the focused area, underlined in the accent), the one
-            // under the pointer tinted.
-            let chip = Rect::from_corners(
-                Vec2::new(position.min.x + 2.0, bar.min.y + 4.0),
-                Vec2::new(position.max.x - 1.0, bar.max.y - 4.0),
+            // Flat tabs, as IntelliJ's new UI and Android Studio draw them:
+            // each fills its whole slot of the bar (top to the bar's rule,
+            // edge to edge), the open one tinted and underlined across its
+            // full width (the accent in the focused area, quieter elsewhere),
+            // the one under the pointer lightly tinted. Only a tab against
+            // the area's rounded corner takes that corner.
+            let slot = Rect::from_corners(
+                Vec2::new(position.min.x, bar.min.y),
+                Vec2::new(position.max.x + 1.0, bar.max.y),
             );
-            let fill = if selected { 0.10 } else { 0.0 } + 0.06 * hover;
+            let corner = if slot.min.x <= s.min.x + 0.5 {
+                egui::CornerRadius {
+                    nw: settings.rounding.min(255.0) as u8,
+                    ..Default::default()
+                }
+            } else {
+                egui::CornerRadius::ZERO
+            };
+            let fill = if selected { 0.07 } else { 0.0 } + 0.045 * hover;
             if fill > 0.0 {
                 let mut tint = p.text;
                 tint[3] = fill;
-                tabs_painter.rect_filled(er(chip), 6.0, crate::theme::color(tint));
+                tabs_painter.rect_filled(er(slot), corner, crate::theme::color(tint));
             }
-            if selected && focused == Some(group.entity) {
-                let y = bar.max.y - 1.5;
-                tabs_painter.line_segment(
-                    [egui::pos2(chip.min.x + 8.0, y), egui::pos2(chip.max.x - 8.0, y)],
-                    egui::Stroke::new(2.0, crate::theme::color(p.accent)),
+            if selected {
+                let line = if focused == Some(group.entity) {
+                    p.accent
+                } else {
+                    let mut line = p.muted;
+                    line[3] *= 0.55;
+                    line
+                };
+                tabs_painter.rect_filled(
+                    er(Rect::from_corners(
+                        Vec2::new(slot.min.x, bar.max.y - 2.0),
+                        Vec2::new(slot.max.x, bar.max.y),
+                    )),
+                    0.0,
+                    crate::theme::color(line),
                 );
             }
             let emphasis = frame.animate_bool_with_duration(

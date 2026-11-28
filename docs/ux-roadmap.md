@@ -69,6 +69,9 @@ These came from you during the work; they're done when ticked.
   covered the sections, and long shortcut lists pushed rows' names aside.
 - [x] **Area tabs redesigned**: roomier tabs, a clear hover, and an active tab
   that stands out (not just whiter text).
+- [x] **Tab headers flat and aligned**: the rounded chips sat at uneven
+  offsets with an underline narrower than the chip; tabs fill their slot edge
+  to edge, square, with a full-width underline (IntelliJ's new UI).
 - [x] **Status bar redesigned**: sections set apart, items vertically centred,
   the left and right groups tidy.
 - [x] **Rerun the last run with Ctrl+T** (rebindable in the keymap): the
