@@ -76,6 +76,13 @@ bedtime_workbench::settings! {
             description: "Mark lines changed since the last commit in the gutter",
             apply: |world, on| world.resource_mut::<EditorDefaults>().change_marks = *on,
         }
+        pub InlineBlame: bool {
+            default: true,
+            key: "editor.inline_blame",
+            label: "Inline blame",
+            description: "Who last changed the caret's line, faint after its text",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().inline_blame = *on,
+        }
         pub AutoCloseBrackets: bool {
             default: true,
             key: "editor.auto_close_brackets",
@@ -103,6 +110,8 @@ pub struct EditorDefaults {
     pub breadcrumbs: bool,
     /// Lines changed since the last commit, marked in the gutter.
     pub change_marks: bool,
+    /// Who last changed the caret's line, after its text.
+    pub inline_blame: bool,
 }
 
 impl Default for EditorDefaults {
@@ -117,6 +126,7 @@ impl Default for EditorDefaults {
             insert_final_newline: false,
             breadcrumbs: true,
             change_marks: true,
+            inline_blame: true,
         }
     }
 }
@@ -160,6 +170,7 @@ impl Plugin for CodePlugin {
                 .register_setting::<AutoCloseBrackets>()
                 .register_setting::<Breadcrumbs>()
                 .register_setting::<ChangeMarks>()
+                .register_setting::<InlineBlame>()
                 .register_setting::<HighlightOccurrences>()
                 .register_setting::<FormatOnSave>()
                 .register_setting::<TrimTrailingWhitespace>()
@@ -537,14 +548,26 @@ fn draw(
     editor.view.settings.auto_close = defaults.auto_close;
     editor.view.settings.highlight_occurrences = defaults.highlight_occurrences;
     editor.view.settings.change_marks = defaults.change_marks;
-    let baseline = defaults
-        .change_marks
-        .then(|| {
-            let file = world.bedtime().document_file(document)?;
-            world.get_resource::<LineBaselines>()?.files.get(&file).cloned()
-        })
+    editor.view.settings.inline_blame = defaults.inline_blame;
+    let file = (defaults.change_marks || defaults.inline_blame)
+        .then(|| world.bedtime().document_file(document))
         .flatten();
+    let (baseline, blame) = match (&file, world.get_resource::<LineBaselines>()) {
+        (Some(file), Some(baselines)) => (
+            baselines.files.get(file).cloned(),
+            baselines.blames.get(file).cloned(),
+        ),
+        _ => (None, None),
+    };
     editor.view.line_changes.set_baseline(baseline);
+    editor.view.line_changes.set_blame(blame);
+    // The focused editor's blame is read (once per commit).
+    if defaults.inline_blame
+        && editor.view.has_keyboard()
+        && let Some(file) = file
+    {
+        world.resource_mut::<LineBaselines>().wanted_blame.insert(file);
+    }
     editor.view.language = crate::syntax::document_language(world, document, &info.title);
     editor.view.has_syntax = editor.view.language.is_some();
     match world.get::<crate::syntax::DocumentSyntax>(document.entity()) {

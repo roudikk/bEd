@@ -20,6 +20,11 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 #[derive(Resource, Default)]
 pub struct LineBaselines {
     pub files: HashMap<PathBuf, Baseline>,
+    /// Who changed each committed line, for the files asked for.
+    pub blames: HashMap<PathBuf, Arc<FileBlame>>,
+    /// Files whose blame an editor wants (its inline blame): asked for each
+    /// frame, taken by the host.
+    pub wanted_blame: std::collections::BTreeSet<PathBuf>,
 }
 
 /// A file's committed text. `id` changes whenever the text may have (a new
@@ -47,6 +52,7 @@ pub(crate) struct LineChanges {
     /// The change whose committed text is shown, by a click on its mark:
     /// its first line and the revision it was found at.
     pub open: Option<(usize, u64)>,
+    blame: Option<Arc<FileBlame>>,
 }
 
 impl LineChanges {
@@ -145,6 +151,185 @@ impl LineChanges {
         let start = old.line_start(range.old.start.min(old.line_count()));
         let end = old.line_start(range.old.end.min(old.line_count()));
         old.range_text(start..end)
+    }
+}
+
+/// Who last changed each committed line of a file, by `git blame` of the
+/// commit its baseline is from.
+#[derive(Clone, Debug, Default)]
+pub struct FileBlame {
+    /// The baseline (`Baseline::id`) whose lines these are.
+    pub baseline: u64,
+    /// Each committed line's commit: an index into `commits`.
+    pub lines: Vec<u32>,
+    pub commits: Vec<BlameCommit>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlameCommit {
+    pub hash: String,
+    pub author: String,
+    /// Whether the author is the repository's user (shown as "You").
+    pub yours: bool,
+    /// Seconds since the epoch.
+    pub time: i64,
+    pub summary: String,
+}
+
+/// What the caret's line says of its history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LineBlame {
+    /// Changed since the last commit.
+    Uncommitted,
+    Committed(BlameCommit),
+}
+
+impl LineBlame {
+    /// "You, 3 days ago • Fix the parser", as GitLens and Zed show it.
+    pub fn text(&self, now: i64) -> String {
+        match self {
+            LineBlame::Uncommitted => "You • Uncommitted changes".into(),
+            LineBlame::Committed(commit) => {
+                let who = if commit.yours { "You" } else { &commit.author };
+                format!("{who}, {} • {}", ago(now, commit.time), commit.summary)
+            }
+        }
+    }
+
+    /// The hover's fuller account.
+    pub fn detail(&self) -> String {
+        match self {
+            LineBlame::Uncommitted => "Changed since the last commit".into(),
+            LineBlame::Committed(commit) => {
+                let short = &commit.hash[..commit.hash.len().min(10)];
+                format!("{}\n{} · {short}\n\n{}", commit.author, date(commit.time), commit.summary)
+            }
+        }
+    }
+}
+
+impl LineChanges {
+    pub fn set_blame(&mut self, blame: Option<Arc<FileBlame>>) {
+        self.blame = blame;
+    }
+
+    /// The history of the text's `line` at `revision`: through the changes
+    /// since the last commit to the committed line, and who changed that.
+    pub fn blame(&self, line: usize, revision: u64) -> Option<LineBlame> {
+        let blame = self.blame.as_ref()?;
+        let baseline = self.baseline.as_ref()?;
+        if blame.baseline != baseline.id {
+            return None;
+        }
+        let ranges = self.current(revision)?;
+        let mut shift: isize = 0;
+        for range in ranges {
+            if range.new.contains(&line) {
+                return Some(LineBlame::Uncommitted);
+            }
+            if range.new.start > line {
+                break;
+            }
+            shift += range.old.len() as isize - range.new.len() as isize;
+        }
+        let old = (line as isize + shift) as usize;
+        let commit = blame.commits.get(*blame.lines.get(old)? as usize)?;
+        // Git's "not committed yet" (a file blamed with its edits) is ours.
+        if commit.hash.bytes().all(|b| b == b'0') {
+            return Some(LineBlame::Uncommitted);
+        }
+        Some(LineBlame::Committed(commit.clone()))
+    }
+}
+
+/// "just now", "5 minutes ago", "3 days ago", "2 years ago".
+fn ago(now: i64, time: i64) -> String {
+    let seconds = (now - time).max(0);
+    let (minutes, hours, days) = (seconds / 60, seconds / 3600, seconds / 86400);
+    let plural = |n: i64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
+    if minutes < 1 {
+        "just now".into()
+    } else if hours < 1 {
+        plural(minutes, "minute")
+    } else if days < 1 {
+        plural(hours, "hour")
+    } else if days < 30 {
+        plural(days, "day")
+    } else if days < 365 {
+        plural(days / 30, "month")
+    } else {
+        plural(days / 365, "year")
+    }
+}
+
+/// A day as "2026-11-28 14:05" (UTC).
+fn date(time: i64) -> String {
+    let days = time.div_euclid(86400);
+    let seconds = time.rem_euclid(86400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02}",
+        seconds / 3600,
+        seconds % 3600 / 60
+    )
+}
+
+
+impl super::EditorView {
+    /// The caret line's blame, once the caret has rested on it a moment
+    /// (no flicker while moving through lines): its text, the hover's, and
+    /// the commit's hash.
+    pub(super) fn inline_blame(
+        &mut self,
+        ui: &egui::Ui,
+        line: usize,
+        revision: u64,
+        now: f64,
+    ) -> Option<(String, String, Option<String>)> {
+        const REST: f64 = 0.35;
+        if !self.settings.inline_blame
+            || self.diff_active()
+            || self.inline_hint.is_some()
+            || !self.focused
+            || !self.selection.range().is_empty()
+            || !self.others.list.is_empty()
+        {
+            self.blame_rest = None;
+            return None;
+        }
+        match self.blame_rest {
+            Some((rested, since)) if rested == line => {
+                if now - since < REST {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs_f64(REST - (now - since)));
+                    return None;
+                }
+            }
+            _ => {
+                self.blame_rest = Some((line, now));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(REST));
+                return None;
+            }
+        }
+        let blame = self.line_changes.blame(line, revision)?;
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let hash = match &blame {
+            LineBlame::Committed(commit) => Some(commit.hash.clone()),
+            LineBlame::Uncommitted => None,
+        };
+        Some((blame.text(seconds), blame.detail(), hash))
     }
 }
 
@@ -540,6 +725,47 @@ mod tests {
         assert_eq!(c.mark(1), (None, Some(0)));
         assert_eq!(c.mark(2), (Some((LineMark::Added, 1)), None));
         assert_eq!(c.old_text(&c.ranges()[0]), "b\n");
+    }
+
+    #[test]
+    fn blame_follows_lines_through_the_changes() {
+        let mut c = changes("a\nb\nc\nd\n", "new\na\nc\nD\n");
+        let commit = |hash: &str| BlameCommit {
+            hash: hash.into(),
+            author: "Ada".into(),
+            summary: hash.into(),
+            ..Default::default()
+        };
+        c.set_blame(Some(Arc::new(FileBlame {
+            baseline: 1,
+            lines: vec![0, 1, 2, 1],
+            commits: vec![commit("aaa"), commit("bbb"), commit("ccc")],
+        })));
+        let hash = |line| match c.blame(line, 1) {
+            Some(LineBlame::Committed(commit)) => commit.hash,
+            other => format!("{other:?}"),
+        };
+        assert_eq!(c.blame(0, 1), Some(LineBlame::Uncommitted));
+        assert_eq!(hash(1), "aaa");
+        assert_eq!(hash(2), "ccc");
+        assert_eq!(c.blame(3, 1), Some(LineBlame::Uncommitted));
+        // Another revision's comparison isn't there yet: nothing to say.
+        assert_eq!(c.blame(1, 2), None);
+    }
+
+    #[test]
+    fn blame_reads_briefly() {
+        let commit = BlameCommit {
+            author: "Ada".into(),
+            time: 0,
+            summary: "Fix".into(),
+            ..Default::default()
+        };
+        let line = LineBlame::Committed(commit.clone());
+        assert_eq!(line.text(3 * 86400), "Ada, 3 days ago • Fix");
+        let yours = LineBlame::Committed(BlameCommit { yours: true, ..commit });
+        assert_eq!(yours.text(90), "You, 1 minute ago • Fix");
+        assert_eq!(date(1_764_338_700), "2025-11-28 14:05");
     }
 
     #[test]

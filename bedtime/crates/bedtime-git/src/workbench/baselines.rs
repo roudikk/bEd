@@ -3,7 +3,7 @@
 //! newly opened, and again for all of them when HEAD moves (a commit, a
 //! checkout, a pull). HEAD is checked every few seconds while editors are
 //! open; nothing runs while none are.
-use bedtime_code::{Baseline, EditorDefaults, EditorPanel, LineBaselines};
+use bedtime_code::{Baseline, BlameCommit, EditorDefaults, EditorPanel, FileBlame, LineBaselines};
 use bedtime_document::text::TextBuffer;
 use bedtime_workbench::*;
 use bevy::prelude::*;
@@ -31,6 +31,10 @@ pub(super) struct BaselineReader {
     checked: Option<Instant>,
     task: Option<ManagedTask<Result<Read, String>>>,
     next_id: u64,
+    /// The blame being read: its file and baseline.
+    blaming: Option<(PathBuf, u64, ManagedTask<Result<FileBlame, String>>)>,
+    /// Blames that failed (a file Git can't blame), not asked again.
+    unblamable: BTreeSet<(PathBuf, u64)>,
 }
 
 struct Read {
@@ -49,12 +53,13 @@ pub(super) fn update(world: &mut World) {
     }
     let on = world
         .get_resource::<EditorDefaults>()
-        .is_none_or(|defaults| defaults.change_marks);
+        .is_none_or(|defaults| defaults.change_marks || defaults.inline_blame);
     let Some(root) = world.get_resource::<Root>().map(|root| root.0.clone()).filter(|_| on) else {
         if let Some(mut baselines) = world.get_resource_mut::<LineBaselines>()
-            && !baselines.files.is_empty()
+            && (!baselines.files.is_empty() || !baselines.blames.is_empty())
         {
             baselines.files.clear();
+            baselines.blames.clear();
         }
         world.remove_resource::<BaselineReader>();
         return;
@@ -102,10 +107,13 @@ pub(super) fn update(world: &mut World) {
     // Closed files' baselines go.
     reader.read.retain(|file| wanted.contains(file));
     if let Some(mut baselines) = world.get_resource_mut::<LineBaselines>()
-        && baselines.files.keys().any(|file| !wanted.contains(file))
+        && (baselines.files.keys().any(|file| !wanted.contains(file))
+            || baselines.blames.keys().any(|file| !wanted.contains(file)))
     {
         baselines.files.retain(|file, _| wanted.contains(file));
+        baselines.blames.retain(|file, _| wanted.contains(file));
     }
+    blame(world, &mut reader, &root);
     let new: Vec<PathBuf> = wanted
         .iter()
         .filter(|file| !reader.read.contains(*file))
@@ -138,6 +146,133 @@ pub(super) fn update(world: &mut World) {
         }
     }
     world.insert_resource(reader);
+}
+
+/// Read the blame an editor wants (one at a time), for the commit its
+/// baseline is from.
+fn blame(world: &mut World, reader: &mut BaselineReader, root: &Path) {
+    let Some(mut baselines) = world.get_resource_mut::<LineBaselines>() else {
+        return;
+    };
+    let wanted = std::mem::take(&mut baselines.wanted_blame);
+    if let Some((file, id, task)) = reader.blaming.take() {
+        match task.try_recv() {
+            Ok(Ok(mut blame)) => {
+                if baselines.files.get(&file).is_some_and(|b| b.id == id) {
+                    blame.baseline = id;
+                    baselines.blames.insert(file, Arc::new(blame));
+                }
+            }
+            Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                reader.unblamable.insert((file, id));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                reader.blaming = Some((file, id, task));
+                return;
+            }
+        }
+    }
+    let (Some(head), true) = (reader.head.clone(), reader.blaming.is_none()) else {
+        return;
+    };
+    let next = wanted.into_iter().find_map(|file| {
+        let id = baselines.files.get(&file)?.id;
+        let current = baselines.blames.get(&file).is_some_and(|b| b.baseline == id);
+        (!current && !reader.unblamable.contains(&(file.clone(), id))).then_some((file, id))
+    });
+    let Some((file, id)) = next else {
+        return;
+    };
+    let root = root.to_path_buf();
+    let path = file.clone();
+    if let Ok(task) = world.resource_mut::<ManagedWork>().spawn_task(
+        None,
+        "Read Git blame",
+        move |cancel| {
+            let flag = Arc::new(AtomicBool::new(false));
+            let watch = flag.clone();
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(|| read_blame(&root, &head, &path, &watch));
+                while !worker.is_finished() {
+                    if cancel.is_cancelled() {
+                        flag.store(true, Ordering::Release);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                worker.join().unwrap_or_else(|_| Err("The reader panicked".into()))
+            })
+        },
+    ) {
+        reader.blaming = Some((file, id, task));
+    }
+}
+
+fn read_blame(root: &Path, head: &str, file: &Path, cancel: &Arc<AtomicBool>) -> Result<FileBlame, String> {
+    let relative = file.strip_prefix(root).unwrap_or(file);
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    let run = crate::process::git(
+        root,
+        &["blame", "--porcelain", head, "--", &relative],
+        None,
+        cancel,
+    )
+    .and_then(|run| run.checked())
+    .map_err(|error| error.to_string())?;
+    let user = crate::process::git(root, &["config", "user.name"], None, cancel)
+        .ok()
+        .map(|run| String::from_utf8_lossy(&run.stdout).trim().to_owned())
+        .filter(|name| !name.is_empty());
+    Ok(parse_blame(&String::from_utf8_lossy(&run.stdout), user.as_deref()))
+}
+
+/// `git blame --porcelain`: each line's commit, each commit's details the
+/// first time it's named.
+fn parse_blame(out: &str, user: Option<&str>) -> FileBlame {
+    let mut blame = FileBlame::default();
+    let mut index: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut current: Option<u32> = None;
+    let mut lines = out.lines();
+    while let Some(line) = lines.next() {
+        if let Some(_content) = line.strip_prefix('\t') {
+            continue;
+        }
+        let mut words = line.split(' ');
+        let first = words.next().unwrap_or_default();
+        if first.len() == 40 && first.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let final_line: usize = words.nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let next = blame.commits.len() as u32;
+            let at = *index.entry(first.to_owned()).or_insert_with(|| {
+                blame.commits.push(BlameCommit {
+                    hash: first.to_owned(),
+                    ..Default::default()
+                });
+                next
+            });
+            current = Some(at);
+            if final_line > 0 {
+                if blame.lines.len() < final_line {
+                    blame.lines.resize(final_line, at);
+                }
+                blame.lines[final_line - 1] = at;
+            }
+            continue;
+        }
+        let Some(at) = current else {
+            continue;
+        };
+        let commit = &mut blame.commits[at as usize];
+        let rest = line.split_once(' ').map_or("", |(_, rest)| rest);
+        match first {
+            "author" => {
+                commit.author = rest.to_owned();
+                commit.yours = user == Some(rest);
+            }
+            "author-time" => commit.time = rest.parse().unwrap_or(0),
+            "summary" => commit.summary = rest.to_owned(),
+            _ => {}
+        }
+    }
+    blame
 }
 
 /// HEAD, and the files' committed texts: all of them if HEAD moved from
@@ -226,6 +361,24 @@ fn parse_batch(mut out: &[u8], count: usize) -> Vec<Option<TextBuffer>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn porcelain_blame_names_each_lines_commit() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let out = format!(
+            "{a} 1 1 2\nauthor Ada\nauthor-time 100\nsummary First\nfilename f\n\tone\n\
+             {a} 2 2\n\ttwo\n\
+             {b} 3 3 1\nauthor Bo\nauthor-time 200\nsummary Second\nfilename f\n\tthree\n"
+        );
+        let blame = parse_blame(&out, Some("Bo"));
+        assert_eq!(blame.lines, [0, 0, 1]);
+        assert_eq!(blame.commits[0].author, "Ada");
+        assert_eq!(blame.commits[0].summary, "First");
+        assert!(!blame.commits[0].yours);
+        assert_eq!(blame.commits[1].time, 200);
+        assert!(blame.commits[1].yours);
+    }
 
     #[test]
     fn batch_answers_are_read_in_order() {

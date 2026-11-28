@@ -14,7 +14,7 @@ mod inline_hint;
 pub use inline_hint::{InlineHint, InlineHintEvent, next_word};
 pub mod diff;
 mod changes;
-pub use changes::{Baseline, LineBaselines};
+pub use changes::{Baseline, BlameCommit, FileBlame, LineBaselines};
 mod lines;
 mod pairs;
 pub use completion::*;
@@ -54,7 +54,7 @@ use bedtime_ui::{MotionPolicy, egui};
 use bevy::prelude::Component;
 #[cfg(feature = "persistence")]
 pub use panel::{
-    AutoCloseBrackets, Breadcrumbs, ChangeMarks, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
+    AutoCloseBrackets, Breadcrumbs, ChangeMarks, InlineBlame, FormatOnSave, HighlightOccurrences, InsertFinalNewline,
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
@@ -124,6 +124,8 @@ pub struct EditorSettings {
     pub highlight_occurrences: bool,
     /// Mark lines changed since the last commit in the gutter.
     pub change_marks: bool,
+    /// Who last changed the caret's line, after its text.
+    pub inline_blame: bool,
 }
 impl Default for EditorSettings {
     fn default() -> Self {
@@ -137,6 +139,7 @@ impl Default for EditorSettings {
             auto_close: true,
             highlight_occurrences: true,
             change_marks: true,
+            inline_blame: true,
         }
     }
 }
@@ -180,6 +183,9 @@ pub struct EditorView {
     pub debug: crate::debugging::LineState,
     /// Lines changed since the last commit, for the gutter.
     pub(crate) line_changes: changes::LineChanges,
+    /// The caret's line and since when it's been there: its blame shows
+    /// once it rests.
+    blame_rest: Option<(usize, f64)>,
     /// Where to scroll to when next drawn (`restore_scroll`).
     pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
@@ -758,7 +764,7 @@ impl EditorView {
         }
         self.prepare_assistance(id, session, &mut snapshot)?;
         self.follow_inline_hint(session, &snapshot);
-        if self.settings.change_marks {
+        if self.settings.change_marks || self.settings.inline_blame {
             self.line_changes.prepare(ui.ctx(), &snapshot);
         }
         if let Some((revision, selection, job)) = &self.indent_job {
@@ -957,6 +963,8 @@ impl EditorView {
             .selection
             .unwrap_or(ui.visuals().selection.bg_fill);
         let caret_line = snapshot.text.line_of(self.selection.head.min(snapshot.text.len()));
+        let blame = self.inline_blame(ui, caret_line, snapshot.revision, now);
+        let mut blame_rect = None;
         let (gutter, scroll) = ui
             .horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1942,6 +1950,35 @@ impl EditorView {
                                     folded_ink,
                                 );
                             }
+                            // Who last changed the caret's line, after its text.
+                            if let Some((text, _, _)) = &blame
+                                && segment.line == caret_line
+                                && segment.bytes.end == display.line_range(segment.line).end
+                            {
+                                let folded = if self.folding.collapsed_at(&display, segment.line) {
+                                    layout::FOLD_MARKER_GAP
+                                        + layout::FOLD_MARKER.chars().count() as f32 * metrics.cell
+                                } else {
+                                    0.0
+                                };
+                                let at = egui::pos2(
+                                    origin.x + 8.0 + line.right() + folded + 4.0 * metrics.cell,
+                                    y,
+                                );
+                                let ink = self
+                                    .syntax_palette
+                                    .line_number
+                                    .unwrap_or(ui.visuals().weak_text_color())
+                                    .gamma_multiply(0.85);
+                                let shown = painter.text(
+                                    at,
+                                    egui::Align2::LEFT_TOP,
+                                    text,
+                                    metrics.font.clone(),
+                                    ink,
+                                );
+                                blame_rect = Some(shown);
+                            }
                             if ui.input(|i| i.modifiers.command)
                                 && let Some(hit) = &hovered_symbol
                                 && hit.range.start < line.end
@@ -2471,6 +2508,27 @@ impl EditorView {
         }
         if let Some(error) = failure {
             return Err(error);
+        }
+        if let (Some(rect), Some((text, detail, hash))) = (blame_rect, &blame) {
+            let rect = rect.intersect(scroll.inner_rect);
+            if rect.is_positive() {
+                let response = ui.interact(rect, id.with("inline-blame"), egui::Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text)
+                });
+                let hint = if hash.is_some() {
+                    format!("{detail}\n\nClick to copy the commit's hash")
+                } else {
+                    detail.clone()
+                };
+                let response = response.on_hover_text(hint);
+                if let Some(hash) = hash
+                    && response.clicked()
+                {
+                    ui.ctx().copy_text(hash.clone());
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                }
+            }
         }
         if let Some(line) = change_clicked {
             self.line_changes.open = match self.line_changes.open {

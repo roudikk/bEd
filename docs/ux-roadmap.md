@@ -11,7 +11,7 @@ default; `[x]` is done.
 1. [x] **Git change markers in the gutter** (S, on): added / modified / deleted
    bars against HEAD (IntelliJ, Zed, VS Code); clicking one shows the old
    text with Revert, Stage and Show Diff; Next/Previous Change (Ctrl+Alt+↓/↑).
-2. [ ] **Inline blame** (S, on): the caret line's author, age and summary,
+2. [x] **Inline blame** (S, on): the caret line's author, age and summary,
    faint after the text (Zed, GitLens); the commit on hover.
 3. [ ] **Annotate with Git Blame**: the whole file's blame in the gutter
    (IntelliJ), click → that commit.
