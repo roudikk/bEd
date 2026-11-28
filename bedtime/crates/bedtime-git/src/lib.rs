@@ -144,6 +144,20 @@ pub enum Operation {
     StashApply { index: usize, drop: bool },
     /// Delete stash `index`.
     StashDrop { index: usize },
+    /// Apply `hash`'s change here, as a new commit.
+    CherryPick { hash: String },
+    /// Undo `hash`'s change with a new commit.
+    RevertCommit { hash: String },
+    /// Move the branch to `hash`: keeping the changes staged (soft), in the
+    /// work tree (mixed), or discarding them (hard).
+    Reset { hash: String, mode: ResetMode },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
 }
 
 impl Operation {

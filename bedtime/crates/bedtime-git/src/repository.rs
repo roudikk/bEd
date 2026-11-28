@@ -1245,6 +1245,16 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
             let stash = format!("stash@{{{index}}}");
             repo.done(&["stash", if *drop { "pop" } else { "apply" }, &stash], None)
         }
+        Operation::CherryPick { hash } => repo.done(&["cherry-pick", hash], None),
+        Operation::RevertCommit { hash } => repo.done(&["revert", "--no-edit", hash], None),
+        Operation::Reset { hash, mode } => {
+            let mode = match mode {
+                crate::ResetMode::Soft => "--soft",
+                crate::ResetMode::Mixed => "--mixed",
+                crate::ResetMode::Hard => "--hard",
+            };
+            repo.done(&["reset", mode, hash], None)
+        }
         Operation::StashDrop { index } => {
             let stash = format!("stash@{{{index}}}");
             repo.done(&["stash", "drop", &stash], None)

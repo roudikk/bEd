@@ -674,6 +674,8 @@ fn draw_commit(
 enum Asked {
     Select(Option<String>),
     Open(FileChange, bool),
+    /// A Git operation on a commit (its menu's).
+    Operation(crate::Operation),
 }
 
 /// The commits. Up and Down move the selection while the panel has focus.
@@ -770,10 +772,50 @@ fn draw_list(
                 // Clicking the selected commit again puts its details away.
                 *asked = Some(Asked::Select((!is_selected).then(|| commit.hash.clone())));
             }
+            response.context_menu(|ui| commit_menu(ui, commit, asked));
         }
     });
     view.offset = output.state.offset.y;
     view.viewport = output.inner_rect.height();
+}
+
+/// A commit's menu: copy its hash, apply or undo it here, move the branch
+/// to it.
+fn commit_menu(ui: &mut egui::Ui, commit: &Commit, asked: &mut Option<Asked>) {
+    let hash = commit.hash.clone();
+    if ui.button("Copy Hash").clicked() {
+        ui.ctx().copy_text(hash.clone());
+        ui.close();
+    }
+    ui.separator();
+    if ui
+        .button("Cherry-Pick")
+        .on_hover_text("Apply this commit's change to the current branch, as a new commit")
+        .clicked()
+    {
+        *asked = Some(Asked::Operation(crate::Operation::CherryPick { hash: hash.clone() }));
+        ui.close();
+    }
+    if ui
+        .button("Revert Commit")
+        .on_hover_text("Undo this commit's change with a new commit")
+        .clicked()
+    {
+        *asked = Some(Asked::Operation(crate::Operation::RevertCommit { hash: hash.clone() }));
+        ui.close();
+    }
+    ui.menu_button("Reset Current Branch to Here", |ui| {
+        for (mode, label, tip) in [
+            (crate::ResetMode::Soft, "Soft", "Keep the changes since, staged"),
+            (crate::ResetMode::Mixed, "Mixed", "Keep the changes since, unstaged"),
+            (crate::ResetMode::Hard, "Hard (discards changes)", "Discard the commits since and every working change"),
+        ] {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                *asked = Some(Asked::Operation(crate::Operation::Reset { hash: hash.clone(), mode }));
+                ui.close();
+            }
+        }
+    });
 }
 
 fn status_ink(context: &UiContext<'_>, status: char) -> egui::Color32 {
@@ -1067,6 +1109,9 @@ impl Panel for HistoryPanel {
         let mut open = None;
         match asked {
             None => {}
+            Some(Asked::Operation(operation)) => {
+                world.get_resource_or_init::<super::Asked>().0.push(operation);
+            }
             Some(Asked::Select(hash)) => {
                 view.selected = hash;
                 view.file = None;

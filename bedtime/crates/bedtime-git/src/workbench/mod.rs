@@ -28,6 +28,11 @@ pub use diff::DiffPanel;
 pub use history::{CommitDiffPanel, HistoryPanel};
 pub use panel::{GitHost, GitPanel};
 
+/// An operation asked for outside the Git panel (History's commit menu),
+/// started by the session in turn.
+#[derive(Resource, Default)]
+pub(super) struct Asked(pub Vec<Operation>);
+
 /// Whether a Git operation is under way.
 pub fn has_pending_operation(world: &World) -> bool {
     world
@@ -235,6 +240,9 @@ impl GitSession {
             Pending::Running { operation, .. } => Some(match operation {
                 Operation::Fetch => "Fetching…",
                 Operation::Stash => "Stashing…",
+                Operation::CherryPick { .. } => "Cherry-picking…",
+                Operation::RevertCommit { .. } => "Reverting…",
+                Operation::Reset { .. } => "Resetting…",
                 Operation::StashApply { .. } => "Applying the stash…",
                 Operation::Pull | Operation::PullRebase | Operation::PullMerge => "Pulling…",
                 Operation::Push => "Pushing…",
@@ -320,7 +328,8 @@ fn source_infos(world: &mut World, root: &Path) -> Vec<(DocumentInfo, PathBuf)> 
 fn changes_files(operation: &Operation) -> bool {
     matches!(
         operation,
-        Operation::Stash | Operation::StashApply { .. } |
+        Operation::Stash | Operation::StashApply { .. }
+            | Operation::CherryPick { .. } | Operation::RevertCommit { .. } | Operation::Reset { .. } |
         Operation::SwitchBranch { .. }
             | Operation::Pull
             | Operation::PullRebase
@@ -948,6 +957,15 @@ fn update(world: &mut World) {
             }
         }
         if !closing {
+            let asked = world
+                .get_resource_mut::<Asked>()
+                .map(|mut asked| std::mem::take(&mut asked.0))
+                .unwrap_or_default();
+            for operation in asked {
+                if let Err(error) = submit(world, &mut session, Request::Operation(operation)) {
+                    session.fail(error);
+                }
+            }
             if let Err(error) = poll_pending(world, &mut session) {
                 session.fail(error);
                 session.invalidate();
