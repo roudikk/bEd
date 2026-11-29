@@ -1860,6 +1860,26 @@ impl EditorView {
                                 on_link = true;
                             }
                         }
+                        // Cmd/Ctrl over a reference in a rendered doc comment
+                        // (`[initialEpochDay]`): to its definition, as on its
+                        // source.
+                        if self.language_tools
+                            && !on_link
+                            && self.composition.is_none()
+                            && response.hovered()
+                            && ui.input(|i| i.modifiers.command)
+                            && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
+                            && let Some(doc) = self.docs_text.iter().find(|d| d.area.contains(pointer))
+                        {
+                            on_link = true;
+                            let link = self.doc_style(ui, &metrics).link;
+                            if let Some(byte) = self.doc_reference(&display, doc, pointer - doc.at, link) {
+                                ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if response.clicked() {
+                                    definition_clicked = Some(byte);
+                                }
+                            }
+                        }
                         if self.language_tools
                             && !on_link
                             && self.composition.is_none()
@@ -4520,6 +4540,50 @@ impl EditorView {
             .filter(|h| !self.raw_docs.contains(&h.line) && !self.folding.collapsed_at(&snapshot.text, h.line))
             .map(|h| (h.first as f32 + h.shown, h.end))
             .collect()
+    }
+
+    /// The source byte of the reference drawn at `local` in `doc`'s
+    /// rendering: a word in the links' colour, found in the comment's
+    /// source as `[word]` (KDoc's, rustdoc's), else as the word itself.
+    fn doc_reference(&self, text: &TextBuffer, doc: &docs::DocText, local: egui::Vec2, link: egui::Color32) -> Option<usize> {
+        let galley = &doc.galley;
+        let rendered = galley.text();
+        let at = galley.cursor_from_pos(local).index.0;
+        let chars = docs::word_at(rendered, at);
+        if chars.is_empty() {
+            return None;
+        }
+        let byte_of = |char: usize| rendered.char_indices().nth(char).map_or(rendered.len(), |(i, _)| i);
+        let (start, end) = (byte_of(chars.start), byte_of(chars.end));
+        let linked = galley
+            .job
+            .sections
+            .iter()
+            .any(|section| section.byte_range.start.0 <= start && start < section.byte_range.end.0 && section.format.color == link);
+        if !linked {
+            return None;
+        }
+        let word = &rendered[start..end];
+        let (_, blocks) = self.doc_blocks.as_ref()?;
+        let block = blocks.iter().find(|block| text.line_of(block.start) == doc.line)?;
+        let source = text.range_text(block.clone());
+        let found = source
+            .match_indices(word)
+            .find(|(i, _)| {
+                let before = source[..*i].chars().next_back();
+                let after = source[i + word.len()..].chars().next();
+                let boundary = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                boundary(before) && boundary(after) && (before == Some('[') || before == Some('.'))
+            })
+            .or_else(|| {
+                source.match_indices(word).find(|(i, _)| {
+                    let before = source[..*i].chars().next_back();
+                    let after = source[i + word.len()..].chars().next();
+                    let boundary = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                    boundary(before) && boundary(after)
+                })
+            })?;
+        Some(block.start + found.0)
     }
 
     /// Copy with text selected in a rendered doc comment takes it.
