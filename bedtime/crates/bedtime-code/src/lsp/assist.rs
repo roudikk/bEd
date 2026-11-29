@@ -124,7 +124,19 @@ pub(crate) fn draw(
         && !claimed(world, byte)
     {
         completions::clear(world, panel, &mut state);
-        if let Err(error) = go_to_definition(world, panel, byte) {
+        // On a constructor (Kotlin's `constructor`, a class header's
+        // parentheses): where it's called, as IntelliJ shows.
+        let text = completions::current_text(world, panel);
+        let class = text
+            .as_ref()
+            .and_then(|text| super::actions::constructor_class_at(&text.to_string(), byte).map(|at| (text.clone(), at)));
+        if let Some((text, at)) = class {
+            if let Err(error) = super::actions::show_constructions_at(world, panel, &text, at) {
+                world
+                    .bedtime_mut()
+                    .notify(Notification::warning(format!("Constructions: {error}")));
+            }
+        } else if let Err(error) = go_to_definition(world, panel, byte) {
             world
                 .bedtime_mut()
                 .notify(Notification::warning(format!("Go to Definition: {error}")));

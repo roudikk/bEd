@@ -22,7 +22,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod constructors;
 mod hierarchy;
+pub(crate) use constructors::class_at as constructor_class_at;
 mod related;
 mod usages;
 pub use hierarchy::{CallHierarchy, HierarchyPanel, TypeHierarchy};
@@ -107,6 +109,8 @@ struct Asks {
     type_lookup: Option<(u64, String)>,
     /// What references were asked for (the panel's title).
     references_of: String,
+    /// The references asked are a constructor's: only calls are shown.
+    constructions: bool,
     /// Where they were asked from: that file, line and column, which the
     /// usages leave out (it's what the caret is on).
     references_at: Option<(PathBuf, u32, u32)>,
@@ -493,6 +497,22 @@ pub(crate) fn show_usages_at(
     asks.references_of = text.range_text(word.clone());
     asks.references_at = file.map(|file| (file, line as u32, column as u32));
     find_references_at(world, panel, word.start)
+}
+
+/// IntelliJ's Ctrl+click on a constructor: where the class at `class_byte`
+/// is constructed.
+pub(crate) fn show_constructions_at(
+    world: &mut World,
+    panel: Entity,
+    text: &TextBuffer,
+    class_byte: usize,
+) -> Result<(), String> {
+    world.resource_mut::<Asks>().constructions = true;
+    let result = show_usages_at(world, panel, text, class_byte);
+    if result.is_err() {
+        world.resource_mut::<Asks>().constructions = false;
+    }
+    result
 }
 
 /// The file `panel`'s document is (as its language server knows it).

@@ -45,6 +45,8 @@ pub enum Found {
     Usages,
     Implementations,
     TypeDefinitions,
+    /// Where a class is constructed (its constructor's calls).
+    Constructions,
 }
 
 impl Found {
@@ -53,6 +55,7 @@ impl Found {
             Found::Usages => "Usages of ",
             Found::Implementations => "Implementations of ",
             Found::TypeDefinitions => "Type of ",
+            Found::Constructions => "Constructions of ",
         }
     }
 
@@ -61,6 +64,7 @@ impl Found {
             Found::Usages => "usage",
             Found::Implementations => "implementation",
             Found::TypeDefinitions => "type",
+            Found::Constructions => "construction",
         };
         if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
     }
@@ -231,7 +235,13 @@ fn usage_text(line: &str, start: u32, end: Option<u32>) -> (String, Range<usize>
 /// once; more show in the popup over the editor (or, without one, in the
 /// References panel).
 pub(super) fn show_usages(world: &mut World, panel: Entity, locations: Vec<Location>) {
-    show_found(world, panel, locations, Found::Usages);
+    let constructions = std::mem::take(&mut world.resource_mut::<Asks>().constructions);
+    show_found(
+        world,
+        panel,
+        locations,
+        if constructions { Found::Constructions } else { Found::Usages },
+    );
 }
 
 /// Places found for the name asked about: one opens, several list over
@@ -239,7 +249,11 @@ pub(super) fn show_usages(world: &mut World, panel: Entity, locations: Vec<Locat
 pub(super) fn show_found(world: &mut World, panel: Entity, locations: Vec<Location>, found: Found) {
     let here = world.resource_mut::<Asks>().references_at.take();
     let of = std::mem::take(&mut world.resource_mut::<Asks>().references_of);
-    let usages = usages(world, locations, here.as_ref());
+    let mut usages = usages(world, locations, here.as_ref());
+    // Only the calls of the constructor.
+    if found == Found::Constructions {
+        usages.retain(|usage| super::constructors::constructs(&usage.text, usage.name.end));
+    }
     match usages.as_slice() {
         [] => tell(
             world,
@@ -247,6 +261,7 @@ pub(super) fn show_found(world: &mut World, panel: Entity, locations: Vec<Locati
                 Found::Usages => format!("No usages of {of}"),
                 Found::Implementations => format!("Nothing implements {of}"),
                 Found::TypeDefinitions => format!("No type found for {of}"),
+                Found::Constructions => format!("{of} isn't constructed anywhere"),
             }),
         ),
         [only] => {

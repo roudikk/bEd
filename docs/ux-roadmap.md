@@ -75,9 +75,10 @@ These came from you during the work; they're done when ticked.
   them, Ctrl+C; a Copy button takes the whole failure.
 - [x] **Terminal text goes grey while a dropdown is open**: the editor
   keeps its colours; nothing should change colour behind a menu.
-- [ ] **Ctrl+click a constructor to see where it's constructed** (IntelliJ),
+- [x] **Ctrl+click a constructor to see where it's constructed** (IntelliJ),
   in any language whose server can say; in Kotlin also on a class's
   primary constructor parentheses.
+- [ ] **Diff header's buttons cover the file name** (narrow diff panels).
 - [x] **A change's Discard… seemed to do nothing**: its question showed at
   the diff's top, out of sight down a long file; now it pops up at the
   button (Enter discards, Escape keeps).
