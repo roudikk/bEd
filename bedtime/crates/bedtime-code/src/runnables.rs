@@ -1115,7 +1115,8 @@ impl Panel for TestResultsPanel {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let mono = egui::FontId::monospace(context.metrics.font_size);
                 let text = |ui: &mut egui::Ui, text: &str, ink: egui::Color32| {
-                    ui.add(egui::Label::new(egui::RichText::new(text).font(mono.clone()).color(ink)).wrap());
+                    // Selectable, across lines too: a trace is for copying.
+                    ui.add(egui::Label::new(egui::RichText::new(text).font(mono.clone()).color(ink)).wrap().selectable(true));
                 };
                 // A line, its place in the project (a frame's, a panic's) a link
                 // there; lines pointing nowhere in it in `faded`.
@@ -1170,6 +1171,14 @@ impl Panel for TestResultsPanel {
                         }
                     }
                     Some((_, _, TestOutcome::Failed(said))) => {
+                        // All of it, message and trace, at once.
+                        if ui
+                            .small_button("Copy")
+                            .on_hover_text("Copy the failure's message and stack trace")
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(said.clone());
+                        }
                         let failure = Failure::parse(said);
                         for line in &failure.message {
                             line_ui(ui, line, red, red);

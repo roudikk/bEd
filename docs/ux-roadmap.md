@@ -69,6 +69,14 @@ These came from you during the work; they're done when ticked.
   covered the sections, and long shortcut lists pushed rows' names aside.
 - [x] **Area tabs redesigned**: roomier tabs, a clear hover, and an active tab
   that stands out (not just whiter text).
+- [x] **Tab titles centred in their pills**: the label sat low and further
+  from the pill's left edge than the × from its right.
+- [x] **Test results' stack traces selectable and copyable**: drag across
+  them, Ctrl+C; a Copy button takes the whole failure.
+- [ ] **Run with Coverage on a folder ran a `.claude` task**: Gradle said
+  "Task '.claude' not found in root project".
+- [ ] **Compact folders in the Git panel's tree**: `src/commonMain/kotlin`
+  and `com.roudikk.omorfia.one` as one row each, as the file tree does.
 - [x] **Tab headers as even pills**: the chips sat at uneven offsets with an
   underline narrower than the chip; now pills inset evenly (same gap above,
   below, between and from the edge), no underline, the open tab filled with

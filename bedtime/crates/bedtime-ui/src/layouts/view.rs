@@ -1584,7 +1584,7 @@ fn draw(
             );
             let text = crate::theme::color(crate::theme::mix(p.muted, p.text, emphasis));
             let text_x = position.min.x
-                + 12.0
+                + 9.0
                 + if tab.icon.is_some() {
                     frame.metrics.font_size + 5.0
                 } else {
@@ -1592,11 +1592,13 @@ fn draw(
                 };
             tabs_painter
                 .with_clip_rect(er(Rect::from_corners(
-                    Vec2::new(position.min.x + 12.0, bar.min.y),
+                    Vec2::new(position.min.x + 9.0, bar.min.y),
                     Vec2::new(close.min.x - 3.0, bar.max.y),
                 )))
                 .galley(
-                    egui::pos2(text_x, bar.center().y - galley.size().y * 0.5),
+                    // The line box holds room below the letters: centred on
+                    // it, they sat low in the pill.
+                    egui::pos2(text_x, bar.center().y - galley.size().y * 0.5 - 1.5),
                     galley,
                     tab.label_color(text),
                 );
@@ -1607,7 +1609,7 @@ fn draw(
                 frame.icon_at(
                     icon,
                     [
-                        position.min.x + 12.0,
+                        position.min.x + 9.0,
                         bar.center().y - frame.metrics.font_size * 0.5,
                     ],
                     frame.metrics.font_size,
