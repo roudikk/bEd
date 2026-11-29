@@ -258,6 +258,8 @@ pub struct EditorView {
     /// Each doc comment's rendered height, by (its source's hash, width,
     /// room, font size): an edit measures again only the blocks it changed.
     doc_measured: std::collections::HashMap<(u64, u32, u32, u32), f32>,
+    /// The minimap's code, as last painted.
+    minimap: minimap::MinimapCache,
     /// The box Column Select last made: its corners (line, column), at
     /// which revision, with how many carets.
     column_box: Option<((usize, usize), (usize, usize), u64, usize)>,
@@ -3073,6 +3075,8 @@ impl EditorView {
         }
         self.scroll = scroll.state.offset;
         self.observed_revision = Some(snapshot.revision);
+        // Out while the minimap's geometry borrows the view.
+        let mut minimap_cache = std::mem::take(&mut self.minimap);
         if let Some(map) = map {
             let wrap = self.active_wrap(&snapshot, self.settings.wrap.then_some(1));
             let geometry = layout::Geometry {
@@ -3096,10 +3100,11 @@ impl EditorView {
                 &snapshot.text,
                 rows,
                 &row_bytes,
-                observation.as_deref(),
+                observation.as_ref(),
                 &self.syntax_palette,
                 (top, bottom),
                 ui.visuals().panel_fill,
+                &mut minimap_cache,
             );
             if let Some(row) = clicked.filter(|_| rows > 0) {
                 // The row that goes at the top: a visible one, so nothing
@@ -3117,6 +3122,7 @@ impl EditorView {
                 ui.ctx().request_repaint();
             }
         }
+        self.minimap = minimap_cache;
         if let Some((needle, whole_word)) = &occurrence_shown {
             let mut marks = std::mem::take(&mut self.occurrence_marks);
             let wrap = self.active_wrap(&snapshot, self.settings.wrap.then_some(1));

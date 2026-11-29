@@ -49,7 +49,7 @@ pub(crate) fn finish(
             .tessellate(vec![shape], ctx.pixels_per_point())
             .into_iter()
             .map(|primitive| match primitive.primitive {
-                Primitive::Mesh(mesh) => Shape::mesh(clip_mesh(mesh, &boundary)),
+                Primitive::Mesh(mesh) => Shape::mesh(clip_mesh(mesh, &boundary, [across, down])),
                 Primitive::Callback(_) => {
                     panic!("GPU callbacks at rounded clip boundaries must use UiViewport images")
                 }
@@ -83,14 +83,19 @@ fn bounds_inside(boundary: &[Pos2], bounds: Rect) -> bool {
 
 /// Intersect triangles with the convex rounded outline, preserving texture UVs
 /// and premultiplied vertex colors. Interior triangles retain their indices.
-fn clip_mesh(mut mesh: Mesh, boundary: &[Pos2]) -> Mesh {
+fn clip_mesh(mut mesh: Mesh, boundary: &[Pos2], clear: [Rect; 2]) -> Mesh {
     let mut indices = Vec::with_capacity(mesh.indices.len());
     let mut polygon = Vec::with_capacity(boundary.len() + 3);
     let mut next = Vec::with_capacity(boundary.len() + 3);
     for triangle in mesh.indices.chunks_exact(3) {
         polygon.clear();
         polygon.extend(triangle.iter().map(|&i| mesh.vertices[i as usize]));
-        if polygon.iter().all(|v| contains(boundary, v.pos)) {
+        // Clear of the corners (see `finish`), or inside the outline.
+        if clear
+            .iter()
+            .any(|area| polygon.iter().all(|v| area.contains(v.pos)))
+            || polygon.iter().all(|v| contains(boundary, v.pos))
+        {
             indices.extend_from_slice(triangle);
             continue;
         }
