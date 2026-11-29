@@ -139,8 +139,8 @@ These came from you during the work; they're done when ticked.
   on a Ctrl+click.
 - [x] **Tab titles a little further from the tab bar's rounded edge.**
 - [x] **Clicking a fold's … expands it**, with a hand cursor over it.
-- [ ] **No empty Terminal tab** when a project opens.
-  Not reproduced yet: a project reopened with its terminal (shown, or behind
+- [ ] **No empty Terminal tab** when a project opens. Set aside (2026-11-30):
+  not reproduced; a project reopened with its terminal (shown, or behind
   another tab) comes back as a working shell named after it (pwsh).
 - [ ] **A file reloaded from disk keeps its folds** (found while testing):
   its text replaced whole, every fold opens, the imports too.
