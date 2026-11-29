@@ -164,6 +164,8 @@ pub(crate) struct TerminalView {
     last_cell: Option<CellPoint>,
     last_press: Option<(f64, Pos2, u8)>,
     scroll_remainder: f32,
+    /// The scrollbar's thumb is held (dragged since a press on the bar).
+    bar_held: bool,
     mouse_wheel_remainder: [f32; 2],
     last_autoscroll: f64,
     local_selection: Option<LocalSelection>,
@@ -371,7 +373,42 @@ impl TerminalView {
         // Take/reinsert the remaining event stream rather than calling bulk
         // consume_key: order, repeats, releases, and reserved chords survive.
         // Do not hold an input lock while requesting focus or clipboard output.
-        let events = ui.input_mut(|input| std::mem::take(&mut input.events));
+        let mut events = ui.input_mut(|input| std::mem::take(&mut input.events));
+        // The scrollbar: pressed or dragged, it moves through the scrollback
+        // (the press isn't the canvas's, so no selection starts there).
+        let bar = scrollbar(rect, inner, snapshot);
+        let (press, down, pointer) = ui.input(|input| {
+            (input.pointer.primary_pressed(), input.pointer.primary_down(), input.pointer.interact_pos())
+        });
+        if pointer_allowed
+            && press
+            && let (Some(bar), Some(at)) = (bar, pointer)
+            && bar.grab.contains(at)
+        {
+            self.bar_held = true;
+        }
+        if self.bar_held {
+            if let (Some(bar), Some(at)) = (bar, pointer) {
+                let room = (bar.track.height() - bar.thumb.height()).max(1.0);
+                let fraction = ((at.y - bar.track.top() - bar.thumb.height() / 2.0) / room).clamp(0.0, 1.0);
+                let target = ((1.0 - fraction) * snapshot.history_size as f32).round() as i64;
+                let by = target - snapshot.display_offset as i64;
+                if by != 0 {
+                    output.inputs.push(TerminalInput::Command(TerminalCommand::Scroll(
+                        by.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    )));
+                }
+            }
+            if !down {
+                self.bar_held = false;
+            }
+            events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::PointerButton { button: PointerButton::Primary, .. } | egui::Event::PointerMoved(_)
+                )
+            });
+        }
         let mapped = if keyboard_owned {
             self.keyboard
                 .map_events(&events, allow_input, reserved, cfg!(target_os = "macos"))
@@ -922,24 +959,25 @@ impl TerminalView {
                 );
             }
         }
-        if snapshot.history_size > 0 {
-            let total = (snapshot.history_size + snapshot.rows).max(1) as f32;
-            let track_height = inner.height().max(0.0);
-            let height = (track_height * snapshot.rows as f32 / total)
-                .max(8.0)
-                .min(track_height);
-            let fraction = 1.0 - snapshot.display_offset as f32 / snapshot.history_size as f32;
-            let top = inner.top() + (track_height - height) * fraction;
+        if let Some(bar) = scrollbar(rect, inner, snapshot) {
+            // Wider under the pointer and while held, as it can be dragged.
+            let hovered = pointer_allowed
+                && ui.input(|input| input.pointer.hover_pos()).is_some_and(|at| bar.grab.contains(at));
+            let width = if hovered || self.bar_held { 6.0 } else { 2.0 / density };
+            let x = pixel_ceil(rect.right() - PADDING.x * 0.5, density);
             canvas_painter.rect_filled(
-                Rect::from_min_size(
-                    pos2(pixel_ceil(rect.right() - PADDING.x * 0.5, density), top),
-                    vec2(2.0 / density, height),
-                ),
-                0.0,
+                Rect::from_min_size(pos2(x + 1.0 - width / 2.0, bar.thumb.top()), vec2(width, bar.thumb.height())),
+                width / 2.0,
                 bedtime_ui::theme::color(theme.palette.muted),
             );
+            if hovered || self.bar_held {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+            }
         }
-        if pointer_allowed && response.hovered() {
+        let on_bar = scrollbar(rect, inner, snapshot).is_some_and(|bar| {
+            self.bar_held || ui.input(|input| input.pointer.hover_pos()).is_some_and(|at| bar.grab.contains(at))
+        });
+        if pointer_allowed && response.hovered() && !on_bar {
             ui.ctx().set_cursor_icon(
                 if allow_input
                     && mouse_reporting(snapshot.modes)
@@ -2915,4 +2953,28 @@ mod tests {
         assert_eq!(wheel_steps(&mut remainder, 10000.0), 32);
         assert_eq!(wheel_steps(&mut remainder, 0.0), 0);
     }
+}
+
+/// The scrollback's bar at the canvas's right edge: its track, its thumb,
+/// and where a press takes it. `None` without scrollback.
+#[derive(Clone, Copy)]
+struct Scrollbar {
+    track: Rect,
+    thumb: Rect,
+    grab: Rect,
+}
+
+fn scrollbar(rect: Rect, inner: Rect, snapshot: &TerminalSnapshot) -> Option<Scrollbar> {
+    if snapshot.history_size == 0 {
+        return None;
+    }
+    let total = (snapshot.history_size + snapshot.rows).max(1) as f32;
+    let track = Rect::from_min_max(pos2(rect.right() - 10.0, inner.top()), pos2(rect.right(), inner.bottom()));
+    let height = (track.height().max(0.0) * snapshot.rows as f32 / total)
+        .max(8.0)
+        .min(track.height().max(0.0));
+    let fraction = 1.0 - snapshot.display_offset as f32 / snapshot.history_size as f32;
+    let top = track.top() + (track.height() - height) * fraction;
+    let thumb = Rect::from_min_size(pos2(track.left(), top), vec2(track.width(), height));
+    Some(Scrollbar { track, thumb, grab: track })
 }
