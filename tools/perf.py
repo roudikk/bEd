@@ -127,14 +127,14 @@ def run(args):
     project = Path(args.project)
     path = project / args.file
     results = {"label": args.label, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "file": args.file}
-    wanted = set(args.scenarios) or {"startup", "open", "idle", "typing", "lines", "zoom", "scroll", "tree", "search", "cpu"}
+    wanted = set(args.scenarios) or {"startup", "open", "idle", "typing", "lines", "zoom", "scroll", "tree", "search", "git", "cpu"}
 
     bed, ready, listed = launch(project)
     try:
         results["startup"] = {"window_ready_s": round(ready, 2), "tree_listed_s": listed and round(listed, 2)}
-        frames(bed)
+        frames(bed, scopes=True)
         took = open_file(bed, path)
-        results["open"] = {"file_shown_s": round(took, 3), **summarize(frames(bed))}
+        results["open"] = {"file_shown_s": round(took, 3), **summarize(frames(bed, scopes=False))}
         bed.wait(30)
         rect = editor_rect(bed)
         cx, cy = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
@@ -214,6 +214,39 @@ def run(args):
             log = frames(bed)
             results["search"] = {"results_s": round(took, 2) if found else None, **summarize(log)}
             bed.key("Escape")
+
+        if "git" in wanted:
+            # The Git panel over a working tree with changes: 60 sources
+            # edited, 300 new files (put back afterwards).
+            import subprocess
+            sources = sorted(project.glob("feature/**/src/commonMain/**/*.kt"))[:60]
+            originals = {f: f.read_bytes() for f in sources}
+            extra = project / "bed-perf-untracked"
+            try:
+                for f in sources:
+                    f.write_bytes(originals[f] + b"\n// bed perf\n")
+                extra.mkdir(exist_ok=True)
+                for i in range(300):
+                    (extra / f"File{i}.kt").write_text(f"package perf\n\nval x{i} = {i}\n")
+                frames(bed, accessibility=True)
+                start = time.monotonic()
+                bed.invoke("git.show")
+                listed = until(bed, lambda: bed.exists(contains=sources[0].name, visible=False), 60, 2)
+                results["git"] = {"changes_listed_s": round(time.monotonic() - start, 2) if listed else None}
+                bed.wait(30)
+                rect = next((w["rect"] for w in bed.widgets() if (w.get("label") or "") == sources[0].name), None)
+                steps = [{"wait": 1}] * 120
+                if rect:
+                    steps += [{"move": {"x": (rect[0] + rect[2]) / 2, "y": rect[3] + 40}}]
+                    steps += [{"scroll": {"x": 0, "y": -40}}] * 60
+                results["git"].update(summarize(measure_frames(bed, steps)))
+            finally:
+                for f, data in originals.items():
+                    f.write_bytes(data)
+                for f in extra.glob("*"):
+                    f.unlink()
+                if extra.exists():
+                    extra.rmdir()
 
         if "cpu" in wanted:
             # Left alone, paced as for a person: CPU seconds over 10 s.
