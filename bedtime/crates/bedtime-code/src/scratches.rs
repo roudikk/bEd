@@ -45,6 +45,7 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("TypeScript", "ts"),
     ("HTML", "html"),
     ("XML", "xml"),
+    ("WGSL", "wgsl"),
 ];
 
 #[derive(Resource, Default)]

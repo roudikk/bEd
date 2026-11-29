@@ -15,6 +15,7 @@ pub(crate) fn query_source(language: &str) -> Option<&'static str> {
         "javascript" => "jsx", "typescript" => "tsx", "tsx" => "tsx", "python" => "python",
         "rust" => "rs", "ruby" => "rb", "kotlin" => "kotlin", "bash" => "sh", "json" => "json",
         "toml" => "toml", "hcl" => "hcl", "html" => "html", "css" => "css",
+        "wesl" => "wesl",
         "markdown" => "markdown",
         "swift" => "swift",
         "dart" => "dart",

@@ -134,6 +134,7 @@ fn language_label(language: Option<&str>) -> &str {
         "cmake" => "CMake",
         "make" => "Makefile",
         "hcl" => "HCL",
+        "wesl" => "WGSL",
         other => other,
     }
 }

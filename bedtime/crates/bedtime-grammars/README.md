@@ -1,15 +1,19 @@
 # Bundled Tree-sitter grammars
 
-One native grammar crate for 30 code/document languages, plus the Markdown inline
+One native grammar crate for 31 code/document languages, plus the Markdown inline
 helper. Generated parsers, external scanners, headers, upstream queries and license
 notices are vendored here. No per-language Rust packages, downloads, Node, or parser
 generation run during Cargo builds. Desktop native builds are the supported target.
 
 The selected languages are Rust, C, C++, C#, Java, Go, Swift, Kotlin, Dart, Python,
 Ruby, PHP, Lua, Bash, PowerShell, JavaScript, TypeScript, TSX, HTML, CSS, JSON, YAML,
-TOML, XML, Markdown, SQL, Dockerfile, CMake, Make and HCL.
+TOML, XML, Markdown, SQL, Dockerfile, CMake, Make, HCL and WGSL/WESL.
 
 ## Provenance and updates
+
+WGSL/WESL comes from the `tree-sitter-wesl` crate itself (not Arborium): its
+record in sources.json has `"layout": "crate"`, and it's reimported with
+`python3 tools/import_grammars.py <registry> --only wesl`.
 
 [sources.json](sources.json) records the pinned Arborium 2.18.2 packages (and
 `tree-sitter-md` 0.5.3 for Markdown inline), registry archive checksums, reported

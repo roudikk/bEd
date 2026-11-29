@@ -149,6 +149,15 @@ pub const KNOWN_SERVERS: &[KnownServer] = &[
         languages: &["dockerfile"],
         home: "https://github.com/rcjsuen/dockerfile-language-server",
     },
+    // WGSL and WESL (and Bevy's shader imports): installed as
+    // `wgsl-analyzer` (cargo install, or a release's binary) on the PATH.
+    KnownServer {
+        name: "wgsl-analyzer",
+        program: "wgsl-analyzer",
+        arguments: &[],
+        languages: &["wesl"],
+        home: "https://github.com/wgsl-analyzer/wgsl-analyzer",
+    },
     KnownServer {
         name: "terraform-ls",
         program: "terraform-ls",

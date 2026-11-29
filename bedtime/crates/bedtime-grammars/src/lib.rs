@@ -359,6 +359,19 @@ pub mod hcl {
     pub const INJECTIONS_QUERY: &str = "";
     pub const LOCALS_QUERY: &str = "";
 }
+/// WGSL with WESL's extensions (tree-sitter-wesl): `.wgsl` and `.wesl`.
+pub mod wesl {
+    unsafe extern "C" {
+        fn bed_tree_sitter_wesl() -> *const ();
+    }
+    pub fn language() -> tree_sitter_language::LanguageFn {
+        // SAFETY: generated Tree-sitter entrypoint; symbols are private to this bundle.
+        unsafe { tree_sitter_language::LanguageFn::from_raw(bed_tree_sitter_wesl) }
+    }
+    pub const HIGHLIGHTS_QUERY: &str = include_str!("../grammars/wesl/highlights.scm");
+    pub const INJECTIONS_QUERY: &str = "";
+    pub const LOCALS_QUERY: &str = include_str!("../grammars/wesl/locals.scm");
+}
 pub mod markdown_inline {
     unsafe extern "C" {
         fn bed_tree_sitter_markdown_inline() -> *const ();

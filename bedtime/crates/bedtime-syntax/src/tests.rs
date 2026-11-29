@@ -72,6 +72,10 @@ const FIXTURES: &[(&str, &str)] = &[
     ),
     ("make", "greet:\n\techo cats\n\techo 42\n"),
     ("hcl", "resource \"cat\" \"momo\" {\n age = 42\n}\n"),
+    (
+        "wesl",
+        "import package::cats::Cat;\nstruct Cat {\n age: u32,\n}\n@fragment\nfn main() -> @location(0) vec4f {\n return vec4f(1.0);\n}\n",
+    ),
 ];
 fn key(revision: u64) -> ObservationKey {
     ObservationKey {

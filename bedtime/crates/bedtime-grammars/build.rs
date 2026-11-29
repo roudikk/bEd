@@ -34,6 +34,7 @@ fn main() {
         "cmake",
         "make",
         "hcl",
+        "wesl",
         "markdown_inline",
     ] {
         let root = Path::new("grammars").join(name);

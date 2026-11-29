@@ -173,6 +173,7 @@ pub(crate) fn fold_kinds(language: &str) -> Option<&'static [&'static str]> {
             "heredoc_body",
         ],
         "hcl" => &["block", "object", "tuple", "comment", "heredoc_template"],
+        "wesl" => &["compound_statement", "struct_body", "switch_body", "block_comment", "import_collection"],
         "toml" => &[
             "table",
             "table_array_element",

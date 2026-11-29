@@ -932,6 +932,8 @@ fn protocol_language(language: &str) -> &str {
         "c-sharp" => "csharp",
         "bash" => "shellscript",
         "tsx" => "typescriptreact",
+        // One grammar for both; servers know WGSL's id.
+        "wesl" => "wgsl",
         language => language,
     }
 }

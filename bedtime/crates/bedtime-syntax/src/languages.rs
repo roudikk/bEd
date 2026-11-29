@@ -31,6 +31,7 @@ pub const LANGUAGES: &[&str] = &[
     "cmake",
     "make",
     "hcl",
+    "wesl",
 ];
 
 pub fn language_name(id_or_path: &str) -> Option<&'static str> {
@@ -81,6 +82,8 @@ pub fn language_name(id_or_path: &str) -> Option<&'static str> {
                 "cmake" => "cmake",
                 "mk" => "make",
                 "tf" | "tfvars" | "hcl" => "hcl",
+                // WESL is WGSL with imports (and more): one grammar for both.
+                "wgsl" | "wesl" => "wesl",
                 other => LANGUAGES.iter().copied().find(|l| *l == other)?,
             }
         }
@@ -140,6 +143,7 @@ pub(crate) fn grammar(name: &str) -> Option<GrammarSource> {
         "cmake" => cmake,
         "make" => make,
         "hcl" => hcl,
+        "wesl" => wesl,
     )?;
     if name == "markdown" {
         source.injections.push_str(
@@ -274,7 +278,7 @@ pub fn comment_tokens(language: &str) -> Option<CommentTokens> {
     const MARKUP: Option<(&str, &str)> = Some(("<!--", "-->"));
     let (line, block) = match language {
         "rust" | "c" | "cpp" | "c-sharp" | "java" | "go" | "swift" | "kotlin" | "dart"
-        | "javascript" | "typescript" | "tsx" | "php" => (Some("//"), C),
+        | "javascript" | "typescript" | "tsx" | "php" | "wesl" => (Some("//"), C),
         "python" => (Some("#"), Some(("\"\"\"", "\"\"\""))),
         "ruby" | "bash" | "yaml" | "toml" | "dockerfile" | "make" => (Some("#"), None),
         "powershell" => (Some("#"), Some(("<#", "#>"))),

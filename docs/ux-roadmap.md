@@ -130,8 +130,9 @@ These came from you during the work; they're done when ticked.
   be after rendering (Windows composition, the driver).
 - [ ] **A file reloaded from disk keeps its folds** (found while testing):
   its text replaced whole, every fold opens, the imports too.
-- [ ] **WGSL and WESL**: highlighting, and a language server (completion,
-  diagnostics) where one is installed.
+- [x] **WGSL and WESL**: highlighting, folds and outline (tree-sitter-wesl,
+  bundled), and wgsl-analyzer as their language server (completion,
+  diagnostics) where it's installed.
 
 ## Editor
 

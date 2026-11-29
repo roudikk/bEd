@@ -258,6 +258,7 @@ pub fn language_id(language: Option<&str>) -> &'static str {
         Some("bash") => "shellscript",
         Some("make") => "makefile",
         Some("hcl") => "terraform",
+        Some("wesl") => "wgsl",
         Some(other) => bedtime_code::syntax::LANGUAGES
             .iter()
             .copied()

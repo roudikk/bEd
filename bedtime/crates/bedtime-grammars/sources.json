@@ -606,5 +606,33 @@
       "src/tree_sitter/array.h": "31e60a1bff6f715afacce03b5b70efe42b58371b4f9595dd4af52a577ff9608c",
       "src/tree_sitter/parser.h": "180b893c8734778fd32f372dfbc27bd6ad1cd2221f26150b31256ff6716320d2"
     }
+  },
+  {
+    "language": "wesl",
+    "package": "tree-sitter-wesl-0.1.0",
+    "layout": "crate",
+    "repository": "https://github.com/webgpu-tools/tree-sitter-wesl",
+    "commit": "6d64eb832bdce3a48594a1cd9737294ea15d2c17",
+    "license": "MIT OR Apache-2.0; portions of grammar.js and src/scanner.c W3C Software and Document License",
+    "license_source": "https://github.com/webgpu-tools/tree-sitter-wesl/tree/6d64eb832bdce3a48594a1cd9737294ea15d2c17",
+    "package_checksum": "5a3c7d1b29fb828379d118b16b1ef735cfad38b17dd3e8e52ac33f1adf3eee7e",
+    "files": {
+      "brackets.scm": "7a5d41f54e587031d0718cb758200a580e18d84d0652284fd224d98eef3f926f",
+      "highlights.scm": "73b6eef0ba0987f5c61b9e4f51a893e5c39151dc409c4e3adb4821478d75f6b1",
+      "indents.scm": "ee75c0480c07b785b6775bf38a934e6fcac563b734ff9baa7b639b400fd5c21a",
+      "injections.scm": "7a2a5f9b28dbde596ea955639ab0905705940cf9c2dcc370b54e4f491172b97a",
+      "LICENSE-APACHE": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+      "LICENSE-MIT": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1",
+      "LICENSE-W3C.md": "d2d7a9947e1ffe79ed0c71ad7ad1198ffb754b259f5792ad90c04ce2625fb995",
+      "locals.scm": "945f234cc377c3ae71d1b343a9e93f4888020c3bba7c00541df7bba7565f0d1c",
+      "outline.scm": "2077ccec076ebcea6386eb803c21637681ecd6214809aad9d1e52bf5ddb112fd",
+      "src/parser.c.gz": "1576b3ff59a2feae634806c02a1515cf71b2d97c71433a313965e516eeaee250",
+      "src/scanner.c": "d738f2fff080fc31ea64f8b5e7ff4aeeebca8a5613b641061b5452491e467b6a",
+      "src/tree_sitter/alloc.h": "b29c1c9fb7cc82f58c84b376df1297d6e2737a1d655fd356db0859e3c29c2fea",
+      "src/tree_sitter/array.h": "5bdf6ed1a78e3409fd443e085ca967a64c188a5d082aaf7f819bccd53a471c94",
+      "src/tree_sitter/parser.h": "180b893c8734778fd32f372dfbc27bd6ad1cd2221f26150b31256ff6716320d2",
+      "textobjects.scm": "8539f1fe4e970976e5d1cbbadad0dc60544f10cdbd4a14f79ac2f5a662f16267",
+      "UPSTREAM.md": "fdaad0607269ea132fb2a8fabcdcd63eceb4d8d749a4014452297b15c60cb096"
+    }
   }
 ]
