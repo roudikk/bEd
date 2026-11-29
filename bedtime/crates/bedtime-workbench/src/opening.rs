@@ -969,8 +969,8 @@ pub struct ViewerDocument<M: DocumentModel> {
     pub revision: u64,
 }
 
-/// The document `panel` shows, if it's ready. While it loads this draws a
-/// spinner; if it couldn't be read, why.
+/// The document `panel` shows, if it's ready. While it loads, nothing (no
+/// spinner); if it couldn't be read, why.
 pub fn viewer_document<M: DocumentModel>(
     ui: &mut bedtime_ui::egui::Ui,
     world: &World,
@@ -981,10 +981,7 @@ pub fn viewer_document<M: DocumentModel>(
     let workbench = world.bedtime();
     let info = workbench.inspect_document(document).ok()?;
     match info.status {
-        DocumentStatus::Loading => {
-            ui.centered_and_justified(|ui| ui.spinner());
-            None
-        }
+        DocumentStatus::Loading => None,
         DocumentStatus::Failed(error) => {
             egui::Frame::NONE.inner_margin(14).show(ui, |ui| {
                 ui.label(format!("This file can't be opened: {error}"));

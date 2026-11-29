@@ -1225,10 +1225,8 @@ fn draw(
     };
     let info = world.bedtime().inspect_document(document).map_err(error)?;
     match info.status {
-        DocumentStatus::Loading => {
-            ui.centered_and_justified(|ui| ui.spinner());
-            return Ok(());
-        }
+        // Read in a moment: nothing shown till then, no spinner.
+        DocumentStatus::Loading => return Ok(()),
         DocumentStatus::Failed(error) => {
             egui::Frame::NONE.inner_margin(14).show(ui, |ui| {
                 ui.label(format!("This file can't be opened: {error}"));
