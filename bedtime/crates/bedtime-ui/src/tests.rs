@@ -366,7 +366,8 @@ fn scroll_track_clears_rounded_corners_without_insetting_content() {
             },
         );
         track = output.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.fill == theme::color(theme.palette.panel_background) => {
+            // The track: a wash of the text's colour (vendor/egui's patch).
+            egui::Shape::Rect(r) if r.fill == ctx.global_style().visuals.text_color().gamma_multiply(0.14) => {
                 Some(r.rect)
             }
             _ => None,
