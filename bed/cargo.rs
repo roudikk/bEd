@@ -107,7 +107,8 @@ fn run_requests(world: &mut World, mut cursor: Local<MessageCursor<RunRequest>>)
         .cloned()
         .collect();
     for request in requests {
-        if request.file.extension().is_none_or(|e| e != "rs") {
+        // Cargo has no Run with Coverage here.
+        if request.file.extension().is_none_or(|e| e != "rs") || request.coverage {
             continue;
         }
         if let Err(error) = run(world, &request) {

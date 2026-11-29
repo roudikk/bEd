@@ -49,6 +49,15 @@ impl Runnable {
 pub struct RunRequest {
     pub file: PathBuf,
     pub runnable: Runnable,
+    /// Run with Coverage: its report read after (a runner that can't, skips it).
+    pub coverage: bool,
+}
+
+impl Runnable {
+    /// Tests, which can run with coverage.
+    pub fn is_test(&self) -> bool {
+        matches!(self.kind, RunnableKind::Test { .. } | RunnableKind::Tests { .. })
+    }
 }
 
 /// How a test went.

@@ -111,6 +111,13 @@ These came from you during the work; they're done when ticked.
   configurations, Zed's tasks.json).
 - [x] **Settings redesigned** as Zed's: a sidebar of sections with search,
   each setting a row with its title, description and control at the right.
+- [x] **Run with Coverage** in a test's gutter menu (as the tree's menu has
+  it), and the gutter menu's items highlighted under the pointer.
+- [ ] **Rendered doc comments don't flicker** to their source and back when
+  detekt (or another tool) rewrites the file.
+- [ ] **Optimize Imports without wildcard imports** (`import a.b.*`), with a
+  setting for it (S, off).
+- [ ] **Alt+Enter offers detekt's fixes** for the finding at the caret.
 
 ## Editor
 

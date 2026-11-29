@@ -62,16 +62,17 @@ pub(crate) fn run_requests(world: &mut World, mut cursor: Local<MessageCursor<Ru
         if !jvm || !crate::detekt::inside(&root, &file) {
             continue;
         }
+        let covered = request.coverage;
         let result = match &request.runnable.kind {
             RunnableKind::Main => run_main(world, &root, &file),
             RunnableKind::Test { class, name } => {
                 let class = class.clone().unwrap_or_default();
                 let filter = format!("{class}.{name}");
-                run_tests(world, &root, &file, &filter, name, &class)
+                run_tests(world, &root, &file, &filter, name, &class, covered)
             }
             RunnableKind::Tests { class } => {
                 let simple = class.rsplit(['.', '$']).next().unwrap_or(class).to_owned();
-                run_tests(world, &root, &file, class, &simple, class)
+                run_tests(world, &root, &file, class, &simple, class, covered)
             }
         };
         if let Err(error) = result {
@@ -185,6 +186,7 @@ fn run_tests(
     filter: &str,
     shown: &str,
     class: &str,
+    covered: bool,
 ) -> Result<(), String> {
     let module = module_folder(root, file).ok_or("It isn't in one of the build's modules")?;
     let source_set = file
@@ -198,7 +200,7 @@ fn run_tests(
         .unwrap_or_else(|| "test".to_owned());
     let task = test_task(&source_set, |set| module.join("src").join(set).is_dir());
     let path = gradle_path(root, &module);
-    let target = RunTarget {
+    let mut target = RunTarget {
         id: format!("test:{path}:{filter}"),
         label: format!("Test {shown}"),
         kind: TargetKind::Test {
@@ -208,6 +210,14 @@ fn run_tests(
         task: Some(format!("{path}:{task}")),
         unavailable: None,
     };
+    // With coverage: its own run, and Kover's report after.
+    if covered {
+        target.id = format!("{}:coverage", target.id);
+        target.label = format!("{} with Coverage", target.label);
+        if let TargetKind::Test { report, .. } = &mut target.kind {
+            *report = Some(format!("{path}:{}", kover_report_task(&task)));
+        }
+    }
     let reports = module.join("build").join("test-results").join(&task);
     crate::start_target(world, &target)?;
     // Running again: not as they last went.
@@ -225,7 +235,7 @@ fn run_tests(
         started: SystemTime::now(),
         names,
         package: false,
-        coverage: None,
+        coverage: covered.then(|| module.clone()),
         running: false,
         ended: false,
     });

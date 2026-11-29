@@ -334,7 +334,7 @@ pub(crate) fn run_mark_clicked(world: &mut World, ui: &egui::Ui, panel: Entity, 
             lines.extensions.contains(&extension)
         });
     if !debugger {
-        world.write_message(RunRequest { file, runnable });
+        world.write_message(RunRequest { file, runnable, coverage: false });
         return;
     }
     let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or_default();
@@ -378,6 +378,35 @@ pub(crate) fn gutter_clicked(world: &mut World, ui: &egui::Ui, panel: Entity, fi
     });
 }
 
+/// One of the gutter popup's items: its icon and label across the popup,
+/// lit under the pointer as a menu's items are.
+fn popup_row(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    icon: bedtime_ui::BuiltinIcon,
+    tint: egui::Color32,
+    label: &str,
+) -> egui::Response {
+    let background = ui.painter().add(egui::Shape::Noop);
+    let row = ui.horizontal(|ui| {
+        ui.set_min_width(ui.available_width());
+        ui.add_space(4.0);
+        context.frame(ui).icon(icon, 14.0, tint);
+        ui.add(egui::Label::new(label).selectable(false));
+        ui.add_space(4.0);
+    });
+    let rect = row.response.rect.expand2(egui::vec2(2.0, 2.0));
+    let response = ui
+        .interact(rect, ui.id().with(("gutter-popup-row", label)), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if response.hovered() || response.has_focus() {
+        let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+        ui.painter().set(background, egui::Shape::rect_filled(rect, 4.0, fill));
+    }
+    response
+}
+
 /// Draw `panel`'s popup, if it has one open.
 pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
     let Some(mut popup) = world.get_resource_mut::<GutterPopup>().and_then(|mut p| p.0.take()) else {
@@ -396,27 +425,34 @@ pub(crate) fn draw_popup(ui: &egui::Ui, world: &mut World, context: &UiContext<'
             egui::Frame::popup(ui.style()).show(ui, |ui| match &mut popup.kind {
                 PopupKind::Run { file, runnable } => {
                     ui.set_min_width(160.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     let green = bedtime_ui::theme::color(context.theme.palette.success);
                     let title = runnable.title();
                     let debug_title = title.replacen("Run", "Debug", 1);
-                    let run = ui
-                        .horizontal(|ui| {
-                            context.frame(ui).icon(bedtime_ui::BuiltinIcon::Play, 14.0, green);
-                            ui.add(egui::Button::new(&title).frame(false))
-                        })
-                        .inner;
-                    let debug = ui
-                        .horizontal(|ui| {
-                            context.frame(ui).icon(bedtime_ui::BuiltinIcon::Debug, 14.0, green);
-                            ui.add(egui::Button::new(&debug_title).frame(false))
-                        })
-                        .inner;
-                    if run.clicked() {
-                        let (file, runnable) = (file.clone(), runnable.clone());
-                        send.push(Box::new(move |world| {
-                            world.write_message(RunRequest { file, runnable });
-                        }));
-                        close = true;
+                    let run = popup_row(ui, context, bedtime_ui::BuiltinIcon::Play, green, &title);
+                    let debug = popup_row(ui, context, bedtime_ui::BuiltinIcon::Debug, green, &debug_title);
+                    // Tests in a JVM build run with coverage (Kover), as the
+                    // tree's Run with Coverage does.
+                    let jvm = file
+                        .extension()
+                        .is_some_and(|e| e == "kt" || e == "java");
+                    let covered = (runnable.is_test() && jvm).then(|| {
+                        popup_row(
+                            ui,
+                            context,
+                            bedtime_ui::BuiltinIcon::Play,
+                            green,
+                            &format!("{title} with Coverage"),
+                        )
+                    });
+                    for (response, coverage) in [(Some(run), false), (covered, true)] {
+                        if response.is_some_and(|response| response.clicked()) {
+                            let (file, runnable) = (file.clone(), runnable.clone());
+                            send.push(Box::new(move |world| {
+                                world.write_message(RunRequest { file, runnable, coverage });
+                            }));
+                            close = true;
+                        }
                     }
                     if debug.clicked() {
                         let (file, runnable) = (file.clone(), runnable.clone());
