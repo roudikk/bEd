@@ -181,6 +181,10 @@ pub const VSCODE: &Keymap = &[
     ("code.quick_definition", &[keys(PRIMARY_SHIFT, KeyCode::KeyI)]),
     // IntelliJ's Go to Implementation.
     ("code.go_to_implementation", &[keys(PRIMARY_ALT, KeyCode::KeyB)]),
+    // IntelliJ's Type Hierarchy (Ctrl+H) and Call Hierarchy (Ctrl+Alt+H;
+    // VS Code's Shift+Alt+H).
+    ("code.type_hierarchy", &[keys(PRIMARY, KeyCode::KeyH)]),
+    ("code.call_hierarchy", &[keys(PRIMARY_ALT, KeyCode::KeyH), keys(SHIFT_ALT, KeyCode::KeyH)]),
     // IntelliJ's Go to Type Declaration and Go to Super Method.
     ("code.go_to_type_definition", &[keys(PRIMARY_SHIFT, KeyCode::KeyB)]),
     ("code.go_to_super", &[keys(PRIMARY, KeyCode::KeyU)]),

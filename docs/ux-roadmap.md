@@ -154,7 +154,7 @@ These came from you during the work; they're done when ticked.
 29. [x] **File Structure popup** (Ctrl+F12): the file's outline, type to
     filter, Enter to go.
 30. [x] **Outline panel** (Zed): a dockable symbol tree that follows the caret.
-31. [ ] **Type / Call hierarchy** from the language server (Ctrl+H,
+31. [x] **Type / Call hierarchy** from the language server (Ctrl+H,
     Ctrl+Alt+H) as trees.
 32. [x] **Go to Implementation(s)** (Ctrl+Alt+B, done) and **Go to Type
     Definition**; **Go to Super** (Ctrl+U).

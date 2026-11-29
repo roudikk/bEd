@@ -230,6 +230,10 @@ struct Capabilities {
     references: bool,
     implementation: bool,
     type_definition: bool,
+    /// `textDocument/prepareCallHierarchy` and the calls.
+    call_hierarchy: bool,
+    /// `textDocument/prepareTypeHierarchy` and the types.
+    type_hierarchy: bool,
     workspace_symbols: bool,
     formatting: bool,
     /// `textDocument/diagnostic`: the server's problems are asked for, not
@@ -395,7 +399,7 @@ impl ServerWorker {
                 "capabilities":{"experimental":{"serverStatusNotification":true,"commands":{"commands":["rust-analyzer.showReferences"]}},"general":{"positionEncodings":["utf-8","utf-16"]},"window":{"workDoneProgress":true},
                 "workspace":{"configuration":true,"workspaceFolders":true,"inlayHint":{"refreshSupport":true},"codeLens":{"refreshSupport":true},"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":[]}},
                 "textDocument":{"synchronization":{"didSave":true,"dynamicRegistration":false},"definition":{"linkSupport":true},
-                    "hover":{"contentFormat":["markdown","plaintext"]},
+                    "hover":{"contentFormat":["markdown","plaintext"]},"callHierarchy":{"dynamicRegistration":false},"typeHierarchy":{"dynamicRegistration":false},
                     "completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"],"insertReplaceSupport":true,"labelDetailsSupport":true,"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}}},
                     "signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["markdown","plaintext"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"publishDiagnostics":{"versionSupport":true},"diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},
                     "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}},"resolveSupport":{"properties":["edit"]},"dataSupport":true,"disabledSupport":true},
@@ -1563,6 +1567,9 @@ impl Runtime {
                         AskKind::Symbols => {
                             Answer::Symbols(super::edits::parse_symbols(value, encoding)?)
                         }
+                        AskKind::PrepareCalls | AskKind::PrepareTypes | AskKind::Calls | AskKind::Types => {
+                            Answer::Hierarchy(super::edits::parse_hierarchy(&value, kind)?)
+                        }
                         AskKind::Format => Answer::Edit(WorkspaceEdit {
                             files: vec![FileEdit {
                                 uri: uri.ok_or("LSP document is detached")?,
@@ -1598,6 +1605,8 @@ impl Runtime {
             AskKind::TypeDefinition => self.capabilities.type_definition,
             AskKind::Format => self.capabilities.formatting,
             AskKind::Symbols => self.capabilities.workspace_symbols,
+            AskKind::PrepareCalls | AskKind::Calls => self.capabilities.call_hierarchy,
+            AskKind::PrepareTypes | AskKind::Types => self.capabilities.type_hierarchy,
         };
         if !self.ready || !provided {
             return Err("This language server can't do that".into());
@@ -1668,6 +1677,22 @@ impl Runtime {
                 json!({"textDocument": document, "position": encoding.position(text, byte)?}),
             ),
             Ask::Symbols { query } => ("workspace/symbol", json!({"query": query})),
+            Ask::PrepareCalls { byte } => (
+                "textDocument/prepareCallHierarchy",
+                json!({"textDocument": document, "position": encoding.position(text, byte)?}),
+            ),
+            Ask::PrepareTypes { byte } => (
+                "textDocument/prepareTypeHierarchy",
+                json!({"textDocument": document, "position": encoding.position(text, byte)?}),
+            ),
+            Ask::Calls { item, incoming } => (
+                if incoming { "callHierarchy/incomingCalls" } else { "callHierarchy/outgoingCalls" },
+                json!({"item": *item}),
+            ),
+            Ask::Types { item, supertypes } => (
+                if supertypes { "typeHierarchy/supertypes" } else { "typeHierarchy/subtypes" },
+                json!({"item": *item}),
+            ),
             Ask::Format { tab_size, spaces } => (
                 "textDocument/formatting",
                 json!({"textDocument": document,
@@ -1937,6 +1962,12 @@ fn capabilities(result: &Value) -> Result<Capabilities, String> {
             .is_some_and(|v| v == true || v.is_object()),
         type_definition: c
             .get("typeDefinitionProvider")
+            .is_some_and(|v| v == true || v.is_object()),
+        call_hierarchy: c
+            .get("callHierarchyProvider")
+            .is_some_and(|v| v == true || v.is_object()),
+        type_hierarchy: c
+            .get("typeHierarchyProvider")
             .is_some_and(|v| v == true || v.is_object()),
         formatting: c
             .get("documentFormattingProvider")

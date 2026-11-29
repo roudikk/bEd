@@ -22,8 +22,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod hierarchy;
 mod related;
 mod usages;
+pub use hierarchy::{CallHierarchy, HierarchyPanel, TypeHierarchy};
 
 pub struct CodeActions;
 impl Action for CodeActions {
@@ -181,6 +183,7 @@ pub(crate) fn install(app: &mut App) {
             .available_when(editing),
         )
         .init_resource::<related::RelatedRenames>()
+        .add_plugins(hierarchy::install)
         .add_modal(related::draw)
         .add_systems(Update, (open_references, related::work, deferred_rename, retry_rename));
 }
@@ -533,6 +536,8 @@ fn label(kind: AskKind) -> &'static str {
         AskKind::Format => "Format",
         AskKind::OrganizeImports => "Optimize Imports",
         AskKind::Symbols => "Search Everywhere",
+        AskKind::PrepareCalls | AskKind::Calls => "Call Hierarchy",
+        AskKind::PrepareTypes | AskKind::Types => "Type Hierarchy",
     }
 }
 
@@ -712,6 +717,7 @@ fn respond(
             }
         }
         Answer::Symbols(symbols) => crate::everywhere::found_symbols(world, origin.ticket, symbols),
+        Answer::Hierarchy(items) => hierarchy::answered(world, panel, kind, items),
         Answer::Done => {}
     }
 }

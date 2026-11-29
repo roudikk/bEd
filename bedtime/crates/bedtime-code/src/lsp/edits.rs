@@ -30,6 +30,58 @@ pub enum Ask {
     Format { tab_size: u32, spaces: bool },
     /// The workspace's symbols matching `query` (Search Everywhere).
     Symbols { query: String },
+    /// The function at `byte`, to show its call hierarchy from.
+    PrepareCalls { byte: usize },
+    /// The type at `byte`, to show its type hierarchy from.
+    PrepareTypes { byte: usize },
+    /// What calls `item` (`incoming`), or what it calls.
+    Calls { item: Arc<Value>, incoming: bool },
+    /// `item`'s supertypes, or its subtypes.
+    Types { item: Arc<Value>, supertypes: bool },
+}
+
+/// A function or type in a hierarchy, as the server gave it (`raw`, to ask
+/// about it again): its name, where it is, what else to say.
+#[derive(Clone, Debug)]
+pub struct HierarchyItem {
+    pub name: String,
+    pub detail: String,
+    /// LSP's `SymbolKind`.
+    pub kind: u64,
+    pub path: std::path::PathBuf,
+    /// Its name's place, from 0.
+    pub line: u32,
+    pub column: u32,
+    pub raw: Arc<Value>,
+}
+
+/// The items in a hierarchy answer: `prepare…`'s items, the `from` of each
+/// incoming call, the `to` of each outgoing one, or the types.
+pub(crate) fn parse_hierarchy(value: &Value, kind: AskKind) -> Result<Vec<HierarchyItem>, String> {
+    let Value::Array(values) = value else {
+        return Ok(Vec::new());
+    };
+    values
+        .iter()
+        .take(2_000)
+        .map(|value| {
+            let item = match kind {
+                AskKind::Calls if value.get("from").is_some() => &value["from"],
+                AskKind::Calls => &value["to"],
+                _ => value,
+            };
+            let start = &item["selectionRange"]["start"];
+            Ok(HierarchyItem {
+                name: item["name"].as_str().unwrap_or("").to_owned(),
+                detail: item["detail"].as_str().unwrap_or("").to_owned(),
+                kind: item["kind"].as_u64().unwrap_or(0),
+                path: super::protocol::location_uri(item["uri"].as_str().ok_or("Missing item URI")?)?.path(),
+                line: start["line"].as_u64().unwrap_or(0) as u32,
+                column: start["character"].as_u64().unwrap_or(0) as u32,
+                raw: Arc::new(item.clone()),
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,6 +96,10 @@ pub enum AskKind {
     TypeDefinition,
     Format,
     Symbols,
+    PrepareCalls,
+    PrepareTypes,
+    Calls,
+    Types,
 }
 
 impl Ask {
@@ -59,6 +115,10 @@ impl Ask {
             Self::TypeDefinition { .. } => AskKind::TypeDefinition,
             Self::Symbols { .. } => AskKind::Symbols,
             Self::Format { .. } => AskKind::Format,
+            Self::PrepareCalls { .. } => AskKind::PrepareCalls,
+            Self::PrepareTypes { .. } => AskKind::PrepareTypes,
+            Self::Calls { .. } => AskKind::Calls,
+            Self::Types { .. } => AskKind::Types,
         }
     }
 }
@@ -71,6 +131,8 @@ pub enum Answer {
     References(Vec<Location>),
     Implementations(Vec<Location>),
     Symbols(Vec<WorkspaceSymbol>),
+    /// A hierarchy's items (`HierarchyItem`).
+    Hierarchy(Vec<HierarchyItem>),
     /// A command ran (its edits, if any, come as `Event::ApplyEdit`).
     Done,
 }
