@@ -12,6 +12,10 @@ pub const CHECK_REFORMAT: u8 = 1;
 /// Run the build's detekt; problems stop the commit.
 pub const CHECK_DETEKT: u8 = 2;
 mod repository;
+/// The conflict markers' reading, the editor's (it's plain `std`).
+#[path = "../../bedtime-code/src/editor/conflicts.rs"]
+#[allow(dead_code)]
+mod conflicts;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -159,6 +163,10 @@ pub enum Operation {
     },
     Continue,
     Abort,
+    /// IntelliJ's Resolve Simple Conflicts: in every conflicted file, the
+    /// conflicts with the sides alike or only one changed from the base are
+    /// resolved; a file left with none is staged.
+    ResolveSimpleConflicts,
     /// Put the working changes (untracked files too) away on the stash.
     Stash,
     /// Stash `index` (0 the newest) back onto the work tree, kept or dropped.

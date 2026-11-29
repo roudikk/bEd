@@ -276,6 +276,53 @@ fn toggle_read_only(
 }
 
 /// Change the focused file's line endings: CRLF to LF, or LF to CRLF.
+/// IntelliJ's Resolve Simple Conflicts, in the focused editor: conflicts
+/// whose sides are alike (or differ only in whitespace), or where only one
+/// side changed from the base, take that side.
+pub struct ResolveSimpleConflicts;
+impl bedtime_workbench::Action for ResolveSimpleConflicts {
+    const KEY: &'static str = "editor.resolve_simple_conflicts";
+    const LABEL: &'static str = "Resolve Simple Conflicts";
+}
+
+fn resolve_simple_conflicts(
+    world: &mut World,
+    invocation: bedtime_workbench::ActionInvocation,
+) -> bedtime_workbench::ActionResult {
+    let panel = invocation
+        .entity
+        .filter(|panel| world.get::<EditorPanel>(*panel).is_some())
+        .ok_or("No editor is focused")?;
+    let document = world
+        .get::<DocumentReference>(panel)
+        .map(DocumentReference::document)
+        .ok_or("No editor is focused")?;
+    let workbench = world.bedtime();
+    let handle = workbench.cast_document::<TextBuffer>(document).map_err(|e| e.to_string())?;
+    let text = workbench.read_document(handle).map_err(|e| e.to_string())?.to_string();
+    let revision = workbench.inspect_document(document).map_err(|e| e.to_string())?.revision;
+    let (resolved, done, left) = super::conflicts::resolve_simple(&text);
+    if done == 0 {
+        return Err(match left {
+            0 => "There are no conflicts in this file".into(),
+            n => format!("None of its {n} conflict(s) is simple: each needs a choice"),
+        });
+    }
+    world
+        .bedtime_mut()
+        .edit_document(
+            handle,
+            revision,
+            BufferEdit::new(0..text.len(), resolved),
+            EditOptions::new("Resolve Simple Conflicts"),
+        )
+        .map_err(|e| e.to_string())?;
+    world.bedtime_mut().notify(bedtime_workbench::Notification::info(format!(
+        "Resolved {done} simple conflict(s); {left} left"
+    )));
+    Ok(())
+}
+
 pub struct ConvertLineEndings;
 impl bedtime_workbench::Action for ConvertLineEndings {
     const KEY: &'static str = "editor.convert_line_endings";
@@ -514,7 +561,12 @@ impl Plugin for CodePlugin {
                 panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
             }),
         )
-        .add_menu_item::<ConvertLineEndings>(StandardMenu::Edit, "code");
+        .add_menu_item::<ConvertLineEndings>(StandardMenu::Edit, "code")
+        .add_action_handler::<ResolveSimpleConflicts>(
+            bedtime_workbench::Handler::new(resolve_simple_conflicts).available_when(|world, panel| {
+                panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
+            }),
+        );
         app.init_resource::<EditorDefaults>()
             .add_action_handler::<ToggleWordWrap>(
                 bedtime_workbench::Handler::new(toggle_word_wrap).available_when(|world, panel| {

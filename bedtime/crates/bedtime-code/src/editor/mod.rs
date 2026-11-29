@@ -9,6 +9,7 @@ pub(super) mod saving;
 pub use saving::FormatAndSave;
 pub(crate) use saving::formatted;
 mod comments;
+pub mod conflicts;
 mod completion;
 mod inline_hint;
 mod inlays;
@@ -244,6 +245,11 @@ pub struct EditorView {
     doc_selection: Option<docs::DocSelection>,
     /// A drag selecting in a rendered doc comment.
     doc_selecting: bool,
+    /// Git's conflicts in the text, at a revision.
+    conflicts: Option<(u64, Vec<conflicts::Conflict>)>,
+    /// The Accept chips painted last frame: where, the conflict's range,
+    /// and what it becomes.
+    conflict_chips: Vec<(egui::Rect, std::ops::Range<usize>, String)>,
     /// Rendered doc comments' heights, at (revision, width, font size).
     doc_heights: Option<((u64, u32, u32), Vec<docs::DocHeight>)>,
     /// The box Column Select last made: its corners (line, column), at
@@ -1258,6 +1264,34 @@ impl EditorView {
                             self.diff.selecting = false;
                         }
                         let pressed = ui.input(|i| i.pointer.primary_pressed());
+                        // A conflict's Accept chip: that side kept (one
+                        // undoable edit), the press taken.
+                        let chip = (response.hovered() && pressed && !box_press)
+                            .then(|| ui.input(|i| i.pointer.interact_pos()))
+                            .flatten()
+                            .and_then(|p| self.conflict_chips.iter().find(|(rect, ..)| rect.contains(p)).cloned());
+                        if let Some((_, range, replacement)) = &chip
+                            && range.end <= snapshot.text.len()
+                            && let Ok(caret) = TextSelection::caret(&snapshot.text, range.start)
+                        {
+                            self.cancel_composition(session, id);
+                            response.request_focus();
+                            session.end_undo_group();
+                            let _ = self.apply_edit(
+                                id,
+                                session,
+                                &mut snapshot,
+                                TextEdit {
+                                    range: range.clone(),
+                                    replacement: replacement.clone(),
+                                },
+                                caret,
+                                now,
+                            );
+                            session.end_undo_group();
+                            self.conflict_chips.clear();
+                        }
+                        let pressed = pressed && chip.is_none();
                         // In a rendered doc comment: select its text, the
                         // caret staying where it is.
                         let doc_press = (response.hovered() && pressed && !box_press)
@@ -2653,6 +2687,83 @@ impl EditorView {
                                     }
                                     painter.galley(at, galley, color);
                                     x += size.x + 16.0;
+                                }
+                            }
+                        }
+                        // Git's conflicts: each side tinted, and on the
+                        // <<<<<<< line, Accept Current / Incoming / Both.
+                        self.conflict_chips.clear();
+                        if geometry.diff.is_none() && geometry.rows() > 0 && snapshot.text.len() < 8 << 20 {
+                            if self.conflicts.as_ref().is_none_or(|(at, _)| *at != snapshot.revision) {
+                                let text = snapshot.text.to_string();
+                                let found = if text.contains("<<<<<<<") {
+                                    conflicts::parse(&text)
+                                } else {
+                                    Vec::new()
+                                };
+                                self.conflicts = Some((snapshot.revision, found));
+                            }
+                            let found = self.conflicts.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
+                            if !found.is_empty() {
+                                let text = snapshot.text.to_string();
+                                let font = egui::FontId::new(metrics.font.size * 0.86, metrics.font.family.clone());
+                                let ours = egui::Color32::from_rgb(0x5F, 0xB3, 0x6A);
+                                let theirs = egui::Color32::from_rgb(0x56, 0x9C, 0xD6);
+                                let pointer = ui.input(|i| i.pointer.hover_pos());
+                                for row in first..=last.min(geometry.rows() - 1) {
+                                    let segment = geometry.segment(row);
+                                    let line_start = snapshot.text.line_start(segment.line);
+                                    let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
+                                    let band = egui::Rect::from_min_size(
+                                        egui::pos2(origin.x, y),
+                                        egui::vec2(viewport.width().max(1.0) + 4000.0, metrics.height),
+                                    );
+                                    for conflict in &found {
+                                        if !conflict.range.contains(&line_start) {
+                                            continue;
+                                        }
+                                        let tint = if conflict.current.contains(&line_start) {
+                                            Some(ours)
+                                        } else if conflict.incoming.contains(&line_start) {
+                                            Some(theirs)
+                                        } else {
+                                            None
+                                        };
+                                        painter.rect_filled(
+                                            band,
+                                            0.0,
+                                            tint.map_or(ui.visuals().weak_text_color().gamma_multiply(0.06), |c| c.gamma_multiply(0.14)),
+                                        );
+                                        // The chips, after the <<<<<<< line.
+                                        if line_start != conflict.range.start || segment.bytes.start != line_start {
+                                            continue;
+                                        }
+                                        let line_range = snapshot.text.line_range(segment.line);
+                                        let column = geometry.column_for(line_range.end, true);
+                                        let mut x = origin.x + 8.0 + (column as f32 + 2.0) * metrics.cell;
+                                        for (label, take, ink) in [
+                                            ("Accept Current", conflicts::Take::Current, ours),
+                                            ("Accept Incoming", conflicts::Take::Incoming, theirs),
+                                            ("Accept Both", conflicts::Take::Both, ui.visuals().text_color()),
+                                        ] {
+                                            let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), ink);
+                                            let size = galley.size();
+                                            let at = egui::pos2(x + 6.0, y + (metrics.height - size.y) / 2.0);
+                                            let chip = egui::Rect::from_min_size(at, size).expand2(egui::vec2(6.0, 2.0));
+                                            let hovered = pointer.is_some_and(|p| chip.contains(p));
+                                            painter.rect_filled(chip, 5.0, ink.gamma_multiply(if hovered { 0.30 } else { 0.16 }));
+                                            painter.galley(at, galley, ink);
+                                            self.conflict_chips.push((
+                                                chip,
+                                                conflict.range.clone(),
+                                                conflicts::resolve(&text, conflict, take),
+                                            ));
+                                            if hovered {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
+                                            x += size.x + 18.0;
+                                        }
+                                    }
                                 }
                             }
                         }

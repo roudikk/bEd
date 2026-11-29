@@ -220,8 +220,10 @@ These came from you during the work; they're done when ticked.
 54. [x] **Commit checks**: reformat, optimize imports, run detekt, before
     commit (S per check). In the commit button's menu (and settings): Reformat
     code (rustfmt / ktlint, imports too) and Run detekt.
-55. [ ] **Resolve conflicts**: three-way merge view, Accept Yours/Theirs,
-    **Resolve All Simple Conflicts** (IntelliJ 2026.2).
+55. [x] **Resolve conflicts**: three-way merge view, Accept Yours/Theirs,
+    **Resolve All Simple Conflicts** (IntelliJ 2026.2). In the editor each
+    conflict's sides are tinted with Accept Current / Incoming / Both chips;
+    Resolve Simple Conflicts in the editor and in the Git panel (all files).
 56. [x] **Automatic fetch** (S, every 5 min) (Zed 1.28) with behind/ahead in the
     status bar.
 57. [x] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).

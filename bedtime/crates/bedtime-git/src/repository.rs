@@ -1425,6 +1425,49 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
                 }
             }
         }
+        Operation::ResolveSimpleConflicts => {
+            let conflicted: Vec<String> = repo
+                .entries()?
+                .entries
+                .iter()
+                .filter(|entry| entry.conflicted)
+                .map(|entry| entry.path.clone())
+                .collect();
+            let (mut resolved, mut left, mut staged) = (0, 0, Vec::new());
+            for path in &conflicted {
+                let absolute = repo.path(path)?;
+                // With the base in the markers, to tell one side's change.
+                if repo.checked(&["checkout", "--conflict=diff3", "--", path], None).is_err() {
+                    continue;
+                }
+                let Ok(text) = fs::read_to_string(&absolute) else {
+                    continue;
+                };
+                let (out, done, remaining) = crate::conflicts::resolve_simple(&text);
+                resolved += done;
+                left += remaining;
+                if done > 0 {
+                    fs::write(&absolute, out)?;
+                }
+                if remaining == 0 && !crate::conflicts::parse(&fs::read_to_string(&absolute)?).is_empty() {
+                    continue;
+                }
+                if remaining == 0 {
+                    staged.push(path.as_str());
+                }
+            }
+            if !staged.is_empty() {
+                let mut args = vec!["add", "--"];
+                args.extend(staged.iter().copied());
+                repo.checked(&args, None)?;
+            }
+            Ok(Output::Done {
+                output: format!(
+                    "Resolved {resolved} simple conflict(s); {} file(s) done and staged; {left} conflict(s) left to resolve by hand",
+                    staged.len()
+                ),
+            })
+        }
         Operation::Continue => match repo.operation() {
             RepositoryOperation::Rebase => repo.done(&["rebase", "--continue"], None),
             RepositoryOperation::CherryPick => repo.done(&["cherry-pick", "--continue"], None),

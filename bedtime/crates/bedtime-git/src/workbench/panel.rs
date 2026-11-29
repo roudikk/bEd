@@ -670,6 +670,14 @@ fn draw_header(
                 {
                     session.confirmation = Some(Operation::Abort);
                 }
+                if view.status.entries.iter().any(|entry| entry.conflicted)
+                    && ui
+                        .add_enabled(enabled, egui::Button::new("Resolve Simple Conflicts"))
+                        .on_hover_text("In every conflicted file: conflicts whose sides are alike, or where only one side changed, are resolved; a file left with none is staged")
+                        .clicked()
+                {
+                    *action = Some(Action::Operation(Operation::ResolveSimpleConflicts));
+                }
             });
         }
     }

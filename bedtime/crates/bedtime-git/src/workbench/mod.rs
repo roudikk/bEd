@@ -488,7 +488,7 @@ fn begin(world: &mut World, session: &mut GitSession, operation: Operation) -> R
             | Operation::DiscardRange { path, .. }
             | Operation::DiscardHunk { path, .. }
             | Operation::Resolve { path, .. } => path == relative.as_ref(),
-            Operation::Abort => true,
+            Operation::Abort | Operation::ResolveSimpleConflicts => true,
             _ => false,
         };
         if (save || replaces) && (info.has_drafts || info.conflict) {
