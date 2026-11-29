@@ -368,8 +368,61 @@ impl FuzzyQuery {
         if wanted < query.len() {
             return None;
         }
-        score_chars(label, query)
+        // The query as it's written, somewhere in the label: above any
+        // scattering of its letters (`firebase` finds `firebase-push.js`
+        // before `feature/…/HomeNavBarChatSelected.png`).
+        if let Some(found) = contiguous(label, query) {
+            return Some(found);
+        }
+        score_chars(label, query).map(|(score, matched)| {
+            // Letters all in the last part of a path (its file's name) beat
+            // letters spread over its folders.
+            let name_start = label.chars().count() - label.rsplit(['/', '\\']).next().unwrap_or(label).chars().count();
+            let in_name = matched.first().is_some_and(|&first| first >= name_start);
+            (score + if in_name { 30 } else { 0 }, matched)
+        })
     }
+}
+
+/// `query` as a run of `label`'s characters (ignoring case), scored above
+/// any scattered match: more in the label's last part (a path's file name),
+/// at its start or a word's, in a shorter label.
+fn contiguous(label: &str, query: &[char]) -> Option<(i32, Vec<usize>)> {
+    let chars: Vec<char> = label.chars().collect();
+    let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    if query.len() > lower.len() {
+        return None;
+    }
+    let name_start = chars
+        .iter()
+        .rposition(|c| *c == '/' || *c == '\\')
+        .map_or(0, |at| at + 1);
+    let mut best: Option<(i32, usize)> = None;
+    for start in 0..=lower.len() - query.len() {
+        if lower[start..start + query.len()] != *query {
+            continue;
+        }
+        let boundary = start == 0
+            || !chars[start - 1].is_alphanumeric()
+            || (chars[start - 1].is_lowercase() && chars[start].is_uppercase());
+        let mut score = 1000;
+        if start >= name_start {
+            score += 400;
+            if start == name_start {
+                score += 200;
+            }
+        }
+        if boundary {
+            score += 100;
+        }
+        if best.is_none_or(|(best, _)| score > best) {
+            best = Some((score, start));
+        }
+    }
+    let (score, start) = best?;
+    // Shorter labels are closer matches.
+    let score = score - (chars.len() as i32 - query.len() as i32).min(200) / 2;
+    Some((score, (start..start + query.len()).collect()))
 }
 
 fn score_chars(label: &str, query: &[char]) -> Option<(i32, Vec<usize>)> {
@@ -398,6 +451,9 @@ fn score_chars(label: &str, query: &[char]) -> Option<(i32, Vec<usize>)> {
         }
         if previous.is_some_and(|p| p + 1 == index) {
             score += 5;
+        } else if previous.is_some() {
+            // A jump over other letters.
+            score -= 3;
         }
         previous = Some(index);
         matched.push(index);
@@ -427,6 +483,18 @@ mod tests {
         let (plain, _) = fuzzy("spare", "sp").unwrap();
         assert!(camel > 0 && plain > 0);
         assert_eq!(fuzzy("Cat", "CAT").unwrap().1, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn a_query_written_whole_beats_its_letters_scattered() {
+        let score = |label: &str| fuzzy(label, "firebase").unwrap().0;
+        let scattered = score("feature/home/impl/src/screenshots/phone/HomeNavBarChatSelected.png");
+        let pushed = score("webApp/src/webMain/resources/firebase-push.js");
+        let named = score("firebase.json");
+        assert!(named > pushed && pushed > scattered, "{named} {pushed} {scattered}");
+        // In a file's name beats in a folder's.
+        assert!(score("a/b/firebase.kt") > score("firebase/b/other.kt"));
+        assert_eq!(fuzzy("a/firebase.kt", "base").unwrap().1, vec![6, 7, 8, 9]);
     }
 
     struct Words(Vec<&'static str>, Vec<usize>);
