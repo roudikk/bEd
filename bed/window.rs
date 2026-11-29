@@ -38,9 +38,10 @@ impl Plugin for BedWindowPlugin {
             .register_setting::<titlebar::WindowMenu>()
             .register_setting::<titlebar::CompactMenu>()
             .register_setting::<titlebar::TitleBarShown>()
+            .register_setting::<titlebar::TabRows>()
             .add_systems(Startup, setup)
             // The native menu bar is installed (or not) after startup.
-            .add_systems(Update, titlebar::fit);
+            .add_systems(Update, (titlebar::fit, titlebar::sync_tab_rows));
         bedtime::workbench::ActionAppExt::add_action_handler::<titlebar::ToggleTitleBar>(
             app,
             bedtime::workbench::Handler::new(titlebar::toggle_title_bar),

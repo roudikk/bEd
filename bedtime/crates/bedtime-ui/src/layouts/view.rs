@@ -1307,8 +1307,52 @@ fn draw(
             .find(|(e, _, _, _)| *e == group.entity)
             .unwrap();
         let show_tabs = shows_tab_bar(settings.tab_bar, group.tabs.len(), areas);
+        let painter = frame.ui.painter().clone();
+        let font = egui::FontId::proportional(frame.metrics.font_size);
+        let labels: Vec<_> = group
+            .tabs
+            .iter()
+            .map(|t| {
+                // Measure and paint the same shaped label, including italics.
+                let extra = 45.0
+                    + if t.dirty { 8.0 } else { 0.0 }
+                    + if t.icon.is_some() {
+                        frame.metrics.font_size + 5.0
+                    } else {
+                        0.0
+                    };
+                let (galley, elided) =
+                    t.fitted_label(&painter, font.clone(), MAX_TAB_WIDTH - extra);
+                let width = (galley.size().x + extra).clamp(70.0, MAX_TAB_WIDTH);
+                (t, galley, width, elided)
+            })
+            .collect();
+        let row_height = frame.metrics.font_size + 19.0;
+        // Tabs in rows (IntelliJ's multiple rows): each tab's row and its
+        // left in it, a row taking tabs while they fit across the area.
+        let wrapped: Option<Vec<(usize, f32)>> = (show_tabs && settings.tab_rows).then(|| {
+            let room = (s.width() - 2.0 * TAB_INSET - if maximized.is_some() { 40.0 } else { 0.0 }).max(1.0);
+            let mut row = 0;
+            let mut left = 0.0;
+            labels
+                .iter()
+                .map(|(_, _, width, _)| {
+                    if left > 0.0 && left + width > room {
+                        row += 1;
+                        left = 0.0;
+                    }
+                    let at = (row, left);
+                    left += width;
+                    at
+                })
+                .collect()
+        });
+        let rows = wrapped
+            .as_ref()
+            .and_then(|at| at.last())
+            .map_or(1, |(row, _)| row + 1);
         let bar_height = if show_tabs {
-            frame.metrics.font_size + 19.0
+            row_height * rows as f32
         } else {
             0.0
         };
@@ -1366,7 +1410,6 @@ fn draw(
         if !show_tabs {
             continue;
         }
-        let painter = frame.ui.painter().clone();
         painter.line_segment(
             [
                 egui::pos2(s.min.x + 1.0, bar.max.y),
@@ -1387,29 +1430,13 @@ fn draw(
         };
         // The first pill as far from the area's edge as from the bar's top.
         let tabs_min = bar.min + Vec2::X * (TAB_INSET - TAB_GAP * 0.5);
-        let font = egui::FontId::proportional(frame.metrics.font_size);
-        let labels: Vec<_> = group
-            .tabs
-            .iter()
-            .map(|t| {
-                // Measure and paint the same shaped label, including italics.
-                let extra = 45.0
-                    + if t.dirty { 8.0 } else { 0.0 }
-                    + if t.icon.is_some() {
-                        frame.metrics.font_size + 5.0
-                    } else {
-                        0.0
-                    };
-                let (galley, elided) =
-                    t.fitted_label(&painter, font.clone(), MAX_TAB_WIDTH - extra);
-                let width = (galley.size().x + extra).clamp(70.0, MAX_TAB_WIDTH);
-                (t, galley, width, elided)
-            })
-            .collect();
         let total: f32 = labels.iter().map(|(_, _, w, _)| *w).sum();
         let available = (bar.max.x - tabs_min.x).max(1.0);
         let scroll = state.tab_scroll.entry(group.entity).or_default();
-        if Rect::from_corners(tabs_min, bar.max).contains(mouse) {
+        if wrapped.is_some() {
+            // Every tab shows: nothing to scroll.
+            scroll.offset = 0.0;
+        } else if Rect::from_corners(tabs_min, bar.max).contains(mouse) {
             let delta = frame.ui.input(|i| i.smooth_scroll_delta);
             scroll.offset -= delta.x + delta.y;
             if matches!(state.gesture, Some(Gesture::Tab { dragging: true, .. }))
@@ -1446,7 +1473,20 @@ fn draw(
             tabs_min,
             bar.max + Vec2::Y / frame.ui.ctx().pixels_per_point(),
         )));
-        for (tab, galley, width, _) in labels {
+        let whole_bar = bar;
+        for (index, (tab, galley, width, _)) in labels.into_iter().enumerate() {
+            // In rows, the tab's own row is its bar.
+            let bar = match &wrapped {
+                Some(at) => {
+                    let (row, left) = at[index];
+                    x = tabs_min.x + left;
+                    Rect::from_corners(
+                        Vec2::new(whole_bar.min.x, whole_bar.min.y + row_height * row as f32),
+                        Vec2::new(whole_bar.max.x, whole_bar.min.y + row_height * (row + 1) as f32),
+                    )
+                }
+                None => whole_bar,
+            };
             let target = Rect::from_corners(
                 Vec2::new(x, bar.min.y + PANEL_BORDER_WIDTH),
                 Vec2::new(

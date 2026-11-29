@@ -32,6 +32,22 @@ settings! {
             visible: |world, _| world.resource::<Settings>().get::<WindowMenu>(),
             apply: |world, _| fit(world),
         }
+        /// Tabs in more rows when they don't fit across an area (IntelliJ's
+        /// Multiple rows), rather than scrolling in one.
+        pub TabRows: bool {
+            default: false,
+            key: "tabs.rows",
+            label: "Tabs in multiple rows",
+            description: "Tabs that don't fit across an area wrap into more rows, so every tab shows, rather than scrolling in one row",
+            apply: |world, on| {
+                let mut surfaces = world.query::<&mut bedtime::workbench::LayoutSurface>();
+                for mut surface in surfaces.iter_mut(world) {
+                    if surface.tab_rows != *on {
+                        surface.tab_rows = *on;
+                    }
+                }
+            },
+        }
         /// The window's title bar (Zed's `title_bar.show`): off, the panels
         /// take the whole window. Its tools stay a keystroke away (the
         /// command palette, Ctrl+Shift+P), and Toggle Title Bar brings it
@@ -42,6 +58,20 @@ settings! {
             label: "Title bar",
             description: "The bar across the window's top with the menu, the tools and the window's buttons. Off, the panels take the whole window (Toggle Title Bar in the command palette brings it back)",
             apply: |world, _| fit(world),
+        }
+    }
+}
+
+/// The window's surface wraps its tabs as `TabRows` says (the surface may
+/// come after the setting is applied).
+pub fn sync_tab_rows(
+    settings: Res<Settings>,
+    mut surfaces: Query<&mut bedtime::workbench::LayoutSurface>,
+) {
+    let on = settings.get::<TabRows>();
+    for mut surface in &mut surfaces {
+        if surface.tab_rows != on {
+            surface.tab_rows = on;
         }
     }
 }

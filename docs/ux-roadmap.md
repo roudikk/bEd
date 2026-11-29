@@ -260,7 +260,8 @@ These came from you during the work; they're done when ticked.
 79. [x] **Tabs**: Pin Tab (kept at the front, a pin for its ×, left by Close
     Others/All), preview (italic) tab that's replaced, Close Unmodified Tabs,
     tab limit (S, off).
-79b. [ ] **Tabs in multiple rows** (S).
+79b. [x] **Tabs in multiple rows** (S): Tabs in multiple rows (tabs.rows, off)
+    wraps tabs that don't fit across an area into more rows.
 80. [x] **Keymap viewer/editor** in settings, with conflicts shown: their
     count, "Also bound to" under each, and an Only conflicts filter.
 81. [x] **Notifications history** panel.

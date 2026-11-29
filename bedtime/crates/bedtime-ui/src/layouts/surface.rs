@@ -34,6 +34,9 @@ pub struct LayoutSurface {
     pub layout_editing: bool,
     pub panel_creation: bool,
     pub panel_closure: bool,
+    /// Tabs that don't fit across an area wrap into more rows, rather than
+    /// scrolling in one.
+    pub tab_rows: bool,
 }
 
 impl Default for LayoutSurface {
@@ -51,6 +54,7 @@ impl Default for LayoutSurface {
             layout_editing: true,
             panel_creation: true,
             panel_closure: true,
+            tab_rows: false,
         }
     }
 }
