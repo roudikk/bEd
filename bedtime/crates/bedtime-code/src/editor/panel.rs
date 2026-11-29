@@ -805,9 +805,10 @@ pub struct EditorPanel {
     focused: bool,
     #[reflect(ignore)]
     drawn: u64,
-    /// What can run in the text (and its revision), for the gutter.
+    /// What can run in the text, for the gutter, and the revision and
+    /// language it was found at (`None`: not looked for yet).
     #[reflect(ignore)]
-    runnables: (u64, Vec<crate::runnables::Runnable>),
+    runnables: (Option<(u64, &'static str)>, Vec<crate::runnables::Runnable>),
     /// What can be implemented in the text (and its revision), for the
     /// gutter's "Is implemented by" marks.
     #[reflect(ignore)]
@@ -855,13 +856,15 @@ fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, r
         editor.view.marks.clear();
         return;
     };
-    if editor.runnables.0 != revision || editor.runnables.1.is_empty() && revision == 0 {
+    // Once per revision: it reads the whole text. (A file without any was
+    // read again every frame while its revision was 0.)
+    if editor.runnables.0 != Some((revision, language)) {
         let workbench = world.bedtime();
         let text = workbench
             .cast_document::<TextBuffer>(document)
             .and_then(|handle| workbench.read_document(handle).map(|text| text.to_string()))
             .unwrap_or_default();
-        editor.runnables = (revision, runnables::find(language, &text));
+        editor.runnables = (Some((revision, language)), runnables::find(language, &text));
         editor.implementables = (revision, crate::hierarchy::find(language, &text));
     }
     let results = world.get_resource::<runnables::TestResults>();
