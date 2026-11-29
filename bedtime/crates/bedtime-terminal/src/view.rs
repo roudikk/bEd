@@ -968,9 +968,12 @@ impl TerminalView {
         theme: &Theme,
         inputs: &mut Vec<TerminalInput>,
     ) {
+        // Files dragged from bEd itself (the tree, the Git panel) too.
+        let inner = egui::DragAndDrop::payload::<bedtime_workbench::PanelFactoryPayload>(ui.ctx())
+            .and_then(|payload| payload.content::<bedtime_workbench::DraggedPaths>());
         let (hovering, dropped) = ui.input(|input| {
             (
-                !input.raw.hovered_files.is_empty(),
+                !input.raw.hovered_files.is_empty() || inner.is_some(),
                 input
                     .raw
                     .dropped_files
@@ -990,6 +993,13 @@ impl TerminalView {
             return;
         }
         bedtime_workbench::PanelFactoryPayload::reserve_for_content(ui.ctx());
+        let dropped = match inner {
+            Some(inner) if dropped.is_empty() && ui.input(|i| i.pointer.primary_released()) => {
+                egui::DragAndDrop::take_payload::<bedtime_workbench::PanelFactoryPayload>(ui.ctx());
+                inner.paths.clone()
+            }
+            _ => dropped,
+        };
         if dropped.is_empty() {
             bedtime_ui::paint_drop_overlay(
                 &ui.painter().with_clip_rect(clip),

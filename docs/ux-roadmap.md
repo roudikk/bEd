@@ -213,7 +213,7 @@ These came from you during the work; they're done when ticked.
 56. [x] **Automatic fetch** (S, every 5 min) (Zed 1.28) with behind/ahead in the
     status bar.
 57. [x] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).
-58. [ ] **Drag files from the Git panel** into the terminal or an editor
+58. [x] **Drag files from the Git panel** into the terminal or an editor
     (Zed 1.28).
 59. [x] **File History** (Show History for a file, done; for a selection) and
     **Compare with Branch**. Show History for Selection

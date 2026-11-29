@@ -1300,6 +1300,16 @@ fn draw_row(
                             }
                         }
                     };
+                    // Dragged out: onto the layout it opens the file; onto a
+                    // terminal, its path is typed.
+                    let response = response.interact(egui::Sense::click_and_drag());
+                    if response.drag_started() && !view.status.root.is_empty() {
+                        let file = bedtime_host::plain_path(&std::path::Path::new(&view.status.root).join(&entry.path));
+                        response.dnd_set_drag_payload(PanelFactoryPayload::with_content(
+                            open_files_factory(vec![file.clone()]),
+                            DraggedPaths { paths: vec![file] },
+                        ));
+                    }
                     if response.clicked() {
                         panel.selected = Some(entry.path.clone());
                         *action = Some(Action::Diff(entry.path.clone(), side, false));

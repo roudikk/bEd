@@ -45,13 +45,40 @@ pub(crate) fn clipboard_paste(
     }
 }
 
-/// Paths separated by spaces, each escaped for POSIX shells.
+/// Paths separated by spaces, each escaped for POSIX shells (on Windows,
+/// quoted as PowerShell and cmd read them).
 pub(crate) fn paths_text(paths: &[impl AsRef<Path>]) -> String {
     paths
         .iter()
-        .map(|path| shell_escape(&path.as_ref().to_string_lossy()))
+        .map(|path| {
+            let path = path.as_ref().to_string_lossy();
+            if cfg!(windows) {
+                windows_quote(&path)
+            } else {
+                shell_escape(&path)
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A Windows path as PowerShell and cmd both read it: without the verbatim
+/// `\\?\` prefix, its backslashes as they are (separators there, not
+/// escapes), in double quotes when it has a space or a character either
+/// shell would take for its own.
+pub(crate) fn windows_quote(path: &str) -> String {
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    if path.contains([
+        ' ', '\t', '&', '(', ')', '[', ']', '{', '}', ';', ',', '\'', '`', '$', '@', '#', '^', '%',
+        '!',
+    ]) {
+        format!("\"{path}\"")
+    } else {
+        path
+    }
 }
 
 /// Backslash-escape shell metacharacters, as Terminal.app does for a dropped
@@ -157,7 +184,7 @@ b'\''c'"
         );
         assert_eq!(
             paths_text(&[PathBuf::from("/a b"), PathBuf::from("/c")]),
-            r"/a\ b /c"
+            if cfg!(windows) { r#""/a b" /c"# } else { r"/a\ b /c" }
         );
     }
 
@@ -169,7 +196,7 @@ b'\''c'"
             .unwrap();
         assert_eq!(
             clipboard_paste(Some(&mut clipboard), Some("a b.rs".into())).unwrap(),
-            Some(r"/project/a\ b.rs /x".into())
+            Some(if cfg!(windows) { r#""/project/a b.rs" /x"# } else { r"/project/a\ b.rs /x" }.into())
         );
         clipboard.write_text("echo hi").unwrap();
         assert_eq!(
@@ -206,5 +233,12 @@ b'\''c'"
         assert_eq!(decoded.dimensions(), (2, 1));
         assert_eq!(decoded.into_raw(), image.rgba);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn windows_paths_keep_their_backslashes_and_lose_the_verbatim_prefix() {
+        assert_eq!(windows_quote(r"\\?\C:\Users\me\a.txt"), r"C:\Users\me\a.txt");
+        assert_eq!(windows_quote(r"C:\My Files\a.txt"), r#""C:\My Files\a.txt""#);
+        assert_eq!(windows_quote(r"\\?\UNC\server\share\a"), r"\\server\share\a");
     }
 }
