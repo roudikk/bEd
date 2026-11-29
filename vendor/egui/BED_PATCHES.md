@@ -140,6 +140,13 @@ checks that opening tooltips keep identical glyph positions, bounds, layout
 jobs and texture coordinates while opacity changes. The gallery smoke captures opening,
 late and settled menus/tooltips at a deterministic 60 Hz.
 
+## Scroll bar track
+
+`src/containers/scroll_area.rs` paints a scroll bar's track in the text's
+colour at 14% of the style's background opacity, not in
+`extreme_bg_color`: bEd's themes make that the panel's own colour, so the
+track never showed, even with the pointer on the bar.
+
 When upgrading, compare against the recorded upstream package, reapply only the
 changes described here, update provenance and run these checks. Keep
 application themes, Bevy integration and workbench semantics outside this crate.

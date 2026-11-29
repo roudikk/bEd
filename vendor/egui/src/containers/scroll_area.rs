@@ -1495,11 +1495,14 @@ impl Prepared {
                 } else {
                     visuals.bg_fill
                 };
+                // Bed: the track is a wash of the text's colour, so it shows
+                // on any panel (`extreme_bg_color` is the panel's own colour
+                // in bEd's themes: hovering the bar showed nothing).
                 let background_color = ui.ctx().animate_color_with_time(
                     id.with((d, "scrollbar-background")),
                     ui.visuals()
-                        .extreme_bg_color
-                        .gamma_multiply(background_opacity),
+                        .text_color()
+                        .gamma_multiply(0.14 * background_opacity),
                     ui.style().animation_time,
                 );
                 let handle_color = ui.ctx().animate_color_with_time(
