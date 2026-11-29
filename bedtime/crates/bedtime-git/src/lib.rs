@@ -2,6 +2,15 @@
 //! Call `execute` from a worker, or use `Job`; neither API performs UI work.
 pub mod history;
 mod process;
+
+/// What's done to the staged files before a commit (IntelliJ's Before
+/// Commit checks): `CHECK_REFORMAT` and `CHECK_DETEKT`, set from settings.
+pub static COMMIT_CHECKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Reformat the staged files (and so tidy their imports): rustfmt for Rust,
+/// ktlint for Kotlin where it's installed.
+pub const CHECK_REFORMAT: u8 = 1;
+/// Run the build's detekt; problems stop the commit.
+pub const CHECK_DETEKT: u8 = 2;
 mod repository;
 
 use serde::{Deserialize, Serialize};

@@ -56,6 +56,22 @@ bedtime_workbench::settings! {
             description: "History shows how long ago (3d) rather than the date",
             apply: |_world, on| history::RELATIVE_DATES.store(*on, Ordering::Relaxed),
         }
+        /// IntelliJ's Before Commit: Reformat code (and tidy imports).
+        pub CommitReformat: bool {
+            default: false,
+            key: "git.commit_reformat",
+            label: "Reformat before commit",
+            description: "Staged files are reformatted (rustfmt for Rust, ktlint for Kotlin where it's installed), which also tidies their imports, and staged again before committing. Files only partly staged are left alone",
+            apply: |_world, on| set_check(crate::CHECK_REFORMAT, *on),
+        }
+        /// IntelliJ's Before Commit: Run detekt.
+        pub CommitDetekt: bool {
+            default: false,
+            key: "git.commit_detekt",
+            label: "Run detekt before commit",
+            description: "With Kotlin staged, the build's detekt task runs first; if it finds problems, nothing is committed",
+            apply: |_world, on| set_check(crate::CHECK_DETEKT, *on),
+        }
         /// Zed's and IntelliJ's background fetch: how far behind shows.
         pub AutoFetch: f32 {
             default: 5.0,
@@ -79,6 +95,8 @@ impl Plugin for GitPlugin {
             use bedtime_workbench::settings::SettingsAppExt;
             app.register_setting::<RelativeDates>();
             app.register_setting::<AutoFetch>();
+            app.register_setting::<CommitReformat>();
+            app.register_setting::<CommitDetekt>();
         }
         app.register_type::<GitPanel>()
             .add_panel::<GitPanel>()
@@ -214,6 +232,32 @@ pub struct GitSession {
 /// Fetch on its own every this many seconds (0: never): the `git.auto_fetch`
 /// setting's minutes.
 pub static AUTO_FETCH_SECONDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(300);
+
+fn set_check(check: u8, on: bool) {
+    if on {
+        crate::COMMIT_CHECKS.fetch_or(check, Ordering::Relaxed);
+    } else {
+        crate::COMMIT_CHECKS.fetch_and(!check, Ordering::Relaxed);
+    }
+}
+
+/// Turn a commit check on or off, as its setting.
+pub(super) fn toggle_check(world: &mut World, check: u8, on: bool) {
+    use bedtime_workbench::settings::Settings;
+    let settings = world.resource::<Settings>();
+    let store = settings.layers().next();
+    let Some(store) = store else {
+        return;
+    };
+    let result = if check == crate::CHECK_REFORMAT {
+        world.bedtime_mut().settings_mut().set::<CommitReformat>(store, on)
+    } else {
+        world.bedtime_mut().settings_mut().set::<CommitDetekt>(store, on)
+    };
+    if let Err(error) = result {
+        world.bedtime_mut().notify(Notification::warning(error));
+    }
+}
 
 /// Something asked of Git from the panel.
 #[derive(Clone, PartialEq, Eq)]

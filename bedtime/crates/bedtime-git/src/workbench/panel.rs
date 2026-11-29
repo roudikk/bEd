@@ -52,6 +52,8 @@ enum Action {
     OpenRoot,
     Options(GitPanelOptions),
     ToggleDirectory(DirectoryKey),
+    /// A check before commit on or off.
+    Check(u8, bool),
 }
 
 impl Panel for GitPanel {
@@ -298,6 +300,29 @@ impl Panel for GitPanel {
                         {
                             ui.close();
                         }
+                        if mode == CommitMode::Signoff {
+                            // IntelliJ's Before Commit checks.
+                            ui.separator();
+                            ui.weak("Before commit");
+                            let checks = crate::COMMIT_CHECKS.load(std::sync::atomic::Ordering::Relaxed);
+                            for (check, label, tooltip) in [
+                                (
+                                    crate::CHECK_REFORMAT,
+                                    "Reformat code",
+                                    "rustfmt / ktlint on the staged files (tidying imports too), staged again",
+                                ),
+                                (
+                                    crate::CHECK_DETEKT,
+                                    "Run detekt",
+                                    "The build's detekt task; problems stop the commit",
+                                ),
+                            ] {
+                                let mut on = checks & check != 0;
+                                if ui.checkbox(&mut on, label).on_hover_text(tooltip).changed() {
+                                    action = Some(Action::Check(check, on));
+                                }
+                            }
+                        }
                     }
                 });
                 bedtime_ui::paint_chevron(
@@ -340,6 +365,10 @@ impl Panel for GitPanel {
                         } else {
                             Ok(())
                         }
+                    }
+                    Action::Check(check, on) => {
+                        super::toggle_check(world, check, on);
+                        Ok(())
                     }
                     Action::Options(options) => {
                         session.options = options;

@@ -21,6 +21,24 @@ const LOCK_WAIT: Duration = Duration::from_secs(15);
 const LOCK_RETRY: Duration = Duration::from_millis(150);
 const LOCK_RETRIES: usize = 20;
 
+/// The edition of the crate `file` is in (its nearest Cargo.toml's), for
+/// rustfmt; 2021 when it doesn't say.
+fn rust_edition(file: &Path) -> String {
+    for folder in file.ancestors().skip(1) {
+        if let Ok(text) = fs::read_to_string(folder.join("Cargo.toml")) {
+            return text
+                .lines()
+                .find_map(|line| {
+                    let value = line.trim().strip_prefix("edition")?.trim_start().strip_prefix('=')?;
+                    Some(value.trim().trim_matches('"').to_owned())
+                })
+                .filter(|edition| edition.len() == 4 && edition.bytes().all(|b| b.is_ascii_digit()))
+                .unwrap_or_else(|| "2021".into());
+        }
+    }
+    "2021".into()
+}
+
 fn locks() -> &'static Mutex<std::collections::HashSet<PathBuf>> {
     static LOCKS: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
     LOCKS.get_or_init(Mutex::default)
@@ -541,6 +559,102 @@ impl Repository {
             result.push(".".into());
         }
         Ok(covering(&status.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), result))
+    }
+
+    /// The checks `COMMIT_CHECKS` asks for, on the staged files: what they
+    /// did, or why the commit mustn't go ahead.
+    fn commit_checks(&self) -> Result<String> {
+        let checks = crate::COMMIT_CHECKS.load(Ordering::Relaxed);
+        if checks == 0 {
+            return Ok(String::new());
+        }
+        let names = |args: &[&str]| -> Result<Vec<String>> {
+            Ok(String::from_utf8_lossy(&self.checked(args, None)?.stdout)
+                .split('\0')
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect())
+        };
+        let staged = names(&["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"])?;
+        let mut said = Vec::new();
+        if checks & crate::CHECK_REFORMAT != 0 {
+            // Only files staged whole: reformatting one partly staged would
+            // stage the rest of its changes too.
+            let unstaged = names(&["diff", "--name-only", "-z"])?;
+            let whole: Vec<&String> = staged.iter().filter(|name| !unstaged.contains(name)).collect();
+            let mut formatted = Vec::new();
+            let rust: Vec<&String> = whole.iter().copied().filter(|name| name.ends_with(".rs")).collect();
+            for file in &rust {
+                let path = self.path(file)?;
+                let mut command = std::process::Command::new("rustfmt");
+                command.arg("--edition").arg(rust_edition(&path)).arg(&path).current_dir(&self.root);
+                bedtime_host::hide_console(&mut command);
+                match command.output() {
+                    Ok(output) if output.status.success() => formatted.push((*file).clone()),
+                    Ok(output) => {
+                        return Err(Error::new(
+                            ErrorKind::InvalidInput,
+                            format!(
+                                "Reformat before commit: rustfmt couldn't format {file}:\n{}",
+                                String::from_utf8_lossy(&output.stderr).trim()
+                            ),
+                        ));
+                    }
+                    // No rustfmt: nothing to reformat Rust with.
+                    Err(_) => break,
+                }
+            }
+            let kotlin: Vec<&String> = whole
+                .iter()
+                .copied()
+                .filter(|name| name.ends_with(".kt") || name.ends_with(".kts"))
+                .collect();
+            if !kotlin.is_empty() {
+                let mut command = std::process::Command::new(if cfg!(windows) { "ktlint.bat" } else { "ktlint" });
+                command.arg("-F").current_dir(&self.root);
+                for file in &kotlin {
+                    command.arg(file.as_str());
+                }
+                bedtime_host::hide_console(&mut command);
+                // ktlint fixes what it can; what it can't is only reported.
+                if command.output().is_ok() {
+                    formatted.extend(kotlin.iter().map(|file| (*file).clone()));
+                }
+            }
+            if !formatted.is_empty() {
+                let mut args = vec!["add", "--"];
+                args.extend(formatted.iter().map(String::as_str));
+                self.checked(&args, None)?;
+                // Only those reformatting changed are worth saying.
+                said.push(format!("Reformatted {} staged file(s)", formatted.len()));
+            }
+        }
+        if checks & crate::CHECK_DETEKT != 0 && staged.iter().any(|name| name.ends_with(".kt") || name.ends_with(".kts")) {
+            let wrapper = self.root.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
+            let uses_detekt = ["build.gradle.kts", "build.gradle", "gradle/libs.versions.toml"]
+                .iter()
+                .any(|file| fs::read_to_string(self.root.join(file)).is_ok_and(|text| text.contains("detekt")));
+            if wrapper.is_file() && uses_detekt {
+                let mut command = std::process::Command::new(&wrapper);
+                command.args(["detekt", "--console=plain", "-q"]).current_dir(&self.root);
+                bedtime_host::hide_console(&mut command);
+                let output = command
+                    .output()
+                    .map_err(|error| Error::new(ErrorKind::InvalidInput, format!("detekt couldn't run: {error}")))?;
+                if !output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+                        + &String::from_utf8_lossy(&output.stderr);
+                    let tail: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+                    let tail = tail[tail.len().saturating_sub(12)..].join("\n");
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("detekt found problems, so nothing was committed:\n{tail}"),
+                    ));
+                }
+                said.push("detekt: no problems".into());
+            }
+        }
+        Ok(said.join("\n"))
     }
 
     fn done(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output> {
@@ -1217,16 +1331,24 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
                     "Resolve and stage all conflicts before committing",
                 ));
             }
-            if keep {
-                return repo.done(&["commit", "--amend", "--no-edit"], None);
-            }
-            let mut args = vec!["commit", "--file=-"];
-            match mode {
-                crate::CommitMode::Commit => {}
-                crate::CommitMode::Amend => args.push("--amend"),
-                crate::CommitMode::Signoff => args.push("--signoff"),
-            }
-            repo.done(&args, Some(message.as_bytes()))
+            let checked = repo.commit_checks()?;
+            let done = if keep {
+                repo.done(&["commit", "--amend", "--no-edit"], None)?
+            } else {
+                let mut args = vec!["commit", "--file=-"];
+                match mode {
+                    crate::CommitMode::Commit => {}
+                    crate::CommitMode::Amend => args.push("--amend"),
+                    crate::CommitMode::Signoff => args.push("--signoff"),
+                }
+                repo.done(&args, Some(message.as_bytes()))?
+            };
+            Ok(match done {
+                Output::Done { output } if !checked.is_empty() => Output::Done {
+                    output: format!("{checked}\n{output}"),
+                },
+                done => done,
+            })
         }
         Operation::CreateBranch { name } | Operation::SwitchBranch { name } => {
             if name.starts_with('-') || name.contains('\0') {
