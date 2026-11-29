@@ -72,6 +72,24 @@ fn package_name(manifest: &str) -> Option<String> {
     None
 }
 
+/// Whether a package has a library: `src/lib.rs`, or a `[lib]` of its own.
+fn has_library(package: &Path) -> bool {
+    package.join("src").join("lib.rs").is_file()
+        || std::fs::read_to_string(package.join("Cargo.toml"))
+            .is_ok_and(|manifest| manifest.lines().any(|line| line.trim() == "[lib]"))
+}
+
+/// `--lib` for a package that has none is its binaries (`--bins`): a test
+/// in a binary-only package's module ran `cargo test --lib`, which fails
+/// with "no library targets found".
+fn without_library(target: Vec<String>, has_library: bool) -> Vec<String> {
+    if target == ["--lib"] && !has_library {
+        vec!["--bins".into()]
+    } else {
+        target
+    }
+}
+
 /// What Cargo builds `file` into (`--lib`, `--bin name`, `--test name`),
 /// and the module path of `file` in it (`a::b`, empty for its root).
 pub fn target_of(package: &Path, file: &Path) -> (Vec<String>, String) {
@@ -126,6 +144,8 @@ fn run(world: &mut World, request: &RunRequest) -> Result<(), String> {
     if target == ["--bin"] {
         target.push(name.clone());
     }
+    // A module of a package without a library is its binaries'.
+    target = without_library(target, has_library(&package));
     let qualify = |path: &str| match module.is_empty() {
         true => path.to_owned(),
         false => format!("{module}::{path}"),
@@ -399,6 +419,15 @@ pub fn parse_log(text: &str, module: &str) -> Vec<(String, TestOutcome)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_module_of_a_package_without_a_library_is_its_binaries() {
+        let lib = vec!["--lib".to_owned()];
+        assert_eq!(without_library(lib.clone(), true), lib);
+        assert_eq!(without_library(lib, false), ["--bins"]);
+        let test = vec!["--test".to_owned(), "it".to_owned()];
+        assert_eq!(without_library(test.clone(), false), test);
+    }
 
     #[test]
     fn a_file_is_a_target_and_a_module() {

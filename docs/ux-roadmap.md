@@ -122,7 +122,7 @@ These came from you during the work; they're done when ticked.
   also without a language server.
 - [x] **Scrolling in a Run panel's output**: its scrollbar can be dragged
   (it was only drawn; a press there started a selection).
-- [ ] **Running a Rust test** in a package without a library (a binary's
+- [x] **Running a Rust test** in a package without a library (a binary's
   tests) fails: "no library targets found in package".
 - [ ] **The window flickers** a shade lighter and back when clicking around.
 - [ ] **WGSL and WESL**: highlighting, and a language server (completion,
