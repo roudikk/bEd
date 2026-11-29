@@ -142,6 +142,9 @@ pub(super) enum Row {
     Header(Group, ChangeSet, Staging),
     Directory {
         key: DirectoryKey,
+        /// What the row says: its folder's name, or a chain of folders each
+        /// holding only the next (`src/commonMain/kotlin`, `com.example`).
+        name: String,
         depth: usize,
         changes: ChangeSet,
         staged: Staging,
@@ -359,11 +362,33 @@ impl Folder {
         rows: &mut Vec<Row>,
     ) {
         for (name, child) in &self.directories {
-            let path = if parent.is_empty() {
+            let mut path = if parent.is_empty() {
                 name.clone()
             } else {
                 format!("{parent}/{name}")
             };
+            // A folder holding only a folder shows as one row with it, as
+            // the file tree compacts them: packages with dots (inside a
+            // `kotlin` or `java` folder), other folders with slashes.
+            let mut shown = name.clone();
+            let mut child = child;
+            let source_root = |name: &str| matches!(name, "kotlin" | "java" | "scala" | "groovy");
+            while child.files.is_empty() && child.directories.len() == 1 {
+                let (next, inner) = child.directories.iter().next().unwrap();
+                // Rows apart, as the file tree has them: a module
+                // (`feature/album/impl`), its source folder
+                // (`src/commonMain/kotlin`), then its package.
+                let last = path.rsplit('/').next().unwrap_or(&path);
+                if next == "src" || source_root(last) {
+                    break;
+                }
+                let packages = path
+                    .split('/')
+                    .any(|part| matches!(part, "kotlin" | "java" | "scala" | "groovy"));
+                shown = format!("{shown}{}{next}", if packages { "." } else { "/" });
+                path = format!("{path}/{next}");
+                child = inner;
+            }
             let key = DirectoryKey { group, path };
             let expanded = !collapsed.contains(&key);
             let changes = ChangeSet {
@@ -374,6 +399,7 @@ impl Folder {
             let conflicted = changes.iter().any(|index| status.entries[index].conflicted);
             rows.push(Row::Directory {
                 key: key.clone(),
+                name: shown,
                 depth,
                 changes,
                 staged,

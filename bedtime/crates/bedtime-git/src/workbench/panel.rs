@@ -1171,6 +1171,7 @@ fn draw_row(
                     staged,
                     expanded,
                     conflicted,
+                    ..
                 } => {
                     let enabled = enabled && !conflicted;
                     tint(ui, *staged, text);

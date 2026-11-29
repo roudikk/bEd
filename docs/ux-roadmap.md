@@ -79,7 +79,7 @@ These came from you during the work; they're done when ticked.
 - [x] **Run with Coverage on a folder ran a `.claude` task**: Gradle said
   "Task '.claude' not found in root project". A folder in a hidden folder (a
   `.claude/worktrees` copy) or in another build isn't taken for this build's.
-- [ ] **Compact folders in the Git panel's tree**: `src/commonMain/kotlin`
+- [x] **Compact folders in the Git panel's tree**: `src/commonMain/kotlin`
   and `com.roudikk.omorfia.one` as one row each, as the file tree does.
 - [x] **Tab headers as even pills**: the chips sat at uneven offsets with an
   underline narrower than the chip; now pills inset evenly (same gap above,

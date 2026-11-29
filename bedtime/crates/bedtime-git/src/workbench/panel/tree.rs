@@ -269,14 +269,17 @@ pub(super) fn entry_row<'a>(
     selected: Option<&str>,
     expanded: Option<bool>,
 ) -> Option<tree::Row<'a>> {
+    let mut label = None;
     let (path, depth, icon, expanded, selected, icon_ink) = match row {
         Row::Directory {
             key,
+            name,
             depth,
             expanded: open,
             ..
         } => {
             let open = expanded.unwrap_or(*open);
+            label = Some(name.as_str());
             (
                 key.path.as_str(),
                 *depth,
@@ -309,7 +312,7 @@ pub(super) fn entry_row<'a>(
         Row::Header(..) => return None,
     };
     Some(tree::Row {
-        label: Some(path.rsplit('/').next().unwrap_or(path)),
+        label: label.or_else(|| Some(path.rsplit('/').next().unwrap_or(path))),
         depth,
         icon: Some(icon),
         expanded,
