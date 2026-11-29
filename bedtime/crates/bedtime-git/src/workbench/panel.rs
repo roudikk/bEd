@@ -233,6 +233,8 @@ impl Panel for GitPanel {
             // exceed `input_height` and push the commit row past the footer clip.
             egui::TextEdit::multiline(&mut session.draft)
                 .desired_rows(1)
+                // Room between the text and the box's border.
+                .margin(egui::Margin::symmetric(8, 6))
                 .hint_text(hint)
                 .id_salt(("git-commit", panel)),
         );
