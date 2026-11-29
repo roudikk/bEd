@@ -1,5 +1,7 @@
 //! Headless file access. Call blocking operations from a host-owned worker.
 //! Filesystem identity and native paths identify sources; documents own content.
+mod canonical;
+pub use canonical::{canonicalize, simplified};
 mod document;
 mod file_watch;
 mod local;

@@ -414,7 +414,7 @@ mod tests {
             std::env::temp_dir().join(format!("bedtime-unsaved-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        folder.canonicalize().unwrap()
+        bedtime_filesystem::canonicalize(&folder).unwrap()
     }
 
     fn ready(app: &mut App, document: DocumentId) -> DocumentHandle<TextBuffer> {

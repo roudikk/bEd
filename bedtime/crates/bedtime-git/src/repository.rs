@@ -87,7 +87,7 @@ struct Repository {
 
 impl Repository {
     fn open(root: &Path, canceled: Arc<AtomicBool>) -> Result<Option<Self>> {
-        let workspace = fs::canonicalize(root)?;
+        let workspace = bedtime_filesystem::canonicalize(root)?;
         let run = process::git(
             &workspace,
             &[
@@ -117,7 +117,7 @@ impl Repository {
             ));
         };
         Ok(Some(Self {
-            root: fs::canonicalize(root)?,
+            root: bedtime_filesystem::canonicalize(root)?,
             workspace,
             git_dir: PathBuf::from(git_dir),
             common_dir: PathBuf::from(common_dir),
@@ -185,7 +185,7 @@ impl Repository {
                     "Git path has no repository parent",
                 )
             })?;
-        let parent = fs::canonicalize(ancestor)?;
+        let parent = bedtime_filesystem::canonicalize(ancestor)?;
         if !parent.starts_with(&self.workspace) {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
@@ -196,7 +196,7 @@ impl Repository {
     }
 
     fn key(&self) -> Result<PathBuf> {
-        Ok(fs::canonicalize(&self.common_dir)?)
+        Ok(bedtime_filesystem::canonicalize(&self.common_dir)?)
     }
 
     /// Whether `folder` is a linked worktree of this repository: its `.git`
@@ -208,7 +208,7 @@ impl Repository {
         };
         link.trim_end()
             .strip_prefix("gitdir: ")
-            .and_then(|gitdir| fs::canonicalize(folder.join(gitdir)).ok())
+            .and_then(|gitdir| bedtime_filesystem::canonicalize(folder.join(gitdir)).ok())
             .is_some_and(|gitdir| gitdir.parent() == Some(worktrees))
     }
 
@@ -438,7 +438,7 @@ impl Repository {
                 DiffSide::Unstaged => {
                     if metadata.as_ref().is_some_and(|m| m.is_dir())
                         && absolute.join(".git").exists()
-                        && fs::canonicalize(&absolute)?.starts_with(&self.workspace)
+                        && bedtime_filesystem::canonicalize(&absolute)?.starts_with(&self.workspace)
                     {
                         let run = process::git(
                             &absolute,

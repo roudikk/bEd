@@ -30,7 +30,7 @@ impl Project {
         std::fs::write(path.join("b.txt"), "b").unwrap();
         std::fs::write(path.join("A.txt"), "a").unwrap();
         std::fs::write(path.join("src/main.rs"), "fn main() {}").unwrap();
-        Self(path.canonicalize().unwrap())
+        Self(bedtime_filesystem::canonicalize(&path).unwrap())
     }
 }
 impl Drop for Project {

@@ -458,7 +458,7 @@ mod tests {
                 .join(format!("bedtime-file-watch-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
-            Self(fs::canonicalize(path).unwrap())
+            Self(crate::canonicalize(path).unwrap())
         }
     }
     impl Drop for Folder {

@@ -76,7 +76,7 @@ impl FileReader for LocalReader {
 
 impl FilesystemBackend for LocalFilesystem {
     fn canonicalize(&self, path: &Path) -> Result<PathBuf> {
-        Ok(fs::canonicalize(path)?)
+        Ok(crate::canonicalize(path)?)
     }
     fn metadata(&self, path: &Path) -> Result<Metadata> {
         Ok(metadata(&fs::metadata(path)?))
@@ -92,7 +92,7 @@ impl FilesystemBackend for LocalFilesystem {
         // Filetree passes resolved directories. Reject replaced symlinks and
         // symlink ancestors before enumeration, preserving its root boundary.
         let value = fs::symlink_metadata(path)?;
-        if !value.is_dir() || value.file_type().is_symlink() || fs::canonicalize(path)? != path {
+        if !value.is_dir() || value.file_type().is_symlink() || crate::canonicalize(path)? != path {
             return Err(io::Error::new(
                 io::ErrorKind::NotADirectory,
                 "Directory was replaced by a non-directory or symbolic link",
@@ -160,13 +160,13 @@ impl FilesystemBackend for LocalFilesystem {
         Ok(Box::new(reader))
     }
     fn prepare_write(&self, path: &Path, content: &mut dyn Read) -> Result<Box<dyn PendingWrite>> {
-        let target = match fs::canonicalize(path) {
+        let target = match crate::canonicalize(path) {
             Ok(target) => target,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let name = path.file_name().ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "Missing filename")
                 })?;
-                fs::canonicalize(parent_directory(path))?.join(name)
+                crate::canonicalize(parent_directory(path))?.join(name)
             }
             Err(error) => return Err(error.into()),
         };
@@ -235,7 +235,7 @@ impl PendingWrite for LocalWrite {
         }
         match expected {
             WriteExpectation::Contents(expected) => {
-                if fs::canonicalize(&self.path)? != self.target {
+                if crate::canonicalize(&self.path)? != self.target {
                     return Err(Error::Changed);
                 }
                 let mut reader = LocalFilesystem.open(&self.path)?;
@@ -250,7 +250,7 @@ impl PendingWrite for LocalWrite {
                     return Err(Error::Changed);
                 }
                 reader.verify()?;
-                if fs::canonicalize(&self.path)? != self.target {
+                if crate::canonicalize(&self.path)? != self.target {
                     return Err(Error::Changed);
                 }
                 if Some(metadata(&fs::symlink_metadata(&self.temporary)?).version) != self.version {
@@ -261,7 +261,7 @@ impl PendingWrite for LocalWrite {
                 fs::rename(&self.temporary, &self.target)?;
             }
             WriteExpectation::Version(expected) => {
-                if fs::canonicalize(&self.path)? != self.target {
+                if crate::canonicalize(&self.path)? != self.target {
                     return Err(Error::Changed);
                 }
                 let current = metadata(&fs::metadata(&self.path)?);
@@ -282,7 +282,7 @@ impl PendingWrite for LocalWrite {
                 fs::rename(&self.temporary, &self.target)?;
             }
             WriteExpectation::Missing => {
-                let parent = fs::canonicalize(parent_directory(&self.path))?;
+                let parent = crate::canonicalize(parent_directory(&self.path))?;
                 if parent.join(self.path.file_name().unwrap()) != self.target {
                     return Err(Error::Changed);
                 }

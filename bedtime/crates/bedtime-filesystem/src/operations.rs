@@ -115,7 +115,7 @@ pub fn execute(
         result.cancelled = true;
         return result;
     }
-    let root = match fs::canonicalize(&request.root).and_then(|root| {
+    let root = match crate::canonicalize(&request.root).and_then(|root| {
         if root.is_dir() {
             Ok(root)
         } else {
@@ -240,7 +240,7 @@ impl Execution<'_> {
     }
 
     fn directory(&self, path: &Path) -> io::Result<PathBuf> {
-        let directory = fs::canonicalize(self.absolute(path))?;
+        let directory = crate::canonicalize(self.absolute(path))?;
         if !directory.starts_with(&self.root) {
             return Err(invalid(
                 "Destination directory is outside the file tree root",
@@ -261,7 +261,7 @@ impl Execution<'_> {
         let parent = absolute
             .parent()
             .ok_or_else(|| invalid("Source has no parent"))?;
-        let path = fs::canonicalize(parent)?.join(name);
+        let path = crate::canonicalize(parent)?.join(name);
         if path == self.root {
             return Err(invalid("Cannot operate on the file tree root"));
         }
@@ -391,7 +391,7 @@ impl Execution<'_> {
                     None => self.directory(parent)?,
                 };
                 let metadata = fs::symlink_metadata(&source)?;
-                if metadata.is_dir() && directory.starts_with(fs::canonicalize(&source)?) {
+                if metadata.is_dir() && directory.starts_with(crate::canonicalize(&source)?) {
                     return Err(invalid(
                         "Cannot copy or move a directory into itself or a descendant",
                     ));
@@ -1012,7 +1012,7 @@ mod tests {
                     std::process::id()
                 ));
                 match fs::create_dir(&path) {
-                    Ok(()) => return Ok(Self(fs::canonicalize(path)?)),
+                    Ok(()) => return Ok(Self(crate::canonicalize(path)?)),
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                     Err(error) => return Err(error),
                 }

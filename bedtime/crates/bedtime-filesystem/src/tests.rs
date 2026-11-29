@@ -15,7 +15,7 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
-        Self(fs::canonicalize(path).unwrap())
+        Self(crate::canonicalize(path).unwrap())
     }
     fn source(&self, name: &str) -> FileSource {
         FileSource::local(self.0.join(name))

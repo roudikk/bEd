@@ -74,7 +74,7 @@ impl Workspace {
     /// `argument` as a folder workspace. A path that isn't a folder is
     /// reported and ignored.
     pub fn from_path(argument: PathBuf) -> Result<Self, String> {
-        match fs::canonicalize(&argument) {
+        match bedtime_filesystem::canonicalize(&argument) {
             Ok(root) if root.is_dir() => Ok(Self {
                 root,
                 default: false,
@@ -100,13 +100,27 @@ impl Workspace {
         let key = if self.default {
             "default".to_owned()
         } else {
-            format!(
-                "{:016x}",
-                stable_hash(self.root.as_os_str().as_encoded_bytes())
-            )
+            format!("{:016x}", stable_hash(&store_key(&self.root)))
         };
         config.join("workspaces").join(key)
     }
+}
+
+/// What names a workspace's store: its root as bEd spelled it when roots
+/// were Windows' verbatim paths (`\\?\C:\a`), so a workspace keeps its
+/// layout and settings now that roots are written plainly.
+fn store_key(root: &Path) -> Vec<u8> {
+    let bytes = root.as_os_str().as_encoded_bytes();
+    if !cfg!(windows) || bytes.starts_with(br"\\?\") {
+        return bytes.to_vec();
+    }
+    if let Some(share) = bytes.strip_prefix(br"\\") {
+        return [br"\\?\UNC\".as_slice(), share].concat();
+    }
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return [br"\\?\".as_slice(), bytes].concat();
+    }
+    bytes.to_vec()
 }
 
 /// FNV-1a: stable across Rust versions and platforms, unlike `std`'s hasher,
@@ -156,7 +170,16 @@ pub struct RecentWorkspaces(pub Vec<PathBuf>);
 
 impl RecentWorkspaces {
     pub fn read(store: &dyn StoreBackend) -> Self {
-        read_persisted(store).ok().flatten().unwrap_or_default()
+        let read: Self = read_persisted(store).ok().flatten().unwrap_or_default();
+        // Written plainly (lists saved before kept Windows' `\\?\`).
+        let mut recent = Vec::with_capacity(read.0.len());
+        for path in read.0 {
+            let path = bedtime_filesystem::simplified(path);
+            if !recent.contains(&path) {
+                recent.push(path);
+            }
+        }
+        Self(recent)
     }
 
     /// Move `root` to the front and save the list straight away (this happens
@@ -576,7 +599,7 @@ mod tests {
             std::env::temp_dir().join(format!("bedtime-workspace-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
-        fs::canonicalize(directory).unwrap()
+        bedtime_filesystem::canonicalize(directory).unwrap()
     }
 
     #[test]

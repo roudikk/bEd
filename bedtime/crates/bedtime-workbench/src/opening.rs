@@ -1461,7 +1461,7 @@ mod tests {
             "notes.md"
         );
         // Its viewer is saved with its new name.
-        let name = SourceName::file(&path.canonicalize().unwrap()).unwrap();
+        let name = SourceName::file(&bedtime_filesystem::canonicalize(&path).unwrap()).unwrap();
         assert_eq!(world.get::<ViewerSource>(panel).unwrap().0, name.as_str());
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -1524,7 +1524,7 @@ mod tests {
             world.bedtime().inspect_document(document).unwrap().title,
             "b.txt"
         );
-        let new = new.canonicalize().unwrap();
+        let new = bedtime_filesystem::canonicalize(&new).unwrap();
         assert_eq!(world.bedtime().document_file(document), Some(new.clone()));
         assert_eq!(
             world.get::<ViewerSource>(panel).unwrap().0,
@@ -1667,7 +1667,7 @@ mod tests {
         // it gets it back. (Saved by an earlier version, as a file.)
         assert_eq!(
             world.bedtime().holder_file(panel),
-            Some(notes.canonicalize().unwrap())
+            Some(bedtime_filesystem::canonicalize(&notes).unwrap())
         );
         let area = world.get::<InArea>(panel).unwrap().0;
         let restored = world

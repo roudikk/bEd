@@ -39,7 +39,7 @@ fn host(name: &str, scenario: &str) -> (App, PathBuf, Entity) {
     let root = std::env::temp_dir().join(format!("bedtime-code-lsp-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = bedtime_filesystem::canonicalize(&root).unwrap();
     std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
     std::fs::write(root.join("target.rs"), "fn target() {}\n").unwrap();
 
