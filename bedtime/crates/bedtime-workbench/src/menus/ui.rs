@@ -56,10 +56,13 @@ pub fn draw_menu_bar(
     const HEIGHT: f32 = 28.0;
     const PADDING: f32 = 8.0;
     const GAP: f32 = 2.0;
+    // The bar's titles from an outline: working out each item (whether it's
+    // available, its shortcut) is for a menu that's open, in its popup.
     let menu = world
         .bedtime()
         .menus()
-        .snapshot(root, InvocationContext::Focused)?;
+        .outline(root, InvocationContext::Focused)?;
+    let mut full: Option<MenuSnapshot> = None;
     let menus: Vec<(Entity, &str, &[MenuNode])> = menu
         .entries
         .iter()
@@ -153,9 +156,12 @@ pub fn draw_menu_bar(
             egui::Popup::open_id(&ctx, id);
         }
         observe_item(world, *entity, &response);
-        egui::Popup::menu(&response)
-            .id(id)
-            .show(|ui| draw_entries(ui, world, entries));
+        let _ = entries;
+        egui::Popup::menu(&response).id(id).show(|ui| {
+            let full = resolved(&mut full, world, root);
+            let entries = full.as_ref().and_then(|full| menu_entries(&full.entries, *entity));
+            draw_entries(ui, world, entries.unwrap_or_default());
+        });
     }
     if shown < menus.len() {
         let open = egui::Popup::is_id_open(&ctx, overflow_popup);
@@ -163,15 +169,42 @@ pub fn draw_menu_bar(
         if any_open && !open && response.hovered() {
             egui::Popup::open_id(&ctx, overflow_popup);
         }
-        let rest: Vec<MenuNode> = menu.entries[shown..].to_vec();
-        egui::Popup::menu(&response)
-            .id(overflow_popup)
-            .show(|ui| draw_entries(ui, world, &rest));
+        let rest: Vec<Entity> = menus[shown..].iter().map(|(entity, ..)| *entity).collect();
+        egui::Popup::menu(&response).id(overflow_popup).show(|ui| {
+            let full = resolved(&mut full, world, root);
+            let rest: Vec<MenuNode> = full
+                .as_ref()
+                .map(|full| {
+                    full.entries
+                        .iter()
+                        .filter(|entry| matches!(entry, MenuNode::Menu { entity, .. } if rest.contains(entity)))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            draw_entries(ui, world, &rest);
+        });
     }
     if let Some(draw) = world.get::<bedtime_ui::UiView>(root).map(|view| view.draw) {
         draw(frame.ui, world, &context.for_view(root));
     }
     Ok(())
+}
+
+/// The full snapshot of `root`, taken the first time it's asked for.
+fn resolved<'a>(full: &'a mut Option<MenuSnapshot>, world: &World, root: Entity) -> &'a Option<MenuSnapshot> {
+    if full.is_none() {
+        *full = world.bedtime().menus().snapshot(root, InvocationContext::Focused).ok();
+    }
+    full
+}
+
+/// The entries of the menu `entity` among `entries`.
+fn menu_entries(entries: &[MenuNode], menu: Entity) -> Option<&[MenuNode]> {
+    entries.iter().find_map(|entry| match entry {
+        MenuNode::Menu { entity, entries, .. } if *entity == menu => Some(entries.as_slice()),
+        _ => None,
+    })
 }
 
 /// Draw the whole menu bar as one button, `button` drawing it: a click shows
@@ -182,12 +215,17 @@ pub fn draw_menu_button(
     root: Entity,
     button: impl FnOnce(&mut UiFrame) -> egui::Response,
 ) -> Result<(), String> {
-    let menu = world
-        .bedtime()
-        .menus()
-        .snapshot(root, InvocationContext::Focused)?;
+    // Each item worked out only while the menu is open.
+    if world.get::<MenuBar>(root).is_none() && world.get::<Menu>(root).is_none() {
+        return Err("Menu root is unavailable".into());
+    }
     let response = button(frame);
-    egui::Popup::menu(&response).show(|ui| draw_entries(ui, world, &menu.entries));
+    let mut full = None;
+    egui::Popup::menu(&response).show(|ui| {
+        let full = resolved(&mut full, world, root);
+        let entries = full.as_ref().map(|full| full.entries.clone()).unwrap_or_default();
+        draw_entries(ui, world, &entries);
+    });
     Ok(())
 }
 

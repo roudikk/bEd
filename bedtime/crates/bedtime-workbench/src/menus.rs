@@ -203,13 +203,30 @@ impl Menus {
         root: Entity,
         context: InvocationContext,
     ) -> Result<MenuSnapshot, String> {
+        self.read(root, context, true)
+    }
+
+    /// A snapshot's menus and items without what's costly to work out:
+    /// every item disabled, without its shortcut, and acting where `context`
+    /// says (not captured). Enough to draw a closed menu bar; a menu that
+    /// opens takes a [`snapshot`](Self::snapshot).
+    pub fn outline(&self, root: Entity, context: InvocationContext) -> Result<MenuSnapshot, String> {
+        self.read(root, context, false)
+    }
+
+    fn read(
+        &self,
+        root: Entity,
+        context: InvocationContext,
+        resolve: bool,
+    ) -> Result<MenuSnapshot, String> {
         let world = &self.world;
         if world.get::<MenuBar>(root).is_none() && world.get::<Menu>(root).is_none() {
             return Err("Menu root is unavailable".into());
         }
-        let context = capture_context(world, context);
+        let context = if resolve { capture_context(world, context) } else { context };
         let mut visited = HashSet::from([root]);
-        let mut entries = read_entries(world, root, &mut visited, context)?;
+        let mut entries = read_entries(world, root, &mut visited, context, resolve)?;
         if world.get::<MenuBar>(root).is_some() {
             if entries.iter().any(|e| !matches!(e, MenuNode::Menu { .. })) {
                 return Err("MenuBar entries must be menus".into());
@@ -242,12 +259,14 @@ fn read_entries(
     parent: Entity,
     visited: &mut HashSet<Entity>,
     inherited: InvocationContext,
+    resolve: bool,
 ) -> Result<Vec<MenuNode>, String> {
+    let capture = |context| if resolve { capture_context(world, context) } else { context };
     let context = world
         .get::<InvocationContext>(parent)
         .copied()
         .unwrap_or(inherited);
-    let context = capture_context(world, context);
+    let context = capture(context);
     let children = world
         .get::<MenuEntries>(parent)
         .map_or_else(Vec::new, |e| e.0.clone());
@@ -263,7 +282,7 @@ fn read_entries(
             .get::<InvocationContext>(entity)
             .copied()
             .unwrap_or(context);
-        let context = capture_context(world, context);
+        let context = capture(context);
         match (
             world.get::<Menu>(entity).cloned(),
             world.get::<MenuItem>(entity).cloned(),
@@ -276,7 +295,7 @@ fn read_entries(
                 entries.push(MenuNode::Menu {
                     entity,
                     label: menu.label,
-                    entries: read_entries(world, entity, visited, context)?,
+                    entries: read_entries(world, entity, visited, context, resolve)?,
                 });
             }
             (None, Some(item), false) => {
@@ -284,11 +303,13 @@ fn read_entries(
                     return Err("Menu item requires a label and cannot contain entries".into());
                 }
                 let target = world.get::<Invokes>(entity).map(|a| a.0.clone());
-                let enabled = target
-                    .as_ref()
-                    .is_some_and(|t| world.bedtime().actions().available(t, context));
+                let enabled = resolve
+                    && target
+                        .as_ref()
+                        .is_some_and(|t| world.bedtime().actions().available(t, context));
                 let shortcut = target
                     .as_ref()
+                    .filter(|_| resolve)
                     .and_then(|t| world.bedtime().actions().shortcut_for(t, context));
                 entries.push(MenuNode::Item {
                     entity,
