@@ -137,6 +137,10 @@ pub(super) struct AfterAccept {
     command: Option<Value>,
     /// A call was completed: show its parameters.
     pub(super) parameters: bool,
+    /// Its edit isn't in yet: once it is, a caret left on an empty block's
+    /// `{` (`init {`, inserted by a command that can't place the caret) goes
+    /// into the block (`into_block`).
+    block: bool,
 }
 
 impl AfterAccept {
@@ -918,6 +922,7 @@ fn accept(
         since: now,
         command: accepting.entry.command,
         parameters: call,
+        block: true,
     });
     run_after_accept(world, panel, output, state, now);
 }
@@ -933,8 +938,22 @@ fn run_after_accept(
     let Some(after) = &mut state.after_accept else {
         return;
     };
-    if now - after.since > AFTER_ACCEPT_PATIENCE || (after.command.is_none() && !after.parameters) {
+    if now - after.since > AFTER_ACCEPT_PATIENCE
+        || (after.command.is_none() && !after.parameters && !after.block)
+    {
         state.after_accept = None;
+        return;
+    }
+    // Its edit (or its command's) is in: the caret into an empty block.
+    if after.block && after.command.is_none() && after.edited(output.revision) {
+        after.block = false;
+        if let Some(text) = current_text(world, panel)
+            && let Some(edit) = into_block(&text, output.selection.head())
+            && let Some(mut editor) = world.get_mut::<EditorPanel>(panel)
+        {
+            editor.view.queue_completion(output.revision, edit);
+            bedtime_ui::repaint_now(world);
+        }
         return;
     }
     if !after.unchanged && !after.edited(output.revision) {
@@ -947,6 +966,40 @@ fn run_after_accept(
             .bedtime_mut()
             .notify(Notification::warning(format!("Completion: {error}")));
     }
+}
+
+/// With the caret just after a `{` that opens an empty block (`init {`,
+/// a blank line, `}`), the edit putting it on the block's first line,
+/// indented a step past the `{`'s line.
+fn into_block(text: &TextBuffer, caret: usize) -> Option<CompletionEdit> {
+    if caret == 0 || caret > text.len() || text.byte(caret - 1) != Some(b'{') {
+        return None;
+    }
+    let line = text.line_of(caret);
+    if !text.range_text(caret..text.line_range(line).end).trim().is_empty() || line + 2 >= text.line_count() {
+        return None;
+    }
+    let inner = text.line_range(line + 1);
+    let closing = text.range_text(text.line_range(line + 2));
+    if !text.range_text(inner.clone()).trim().is_empty() || !closing.trim_start().starts_with('}') {
+        return None;
+    }
+    let own = text.range_text(text.line_range(line));
+    let indent: String = own.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let step = if indent.starts_with('\t') { "\t" } else { "    " };
+    // From the `{` to the blank line's end (keeping the line ending).
+    let blank = text.range_text(inner.clone());
+    let kept = blank.len() - blank.trim_end_matches(['\r', '\n']).len();
+    let end = inner.end - kept;
+    let eol = if text.range_text(caret..inner.start).contains("\r\n") { "\r\n" } else { "\n" };
+    Some(CompletionEdit {
+        primary: TextEdit {
+            range: caret..end,
+            replacement: format!("{eol}{indent}{step}"),
+        },
+        additional: Vec::new(),
+        snippet: false,
+    })
 }
 
 /// An item the server inserts itself (kotlin-lsp's: an empty edit and a
@@ -1008,6 +1061,21 @@ pub(super) fn rebase(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caret_left_on_an_empty_blocks_brace_goes_into_it() {
+        let source = "class A {\n    init {\n\n    }\n}\n";
+        let text = TextBuffer::from(source);
+        let caret = source.find("init {").unwrap() + "init {".len();
+        let edit = into_block(&text, caret).unwrap();
+        let mut changed = text.clone();
+        crate::lsp::BufferEdit::new(edit.primary.range.clone(), edit.primary.replacement.as_str()).apply(&mut changed).unwrap();
+        assert_eq!(changed.to_string(), "class A {\n    init {\n        \n    }\n}\n");
+        assert_eq!(edit.primary.range.start + edit.primary.replacement.len(), source.find("init {").unwrap() + "init {\n        ".len());
+        // Not inside a block with text, nor mid-line.
+        assert!(into_block(&TextBuffer::from("init {\n    x()\n}\n"), 6).is_none());
+        assert!(into_block(&TextBuffer::from("a { b\n\n}\n"), 3).is_none());
+    }
 
     #[test]
     fn a_receiver_is_the_chain_before_its_dot() {
