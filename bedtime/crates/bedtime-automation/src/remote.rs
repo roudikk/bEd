@@ -161,6 +161,13 @@ fn frames(In(request): In<Option<Value>>, world: &mut World) -> BrpResult {
         bedtime_ui::perf::take()
             .into_iter()
             .map(|(name, (took, count))| (name.into_owned(), json!([took.as_micros() as u64, count])))
+            .chain({
+                let (took, texels) = bevy_egui::take_texture_update_stats();
+                [
+                    ("bevy_egui: texture updates".to_owned(), json!([took.as_micros() as u64, 1])),
+                    ("bevy_egui: texels written".to_owned(), json!([texels, 1])),
+                ]
+            })
             .collect()
     };
     Ok(json!({"frames": list, "scopes": scopes}))

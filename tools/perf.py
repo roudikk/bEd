@@ -127,7 +127,7 @@ def run(args):
     project = Path(args.project)
     path = project / args.file
     results = {"label": args.label, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "file": args.file}
-    wanted = set(args.scenarios) or {"startup", "open", "idle", "typing", "lines", "scroll", "tree", "search", "cpu"}
+    wanted = set(args.scenarios) or {"startup", "open", "idle", "typing", "lines", "zoom", "scroll", "tree", "search", "cpu"}
 
     bed, ready, listed = launch(project)
     try:
@@ -166,6 +166,16 @@ def run(args):
             results["lines"] = summarize(measure_frames(bed, steps, chunk=10))
             for _ in range(12):
                 bed.key("Primary+Z")
+
+        if "zoom" in wanted:
+            # Every glyph new at each size: the font atlas grows and is
+            # uploaded again.
+            steps = []
+            for key in ["Equal"] * 4 + ["Minus"] * 4:
+                steps += [{"key_down": "ControlLeft"}, {"key_down": key}, {"key_up": key}, {"key_up": "ControlLeft"}]
+                steps += [{"wait": 1}] * 4
+            results["zoom"] = summarize(measure_frames(bed, steps, chunk=8))
+            bed.key("Primary+0")
 
         if "scroll" in wanted:
             bed.key(DOCUMENT_START)
