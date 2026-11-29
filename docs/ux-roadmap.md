@@ -354,6 +354,24 @@ These came from you during the work; they're done when ticked.
     the sections' menu (its title overlapped the menu), and a row too narrow
     for its name beside its control puts the control under it (its start
     was cut off), the control's parts wrapping if need be.
+85d. [ ] **Paths shown without `\\?\`**: Windows' verbatim prefix shows on
+    paths in menus (recent workspaces) and elsewhere.
+85e. [ ] **Enter after a getter's line** (`get() = …`) indents to the
+    property's level, not the getter's.
+85f. [ ] **Completing `init`** puts the caret on the block's first line.
+85g. [ ] **Escape dismisses AI inline suggestions.**
+85h. [ ] **Qualified names highlighted to their end**
+    (`NavigationKey.Presentation.Screen`, not called).
+85i. [ ] **Cmd/Ctrl-click a reference in a rendered doc comment** goes to
+    it, as in its source.
+85j. [ ] **Compact folders don't flicker as they open** (`src/main` grey,
+    then `src/main/kotlin` blue).
+85k. [ ] **A scrollbar's track shows under the pointer**, so it's clear
+    it's there.
+85l. [ ] **Spinners at the display's rate** while Copilot thinks (frames
+    drop until the pointer moves).
+85m. [ ] **No dimming flicker** across the panels while typing in Copilot
+    chat.
 
 ## Performance
 
