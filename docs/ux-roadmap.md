@@ -73,6 +73,11 @@ These came from you during the work; they're done when ticked.
   from the pill's left edge than the × from its right.
 - [x] **Test results' stack traces selectable and copyable**: drag across
   them, Ctrl+C; a Copy button takes the whole failure.
+- [ ] **Terminal text goes grey while a dropdown is open**: the editor
+  keeps its colours; nothing should change colour behind a menu.
+- [ ] **Ctrl+click a constructor to see where it's constructed** (IntelliJ),
+  in any language whose server can say; in Kotlin also on a class's
+  primary constructor parentheses.
 - [x] **A change's Discard… seemed to do nothing**: its question showed at
   the diff's top, out of sight down a long file; now it pops up at the
   button (Enter discards, Escape keeps).
@@ -176,8 +181,9 @@ These came from you during the work; they're done when ticked.
 
 ## Search
 
-35. [ ] **Find in Files results as an editable multibuffer** (Zed): every
-    match with context in one editor, edit in place.
+35. [x] **Find in Files results as an editable multibuffer** (Zed): every
+    match with context in one editor, edit in place. Edit in Editor, by the
+    results' count; saving writes each excerpt back to its file.
 36. [x] **Search scopes**: limit to a directory, file mask (`*.kt`), open
     files, or changed files.
 37. [x] **Search history** in the find fields (↑/↓).

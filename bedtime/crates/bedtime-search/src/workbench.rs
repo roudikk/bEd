@@ -447,6 +447,8 @@ enum Intent {
     Replace(PathBuf, Match),
     ReplaceAll,
     Refresh,
+    /// The results as one editable text (`multibuffer`).
+    EditInEditor,
 }
 
 #[derive(Resource, Default)]
@@ -644,6 +646,34 @@ fn apply_intents(world: &mut World) {
             Intent::Refresh => {
                 if let Some(mut state) = world.get_mut::<SearchState>(panel) {
                     state.rerun();
+                }
+            }
+            Intent::EditInEditor => {
+                let Some(state) = world.get::<SearchState>(panel) else {
+                    continue;
+                };
+                let files: Vec<(PathBuf, Vec<usize>)> = state
+                    .files
+                    .iter()
+                    .map(|file| (file.path.clone(), file.matches.iter().map(|m| m.start.0 as usize).collect()))
+                    .collect();
+                let query = state.shown.as_ref().map(|q| q.text.clone()).unwrap_or_default();
+                let root = world.get_resource::<Root>().map(|root| root.0.clone());
+                let excerpts = crate::multibuffer::for_results(&files);
+                let source = crate::multibuffer::Multibuffer::new(format!("Results: {query}"), root, excerpts);
+                if let Err(error) = world
+                    .bedtime_mut()
+                    .open_document::<bedtime_document::TextBuffer>(
+                        source,
+                        bedtime_workbench::OpenOptions {
+                            place: Some(bedtime_workbench::Placement::Largest),
+                            ..Default::default()
+                        },
+                    )
+                {
+                    world
+                        .bedtime_mut()
+                        .notify(bedtime_workbench::Notification::warning(format!("Edit in Editor: {error}")));
                 }
             }
         }
@@ -1531,6 +1561,15 @@ fn status(
         // Not for searching again what's shown: that's as quiet as it can be.
         if state.task.is_some() && state.fresh.is_none() {
             ui.spinner();
+        }
+        // Zed's multibuffer: every match in one text, edited in place.
+        if state.matches > 0
+            && ui
+                .small_button("Edit in Editor")
+                .on_hover_text("Every match with its lines around it in one editor: edit there and save to change the files")
+                .clicked()
+        {
+            intents.push(Intent::EditInEditor);
         }
     });
 }

@@ -6,6 +6,8 @@ pub use engine::*;
 #[cfg(feature = "workbench")]
 mod workbench;
 #[cfg(feature = "workbench")]
+mod multibuffer;
+#[cfg(feature = "workbench")]
 pub use workbench::{
     NextResult, PreviousResult, SearchPanel, SearchPlugin, SearchState, SearchSystems,
     SearchWorkspace, seed,
