@@ -255,6 +255,9 @@ pub struct EditorView {
     inlay_chips: Vec<(egui::Rect, usize, usize)>,
     /// Rendered doc comments' heights, at (revision, width, font size).
     doc_heights: Option<((u64, u32, u32), Vec<docs::DocHeight>)>,
+    /// Each doc comment's rendered height, by (its source's hash, width,
+    /// room, font size): an edit measures again only the blocks it changed.
+    doc_measured: std::collections::HashMap<(u64, u32, u32, u32), f32>,
     /// The box Column Select last made: its corners (line, column), at
     /// which revision, with how many carets.
     column_box: Option<((usize, usize), (usize, usize), u64, usize)>,
@@ -4346,6 +4349,11 @@ impl EditorView {
                 }
             };
             let style = self.doc_style(ui, metrics);
+            let measured = &mut self.doc_measured;
+            // Forget blocks long gone, now and then.
+            if measured.len() > blocks.len() * 4 + 64 {
+                measured.clear();
+            }
             let heights = blocks
                 .iter()
                 .map(|block| {
@@ -4355,14 +4363,18 @@ impl EditorView {
                     let source = text.range_text(block.clone());
                     let indent = source.chars().take_while(|c| *c == ' ' || *c == '\t').count();
                     let room = (end - first) as f32 * metrics.height - if end - first == 1 { 2.0 } else { 8.0 };
-                    let galley = docs::galley(
-                        ui,
-                        &docs::strip(&source),
-                        &style,
-                        docs::text_width(right, indent, metrics.cell),
-                        room,
-                    );
-                    let shown = ((galley.size().y + 8.0) / metrics.height).clamp(1.0, (end - first) as f32);
+                    let width = docs::text_width(right, indent, metrics.cell);
+                    let hash = {
+                        use std::hash::{Hash, Hasher};
+                        let mut hasher = std::hash::DefaultHasher::new();
+                        source.hash(&mut hasher);
+                        (&style.font, &style.mono).hash(&mut hasher);
+                        hasher.finish()
+                    };
+                    let height = *measured
+                        .entry((hash, width.to_bits(), room.to_bits(), metrics.font.size.to_bits()))
+                        .or_insert_with(|| docs::galley(ui, &docs::strip(&source), &style, width, room).size().y);
+                    let shown = ((height + 8.0) / metrics.height).clamp(1.0, (end - first) as f32);
                     docs::DocHeight { line, last_line: text.line_of(block.end), first, end, shown }
                 })
                 .collect();
