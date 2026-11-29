@@ -73,7 +73,7 @@ These came from you during the work; they're done when ticked.
   from the pill's left edge than the × from its right.
 - [x] **Test results' stack traces selectable and copyable**: drag across
   them, Ctrl+C; a Copy button takes the whole failure.
-- [ ] **Terminal text goes grey while a dropdown is open**: the editor
+- [x] **Terminal text goes grey while a dropdown is open**: the editor
   keeps its colours; nothing should change colour behind a menu.
 - [ ] **Ctrl+click a constructor to see where it's constructed** (IntelliJ),
   in any language whose server can say; in Kotlin also on a class's

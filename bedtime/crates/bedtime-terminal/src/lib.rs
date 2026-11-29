@@ -741,7 +741,14 @@ impl Panel for TerminalPanel {
         }
         let find_inputs = find_bar(ui, state, snapshot.found);
         let output = ui
-            .add_enabled_ui(allow_interaction, |ui| {
+            .scope(|ui| {
+                // Not interactive behind a menu or modal, but drawn as it
+                // is: a disabled Ui fades, and the text went grey whenever
+                // a dropdown opened.
+                if !allow_interaction {
+                    ui.style_mut().visuals.disabled_alpha = 1.0;
+                    ui.disable();
+                }
                 state.view.show(
                     ui,
                     &snapshot,
