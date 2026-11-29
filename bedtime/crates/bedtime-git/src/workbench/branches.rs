@@ -186,7 +186,25 @@ fn repository_root(world: &World) -> Option<std::path::PathBuf> {
 
 /// Compare `panel`'s editor with its file as `branch` has it.
 fn compare(world: &mut World, panel: Entity, branch: &str) -> Result<(), String> {
+    compare_with(world, panel, branch, false)
+}
+
+/// Compare `panel`'s editor with its file as `reference` (a branch, a
+/// commit) has it; one it doesn't have compares with nothing when
+/// `missing_is_empty`, else it's an error.
+pub(super) fn compare_with(
+    world: &mut World,
+    panel: Entity,
+    branch: &str,
+    missing_is_empty: bool,
+) -> Result<(), String> {
     use bedtime_workbench::BedtimeWorldExt as _;
+    // Already comparing (with something else): this comparison instead.
+    if world.get::<ComparingBranch>(panel).is_some() {
+        world
+            .entity_mut(panel)
+            .remove::<(ComparingBranch, bedtime_code::TransientComparison, bedtime_code::EditorComparison)>();
+    }
     let root = repository_root(world).ok_or("No Git repository is open")?;
     let document = world
         .get::<bedtime_workbench::DocumentReference>(panel)
@@ -199,8 +217,11 @@ fn compare(world: &mut World, panel: Entity, branch: &str) -> Result<(), String>
         .to_string_lossy()
         .replace('\\', "/");
     let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let bytes = crate::history::file_at_ref(&root, branch, &relative, &canceled)
-        .map_err(|_| format!("{relative} isn't on {branch}"))?;
+    let bytes = match crate::history::file_at_ref(&root, branch, &relative, &canceled) {
+        Ok(bytes) => bytes,
+        Err(_) if missing_is_empty => Vec::new(),
+        Err(_) => return Err(format!("{relative} isn't on {branch}")),
+    };
     let text = String::from_utf8_lossy(&bytes).into_owned();
     // In the document's line endings, as Git may check them out otherwise.
     let crlf = world
@@ -208,7 +229,8 @@ fn compare(world: &mut World, panel: Entity, branch: &str) -> Result<(), String>
         .cast_document::<bedtime_document::TextBuffer>(document)
         .ok()
         .and_then(|handle| world.bedtime().read_document(handle).ok().map(|t| t.to_string().contains("\r\n")))
-        .unwrap_or(false);
+        // Just opened, the editor's text may not be read yet: the file's.
+        .unwrap_or_else(|| std::fs::read(&file).is_ok_and(|bytes| bytes.windows(2).any(|pair| pair == b"\r\n")));
     let text = text.replace("\r\n", "\n");
     let text = if crlf { text.replace('\n', "\r\n") } else { text };
     let identity = {

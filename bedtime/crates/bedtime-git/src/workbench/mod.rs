@@ -4,6 +4,7 @@
 //! flight; panels only show it. All Git and file I/O runs on workers.
 mod baselines;
 pub mod branches;
+mod branch_changes;
 pub mod diff;
 mod history;
 mod panel;
@@ -27,6 +28,7 @@ use std::{
 
 pub use diff::DiffPanel;
 pub use history::{CommitDiffPanel, HistoryPanel};
+pub use branch_changes::BranchChangesPanel;
 pub use panel::{GitHost, GitPanel};
 
 /// An operation asked for outside the Git panel (History's commit menu),
@@ -104,6 +106,8 @@ impl Plugin for GitPlugin {
             .register_type::<HistoryPanel>()
             .register_type::<CommitDiffPanel>()
             .add_panel::<HistoryPanel>()
+            .register_type::<BranchChangesPanel>()
+            .add_panel::<BranchChangesPanel>()
             .add_systems(Update, (update, history::update_diffs, baselines::update))
             .add_action_handler::<history::ShowFileHistory>(
                 Handler::new(|world, invocation| {
@@ -974,7 +978,7 @@ fn reproject(world: &mut World, session: &mut GitSession) -> Result<(), String> 
 
 fn update(world: &mut World) {
     let has_panels = world
-        .query_filtered::<Entity, Or<(With<GitPanel>, With<diff::DiffPanel>, With<HistoryPanel>)>>()
+        .query_filtered::<Entity, Or<(With<GitPanel>, With<diff::DiffPanel>, With<HistoryPanel>, With<BranchChangesPanel>)>>()
         .iter(world)
         .next()
         .is_some();
@@ -999,7 +1003,7 @@ fn update(world: &mut World) {
     if let Some(mut session) = world.remove_resource::<GitSession>() {
         let closing = world.resource::<ManagedWork>().is_closing();
         let visible = world
-            .query_filtered::<&PanelPresentation, Or<(With<GitPanel>, With<diff::DiffPanel>, With<HistoryPanel>)>>()
+            .query_filtered::<&PanelPresentation, Or<(With<GitPanel>, With<diff::DiffPanel>, With<HistoryPanel>, With<BranchChangesPanel>)>>()
             .iter(world)
             .any(|p| p.visible);
         if has_panels && !session.had_panels {

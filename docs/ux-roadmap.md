@@ -201,8 +201,9 @@ These came from you during the work; they're done when ticked.
 
 49. [x] **Instant staging**: Stage All and selections update the panel at once,
     one git call, no full status first. (The current click is slow.)
-50. [ ] **Branch mode** (Zed 1.29): every file changed since a base branch,
-    with its diff.
+50. [x] **Branch mode** (Zed 1.29): every file changed since a base branch,
+    with its diff. The Branch Changes panel (View menu): pick the base; a file
+    opens with its changes since the branch left it inline.
 51. [x] **Git log graph** with branches, refs column, search and filters
     (IntelliJ Log, Zed's Git Graph). History's filters: search messages,
     author, all branches.
