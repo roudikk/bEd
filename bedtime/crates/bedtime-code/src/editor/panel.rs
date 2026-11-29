@@ -1307,7 +1307,8 @@ fn draw(
     drop(s);
     editor.view.has_syntax = editor.view.language.is_some();
     // The imports fold on the first frame, not once the analysis is in.
-    if editor.view.language.is_some()
+    // (Only then: the whole text is read for it.)
+    if editor.view.wants_early_imports()
         && let Ok(handle) = world.bedtime().cast_document::<TextBuffer>(document)
         && let Ok(text) = world.bedtime().read_document(handle)
     {

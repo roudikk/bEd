@@ -86,6 +86,12 @@ pub(super) fn imports_in(text: &str, language: &str) -> Option<std::ops::Range<u
 impl EditorView {
     /// Fold the imports as the file opens, from its text, before its first
     /// analysis: once.
+    /// Whether `fold_imports_early` still has anything to do (so a caller
+    /// needn't read the text for it).
+    pub fn wants_early_imports(&self) -> bool {
+        self.language.is_some() && self.imports_guess.is_none() && self.imports_folded.is_none()
+    }
+
     pub fn fold_imports_early(&mut self, text: &str) {
         if self.imports_guess.is_some() || self.imports_folded.is_some() {
             return;
