@@ -128,8 +128,10 @@ These came from you during the work; they're done when ticked.
     selection matches (exists for occurrences: add scrollbar marks).
 20. [x] **Postfix completion** for Kotlin/Rust/Java basics (`.if`, `.not`,
     `.let`, `.val`, `.for`, `.return`, `.println`).
-21. [ ] **Live templates / snippets** (defaults done): user snippets per language with tab
-    stops, a settings editor, and `sout`/`main`/`fn`… defaults.
+21. [x] **Live templates / snippets** (defaults done): user snippets per language with tab
+    stops, a settings editor, and `sout`/`main`/`fn`… defaults. Yours in
+    `snippets.toml` (bEd's data folder) and `.bed/snippets.toml` (the project's,
+    checked in); Edit Snippets / Edit Project Snippets open them.
 22. [x] **EditorConfig** support: indent, line ending, final newline,
     trailing whitespace from `.editorconfig`.
 23. [x] **Line endings and encoding** switchers in the status bar (LF/CRLF,
