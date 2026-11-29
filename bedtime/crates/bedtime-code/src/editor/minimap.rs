@@ -18,12 +18,18 @@ const COLUMNS: usize = 88;
 /// rounded corner is clipped to it.
 const CHUNK: usize = 64;
 
+/// How often the strip follows the text while it's changing (typing), at
+/// most: it's a glance at the file, a keystroke behind is fine.
+const FOLLOW_EDITS: f64 = 0.1;
+
 /// The strip's code as last painted, and what it was painted from. It's
 /// painted again only when one of those changes, not every frame.
 #[derive(Default)]
 pub(super) struct MinimapCache {
     key: Option<Key>,
     meshes: Vec<Arc<egui::Mesh>>,
+    /// When it was painted (egui's time).
+    at: f64,
 }
 
 struct Key {
@@ -98,8 +104,23 @@ pub(super) fn paint(
         normal: ui.visuals().text_color(),
     };
     if cache.key.as_ref() != Some(&key) {
-        cache.meshes = code_meshes(&key);
-        cache.key = Some(key);
+        let now = ui.input(|i| i.time);
+        // Only the text changed (an edit), and it was painted just now: it
+        // follows a moment later.
+        let edited = cache.key.as_ref().is_some_and(|old| {
+            old.text != key.text
+                && old.rect == key.rect
+                && old.palette == key.palette
+                && old.normal == key.normal
+        });
+        let wait = cache.at + FOLLOW_EDITS - now;
+        if edited && wait > 0.0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        } else {
+            cache.meshes = code_meshes(&key);
+            cache.key = Some(key);
+            cache.at = now;
+        }
     }
     for mesh in &cache.meshes {
         painter.add(egui::Shape::mesh(mesh.clone()));
