@@ -710,6 +710,7 @@ impl Plugin for CodePlugin {
             .add_systems(Update, keep_tab_limit)
             .add_plugins(crate::interfaces::install)
             .add_plugins(crate::snippets::install)
+            .add_plugins(crate::local_history::install)
             .add_systems(
                 Update,
                 (

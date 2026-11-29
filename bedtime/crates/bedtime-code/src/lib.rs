@@ -13,6 +13,7 @@ pub mod coverage;
 pub mod imports;
 pub mod interfaces;
 mod snippets;
+pub mod local_history;
 mod templates;
 pub mod hierarchy;
 pub mod history;
