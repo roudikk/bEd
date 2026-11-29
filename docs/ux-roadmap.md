@@ -350,6 +350,10 @@ These came from you during the work; they're done when ticked.
     (@, a drop, a paste) are chips where they're written: a file's icon and
     name, an image's icon and "Image N" (its picture on hover). The message
     sends a file as its path and an image in place, where it's mentioned.
+85c. [x] **Settings in a narrow panel**: the page starts under the search and
+    the sections' menu (its title overlapped the menu), and a row too narrow
+    for its name beside its control puts the control under it (its start
+    was cut off), the control's parts wrapping if need be.
 
 ## Performance
 

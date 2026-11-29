@@ -476,7 +476,10 @@ pub fn columns<R>(
         .data(|data| data.get_temp::<f32>(id))
         .unwrap_or(CONTROL_WIDTH);
     let reserve = control_width.max(48.0) + 40.0;
-    let text_width = (width - reserve - 24.0).max(LABEL_WIDTH * 0.8);
+    let text_width = width - reserve - 24.0;
+    // Too narrow for the name beside the control: the control goes under it
+    // (beside, the row would be wider than the card, its start cut off).
+    let stacked = text_width < LABEL_WIDTH * 0.8;
     // A line between rows on a card (not above its first).
     let first = ui.data_mut(|d| d.remove_temp::<bool>(first_row_id())).unwrap_or(false);
     if !first {
@@ -488,6 +491,41 @@ pub fn columns<R>(
         );
     }
     ui.add_space(12.0);
+    if stacked {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(egui::Label::new(egui::RichText::new(label).color(ui.visuals().strong_text_color())).truncate());
+            marker(ui);
+        });
+        if let Some(description) = description {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(description)
+                        .weak()
+                        .size(ui.style().text_styles[&egui::TextStyle::Body].size * 0.88),
+                )
+                .wrap(),
+            );
+        }
+        ui.add_space(6.0);
+        // Its parts wrap if even the whole width is too little (a theme's
+        // menu and its buttons); its width isn't kept (wrapped, it isn't
+        // what it takes beside a name).
+        let inner = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), row_height),
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    let inner = control(ui);
+                    state(ui);
+                    inner
+                },
+            )
+            .inner;
+        ui.add_space(12.0);
+        return inner;
+    }
+    let text_width = text_width.max(LABEL_WIDTH * 0.8);
     let inner = ui
         .horizontal(|ui| {
             ui.set_min_height(row_height);

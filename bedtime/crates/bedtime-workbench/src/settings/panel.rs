@@ -158,7 +158,8 @@ impl Panel for SettingsPanel {
 
         // The page.
         let content = if narrow {
-            egui::Rect::from_min_max(full.min + egui::vec2(0.0, 52.0), full.max)
+            // Below the search and the pages' menu, however tall they are.
+            egui::Rect::from_min_max(egui::pos2(full.left(), side.min_rect().bottom() + 2.0), full.max)
         } else {
             egui::Rect::from_min_max(egui::pos2(sidebar.right() + 1.0, full.top()), full.max)
         };
