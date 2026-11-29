@@ -345,7 +345,15 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: En
     match showing {
         Showing::Tree => {
             if let Some(tree) = world.get::<FileExplorer>(panel) {
-                refresh_rows(&root, tree, world.resource::<Folders>(), filter, &mut view);
+                let scratches = crate::scratches_folder(world);
+                refresh_rows(
+                    &root,
+                    tree,
+                    world.resource::<Folders>(),
+                    filter,
+                    scratches.as_deref(),
+                    &mut view,
+                );
             }
         }
         Showing::Columns => refresh_columns(&root, world.resource::<Folders>(), filter, &mut view),
@@ -1835,6 +1843,11 @@ fn step_match(rows: &[Row], query: &str, at: usize, forward: bool) -> Option<usi
 
 pub(crate) fn apply(world: &mut World, panel: Entity, root: &Path, intent: Intent) {
     match intent {
+        Intent::Toggle(path) if crate::scratches_folder(world).as_deref() == Some(path.as_path()) => {
+            if let Some(mut tree) = world.get_mut::<FileExplorer>(panel) {
+                tree.toggle_scratches();
+            }
+        }
         Intent::Toggle(path) => {
             if let (Ok(relative), Some(mut tree)) = (
                 path.strip_prefix(root),

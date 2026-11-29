@@ -189,7 +189,8 @@ These came from you during the work; they're done when ticked.
 47. [x] **Open README by default** when a folder opens (S, off) (Zed 1.27).
 48. [x] **Scratch files**: New Scratch File (Ctrl+Alt+Shift+Insert) by language, kept
     in bEd's data folder; Scratches… reopens them.
-48b. [ ] **Scratches folder in the tree** (the tree has one root today).
+48b. [x] **Scratches folder in the tree** (the tree has one root today): a
+    Scratches root under the project's once there are scratches, opening to them.
 
 ## Git
 

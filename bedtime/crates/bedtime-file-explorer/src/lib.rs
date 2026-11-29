@@ -165,6 +165,9 @@ pub struct FileExplorer {
     /// Show files Git ignores; `None` follows `FileExplorerDefaults`.
     #[reflect(default)]
     pub show_ignored: Option<bool>,
+    /// The Scratches folder under the tree (`Scratches`) is open.
+    #[reflect(default)]
+    pub scratches_open: bool,
     /// Bumped when `expanded` changes, so the rows are worked out again.
     #[reflect(ignore)]
     generation: u64,
@@ -178,6 +181,7 @@ impl Default for FileExplorer {
             expanded: vec![PathBuf::new()],
             show_hidden: None,
             show_ignored: None,
+            scratches_open: false,
             generation: 0,
         }
     }
@@ -205,6 +209,12 @@ impl FileExplorer {
         } else {
             self.expanded.retain(|open| open != relative);
         }
+        self.generation += 1;
+    }
+
+    /// Open or close the Scratches folder under the tree.
+    pub fn toggle_scratches(&mut self) {
+        self.scratches_open = !self.scratches_open;
         self.generation += 1;
     }
 
@@ -322,7 +332,7 @@ pub struct ExplorerView {
     pub(crate) git: Arc<std::collections::HashMap<String, vcs::GitState>>,
     /// What `rows` was worked out from: root, tree generation, folders
     /// revision, what shows.
-    rows_from: Option<(PathBuf, u64, u64, TreeFilter)>,
+    rows_from: Option<(PathBuf, u64, u64, TreeFilter, Option<std::time::SystemTime>)>,
     columns: Arc<[Column]>,
     /// What `columns` was worked out from: root, selection, folders revision,
     /// what shows.
@@ -877,6 +887,52 @@ pub fn rows(root: &Path, tree: &FileExplorer, folders: &Folders, filter: TreeFil
     rows
 }
 
+/// bEd's scratch files' folder (New Scratch File keeps them there), under
+/// its data folder.
+pub fn scratches_folder(world: &World) -> Option<PathBuf> {
+    let base = world
+        .get_resource::<bedtime_workbench::persistence::PersistenceDirectory>()?
+        .0
+        .clone()?;
+    Some(base.join("scratches"))
+}
+
+/// IntelliJ's Scratches and Consoles: a second root under the tree, once
+/// there are scratches, and its files while it's open.
+pub fn scratch_rows(rows: &mut Vec<Row>, folder: &Path, open: bool) {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    files.sort();
+    let row = |path: PathBuf, name: String, depth, kind, expanded| Row {
+        path,
+        name,
+        depth,
+        kind,
+        hidden: false,
+        ignored: false,
+        expanded,
+        loading: false,
+        error: None,
+        role: FolderRole::Plain,
+        nests: false,
+    };
+    rows.push(row(folder.to_owned(), "Scratches".into(), 0, EntryKind::Directory, open));
+    if open {
+        for path in files {
+            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            rows.push(row(path, name, 1, EntryKind::File, false));
+        }
+    }
+}
+
 /// `open` and the folders read to show them compacted: each open folder's
 /// folders, to learn which hold just one folder, and the folders down such
 /// chains (`com` in `com/example/app`).
@@ -1167,11 +1223,19 @@ fn refresh_rows(
     tree: &FileExplorer,
     folders: &Folders,
     filter: TreeFilter,
+    scratches: Option<&Path>,
     view: &mut ExplorerView,
 ) {
-    let from = (root.to_owned(), tree.generation, folders.revision, filter);
+    let scratches_folder = scratches;
+    // A scratch made or deleted changes its folder's time.
+    let scratches = scratches.and_then(|folder| std::fs::metadata(folder).ok()?.modified().ok());
+    let from = (root.to_owned(), tree.generation, folders.revision, filter, scratches);
     if view.rows_from.as_ref() != Some(&from) {
-        view.rows = rows(root, tree, folders, filter).into();
+        let mut rows = rows(root, tree, folders, filter);
+        if let Some(folder) = scratches_folder {
+            scratch_rows(&mut rows, folder, tree.scratches_open);
+        }
+        view.rows = rows.into();
         view.rows_from = Some(from);
     }
 }

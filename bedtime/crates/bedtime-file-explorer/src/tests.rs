@@ -92,6 +92,7 @@ fn eventually(app: &mut App, tree: Entity, done: impl Fn(&[String]) -> bool) -> 
             world.get::<FileExplorer>(tree).unwrap(),
             world.resource::<Folders>(),
             filter,
+            None,
             &mut view,
         );
         names = view
