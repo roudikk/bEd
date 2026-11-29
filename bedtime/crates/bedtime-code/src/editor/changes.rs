@@ -65,12 +65,6 @@ impl LineChanges {
         }
     }
 
-    /// Whether there is a committed text to compare with: the gutter keeps
-    /// room for marks.
-    pub fn tracked(&self) -> bool {
-        self.baseline.is_some()
-    }
-
     pub fn baseline(&self) -> Option<&TextBuffer> {
         self.baseline.as_ref().map(|b| &b.text)
     }

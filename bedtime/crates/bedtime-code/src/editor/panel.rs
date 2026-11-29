@@ -1297,6 +1297,14 @@ fn draw(
     }
     editor.view.language = crate::syntax::document_language(world, document, &info.title);
     editor.view.has_syntax = editor.view.language.is_some();
+    // The imports fold on the first frame, not once the analysis is in.
+    if editor.view.language.is_some()
+        && let Ok(handle) = world.bedtime().cast_document::<TextBuffer>(document)
+        && let Ok(text) = world.bedtime().read_document(handle)
+    {
+        let text = text.to_string();
+        editor.view.fold_imports_early(&text);
+    }
     match world.get::<crate::syntax::DocumentSyntax>(document.entity()) {
         Some(syntax) => editor.view.set_analysis(&syntax.session),
         None => editor.view.set_syntax(None),

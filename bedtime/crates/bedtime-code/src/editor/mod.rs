@@ -274,6 +274,9 @@ pub struct EditorView {
     /// The document (as `syntax_identity`) whose imports were folded when
     /// it opened: once each.
     imports_folded: Option<(u64, u64)>,
+    /// The imports folded from the text alone, on the first frame (before
+    /// the analysis says where they are): they no longer show open first.
+    imports_guess: Option<Option<std::ops::Range<usize>>>,
     syntax_highlights: Option<std::sync::Arc<crate::syntax::Observation>>,
     pub syntax_palette: syntax::SyntaxPalette,
     /// The primary selection: the one completion, search and language tools
@@ -1001,15 +1004,19 @@ impl EditorView {
         // the same inset on the left as with one.
         // The marks' column (Run, a test's result), as IntelliJ's: after the
         // numbers, before the folds; as wide as a line is tall, at least 18.
-        let marks_width = if self.marks.is_empty() || self.diff_active() {
+        // Kept from the first frame for code that can have them (found a
+        // moment after a file opens, they pushed the text right).
+        let may_have_marks = matches!(self.language, Some("kotlin" | "java" | "rust" | "scala" | "go" | "python"));
+        let marks_width = if self.marks.is_empty() && !may_have_marks || self.diff_active() {
             0.0
         } else {
             (metrics.height + 2.0).max(18.0).round()
         };
         // The change marks' lane, between the marks and the folds, kept
         // while the file has a committed text so nothing shifts as it changes.
+        // Kept from the first frame (Git's text comes a moment after a file
+        // opens: the lane appearing then pushed the code right).
         let change_marks_lane = if self.settings.change_marks
-            && self.line_changes.tracked()
             && !self.diff_active()
         {
             7.0

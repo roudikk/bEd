@@ -57,6 +57,12 @@ impl Folding {
                 .sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
         }
     }
+    /// Unfold `range` at once (a guess the analysis corrected).
+    pub(super) fn uncollapse_now(&mut self, range: &Range<usize>) {
+        self.collapsed.retain(|r| r != range);
+        self.visual_targets.retain(|r| r != range);
+        self.map_key = None;
+    }
     pub(super) fn collapse(&mut self, range: Range<usize>) {
         if self.collapsed.contains(&range) {
             return;

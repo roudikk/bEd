@@ -33,7 +33,74 @@ pub use bedtime_ui::theme::SyntaxPalette;
 /// Imports this many lines long or more are folded when a file opens.
 const IMPORTS_FOLDED_FROM: usize = 4;
 
+/// Where a file's imports are, from its text alone (the analysis says
+/// exactly, a moment later): the first `import` (Kotlin, Java, Scala,
+/// Python) or `use` (Rust) to the end of the last, blank lines and comments
+/// between them.
+pub(super) fn imports_in(text: &str, language: &str) -> Option<std::ops::Range<usize>> {
+    let starts = |line: &str| match language {
+        "rust" => line.starts_with("use ") && !line.starts_with("pub "),
+        "python" => line.starts_with("import ") || line.starts_with("from "),
+        _ => line.starts_with("import "),
+    };
+    let mut start = None;
+    let mut end = 0;
+    let mut depth = 0i32;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let body_end = at + line.trim_end().len();
+        if depth > 0 {
+            // Inside a Rust `use a::{…}` across lines.
+            depth += trimmed.matches('{').count() as i32 - trimmed.matches('}').count() as i32;
+            end = body_end;
+        } else if starts(trimmed) {
+            if start.is_none() {
+                start = Some(at + (line.len() - line.trim_start().len()));
+            }
+            depth += trimmed.matches('{').count() as i32 - trimmed.matches('}').count() as i32;
+            end = body_end;
+        } else if start.is_some()
+            && !(trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') && language == "python")
+        {
+            break;
+        } else if start.is_none()
+            && !(trimmed.is_empty()
+                || trimmed.starts_with("package ")
+                || trimmed.starts_with("//")
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with('*')
+                || trimmed.starts_with("#!")
+                || trimmed.starts_with('@'))
+        {
+            // Code before any import: none to fold.
+            return None;
+        }
+        at += line.len();
+    }
+    let start = start?;
+    let lines = text[start..end].matches('\n').count() + 1;
+    (lines >= IMPORTS_FOLDED_FROM).then_some(start..end)
+}
+
 impl EditorView {
+    /// Fold the imports as the file opens, from its text, before its first
+    /// analysis: once.
+    pub fn fold_imports_early(&mut self, text: &str) {
+        if self.imports_guess.is_some() || self.imports_folded.is_some() {
+            return;
+        }
+        let Some(language) = self.language else {
+            return;
+        };
+        let head = self.selection.head;
+        let guess = imports_in(text, language).filter(|range| !(range.start < head && head <= range.end));
+        if let Some(range) = &guess {
+            self.folding.collapse_now(range.clone());
+        }
+        self.imports_guess = Some(guess);
+    }
+
     pub fn set_syntax(&mut self, observation: Option<Arc<Observation>>) {
         if let Some(observation) = &observation {
             let identity = (observation.key.source, observation.key.language_generation);
@@ -46,14 +113,28 @@ impl EditorView {
             if self.imports_folded != Some(identity) {
                 self.imports_folded = Some(identity);
                 let head = self.selection.head;
-                if let Some(imports) = &observation.imports
-                    && imports.end_line - imports.start_line >= IMPORTS_FOLDED_FROM - 1
-                    && !(imports.range.start < head && head <= imports.range.end)
+                let guessed = self.imports_guess.take().flatten();
+                let wanted = observation
+                    .imports
+                    .as_ref()
+                    .filter(|imports| {
+                        imports.end_line - imports.start_line >= IMPORTS_FOLDED_FROM - 1
+                            && !(imports.range.start < head && head <= imports.range.end)
+                    })
+                    .map(|imports| imports.range.clone());
+                // Folded from the text already: corrected if it was wrong.
+                if let Some(guessed) = &guessed
+                    && Some(guessed) != wanted.as_ref()
                 {
-                    self.folding.collapse_now(imports.range.clone());
-                    // Lines below moved up: a jump just made lands again.
-                    self.reveal_again = true;
+                    self.folding.uncollapse_now(guessed);
                 }
+                if let Some(range) = wanted {
+                    let moved = guessed.as_ref() != Some(&range);
+                    self.folding.collapse_now(range);
+                    // Lines below moved up: a jump just made lands again.
+                    self.reveal_again |= moved;
+                }
+                self.imports_guess = Some(None);
             }
         }
         self.syntax_highlights = observation.clone();
@@ -69,7 +150,11 @@ impl EditorView {
                 .map(|key| (key.source, key.language_generation));
             if identity != self.syntax_identity {
                 self.set_syntax(None);
-                self.unfold_all();
+                // Folds of another analysis go; on the first, the imports
+                // folded from the text as it opened stay.
+                if self.syntax_identity.is_some() {
+                    self.unfold_all();
+                }
                 self.syntax_identity = identity;
             }
         } else {
@@ -164,4 +249,54 @@ pub(crate) fn mapped_highlights(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod imports_tests {
+    use super::imports_in;
+
+    #[test]
+    fn imports_are_found_from_the_text() {
+        let kotlin = "package a
+
+import a.B
+import a.C
+
+import b.D
+import b.E
+
+class X
+";
+        let range = imports_in(kotlin, "kotlin").unwrap();
+        assert_eq!(&kotlin[range], "import a.B
+import a.C
+
+import b.D
+import b.E");
+        let rust = "use std::{
+    fs,
+    io,
+};
+use a::b;
+
+fn main() {}
+";
+        let range = imports_in(rust, "rust").unwrap();
+        assert_eq!(&rust[range], "use std::{
+    fs,
+    io,
+};
+use a::b;");
+        // Too few to fold, or code first.
+        assert!(imports_in("import a
+import b
+class X
+", "kotlin").is_none());
+        assert!(imports_in("fn a() {}
+use a::b;
+use a::c;
+use a::d;
+use a::e;
+", "rust").is_none());
+    }
 }
