@@ -252,8 +252,7 @@ fn apply_corrections(world: &mut World) {
                 continue;
             }
         };
-        let source = text.to_string();
-        let Some((range, replacement)) = difference(&source, &corrected) else {
+        let Some(edits) = corrections(&text, &corrected) else {
             world
                 .bedtime_mut()
                 .notify(Notification::info("detekt: nothing to correct"));
@@ -264,10 +263,10 @@ fn apply_corrections(world: &mut World) {
             .bedtime()
             .cast_document::<TextBuffer>(id)
             .and_then(|handle| {
-                world.bedtime_mut().edit_document(
+                world.bedtime_mut().edit_document_transaction(
                     handle,
                     revision,
-                    BufferEdit::new(range, replacement),
+                    edits,
                     EditOptions::new("detekt auto-correct"),
                 )
             });
@@ -277,6 +276,34 @@ fn apply_corrections(world: &mut World) {
             ));
         }
     }
+}
+
+/// The edits that turn `text` into `corrected`, one each run of changed
+/// lines, last first (each range still where it was), applied as one undo
+/// step. One edit over everything between the first change and the last
+/// (as this once was) dropped the folds in it (the imports opened) and the
+/// colours until the next parse, and the doc comments in it were shown as
+/// their source for a frame: a flicker. `None` when they're the same.
+pub fn corrections(text: &TextBuffer, corrected: &str) -> Option<Vec<BufferEdit>> {
+    let new = TextBuffer::from(corrected);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let row_start = |text: &TextBuffer, row: usize| {
+        if row >= text.line_count() { text.len() } else { text.line_start(row) }
+    };
+    let Some(ranges) = bedtime_code::editor::diff::compare(text, &new, &cancel) else {
+        let (range, replacement) = difference(&text.to_string(), corrected)?;
+        return Some(vec![BufferEdit::new(range, replacement)]);
+    };
+    let edits: Vec<BufferEdit> = ranges
+        .iter()
+        .rev()
+        .map(|change| {
+            let old = row_start(text, change.old.start)..row_start(text, change.old.end);
+            let replacement = new.range_text(row_start(&new, change.new.start)..row_start(&new, change.new.end));
+            BufferEdit::new(old, replacement.as_str())
+        })
+        .collect();
+    (!edits.is_empty()).then_some(edits)
 }
 
 /// The one edit that turns `old` into `new`: the bytes between what they
@@ -791,6 +818,55 @@ fn word_end(text: &TextBuffer, start: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrections_are_the_changed_lines_and_make_the_corrected_text() {
+        let text = TextBuffer::from("import a
+import b
+
+/** doc */
+fun f( ) {
+  x
+}
+val y=1
+");
+        let corrected = "import a
+import b
+
+/** doc */
+fun f() {
+    x
+}
+val y = 1
+";
+        let edits = corrections(&text, corrected).unwrap();
+        assert_eq!(edits.len(), 2, "two runs of changed lines");
+        let mut applied = text.clone();
+        for edit in &edits {
+            edit.apply(&mut applied).unwrap();
+        }
+        assert_eq!(applied.to_string(), corrected);
+        // The imports and the doc comment above aren't in any edit.
+        assert!(edits.iter().all(|edit| edit.range().start >= "import a
+import b
+
+/** doc */
+".len()));
+        assert!(corrections(&text, &text.to_string()).is_none());
+        // Without a final newline, and lines added at the end.
+        let text = TextBuffer::from("a
+b");
+        let edits = corrections(&text, "a
+B
+c").unwrap();
+        let mut applied = text.clone();
+        for edit in &edits {
+            edit.apply(&mut applied).unwrap();
+        }
+        assert_eq!(applied.to_string(), "a
+B
+c");
+    }
 
     #[test]
     fn a_correction_is_one_edit_of_what_changed() {
