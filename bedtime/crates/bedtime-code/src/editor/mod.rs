@@ -2003,17 +2003,22 @@ impl EditorView {
                             && geometry.diff.is_none()
                             && self.composition.is_none()
                         {
-                            self.doc_heights
+                            // From this revision's blocks (found now if need
+                            // be): the heights may be of the text before a
+                            // keystroke this frame took, and without them the
+                            // source showed under every comment for a frame.
+                            refresh_doc_blocks(&mut self.doc_blocks, self.language, &snapshot);
+                            self.doc_blocks
                                 .as_ref()
-                                .filter(|((revision, _, _), _)| *revision == snapshot.revision)
-                                .map(|(_, heights)| {
-                                    heights
+                                .filter(|(revision, _)| *revision == snapshot.revision)
+                                .map(|(_, blocks)| {
+                                    blocks
                                         .iter()
-                                        .filter(|h| {
-                                            !self.raw_docs.contains(&h.line)
-                                                && !self.folding.collapsed_at(&display, h.line)
+                                        .map(|block| (display.line_of(block.start), display.line_of(block.end)))
+                                        .filter(|(line, _)| {
+                                            !self.raw_docs.contains(line)
+                                                && !self.folding.collapsed_at(&display, *line)
                                         })
-                                        .map(|h| (h.line, h.last_line))
                                         .collect()
                                 })
                                 .unwrap_or_default()
