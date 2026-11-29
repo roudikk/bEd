@@ -1106,6 +1106,35 @@ fn only_folder<'a>(folders: &'a Folders, folder: &Path, filter: TreeFilter) -> O
     (entries.next().is_none() && only.kind == EntryKind::Directory).then_some(only)
 }
 
+/// Whether each folder among `entries` has been read down its chain of
+/// only-folders (`src` → `main` → `kotlin`): its row's name and role are
+/// known. A folder that couldn't be read, or isn't read (past the cap),
+/// counts as read.
+fn chains_read(folders: &Folders, entries: &[Entry], filter: TreeFilter) -> bool {
+    if folders.folders.len() >= MAX_FOLDERS {
+        return true;
+    }
+    entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Directory && (filter.hidden || !entry.hidden) && (filter.ignored || !entry.ignored))
+        .all(|entry| {
+            let mut path = entry.path.clone();
+            for _ in 0..32 {
+                match folders.folders.get(&path) {
+                    Some(folder) if folder.error.is_some() => return true,
+                    Some(folder) if folder.entries.is_some() => {}
+                    // Not read yet, or being read.
+                    _ => return false,
+                }
+                match only_folder(folders, &path, filter) {
+                    Some(only) => path = only.path.clone(),
+                    None => return true,
+                }
+            }
+            true
+        })
+}
+
 /// How a compacted row joins its folders' names: with dots for packages
 /// (folders inside a source folder, `com.example.app`), else with slashes.
 fn joiner(root: &Path, folder: &Path) -> &'static str {
@@ -1171,7 +1200,12 @@ fn push(
         && kind == EntryKind::File
         && bedtime_syntax::has_outline(&path.to_string_lossy());
     let nest_open = (!nested.is_empty() || has_members) && opened;
-    let entries = open.then(|| folders.entries(path)).flatten();
+    let entries = open
+        .then(|| folders.entries(path))
+        .flatten()
+        // Its rows once their compacted names are known: shown at once,
+        // `src/main` (plain) became `src/main/kotlin` (sources) a read later.
+        .filter(|entries| chains_read(folders, entries, filter));
     rows.push(Row {
         path: path.to_owned(),
         name,
