@@ -452,3 +452,32 @@ fun f(x: Api): Api = x
     assert_eq!(capture("/** Doc. */", 0), "comment.documentation");
     assert_eq!(capture("// plain", 0), "comment");
 }
+
+/// How long analysing a real file takes, the first time (the language's
+/// queries compiled) and again: `BED_ANALYSIS_FILE=<file.kt> cargo test -p
+/// bedtime-syntax analysis_speed -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn analysis_speed() {
+    let path = std::env::var("BED_ANALYSIS_FILE").expect("BED_ANALYSIS_FILE");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let language = crate::language_name(&path).unwrap();
+    for run in 0..3 {
+        let mut backend = Backend::default();
+        if run == 2 {
+            // Queries already compiled.
+            let _ = analyze(&mut backend, language, &text, 0, None);
+        }
+        let start = std::time::Instant::now();
+        let queries = std::time::Instant::now();
+        let _ = backend.queries(language).is_ok();
+        let queries = queries.elapsed();
+        let observation = analyze(&mut backend, language, &text, 1, None);
+        println!(
+            "run {run}: {:?} in all ({:?} compiling queries), {} highlights",
+            start.elapsed(),
+            queries,
+            observation.highlights.len()
+        );
+    }
+}

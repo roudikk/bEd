@@ -9,7 +9,7 @@ use tree_sitter::{
     StreamingIterator, Tree,
 };
 
-struct Queries {
+pub(crate) struct Queries {
     language: Language,
     highlights: Query,
     locals: Option<Query>,
@@ -51,10 +51,35 @@ impl Queries {
         })
     }
 }
-thread_local! {
-    /// Queries compiled for `file_outline`, by language.
-    static OUTLINE_QUERIES: std::cell::RefCell<HashMap<&'static str, Arc<Queries>>> =
-        std::cell::RefCell::new(HashMap::new());
+/// Each language's queries, compiled once for the whole app: every
+/// document's analysis (each on its own worker) and `file_outline` share
+/// them. Compiling Kotlin's took ~55 ms of a 52 KB file's first analysis
+/// (~70 ms), so each file opened was uncoloured that much longer; a second
+/// asker waits for the compile under way instead of starting its own.
+type Compiled = Arc<std::sync::OnceLock<Result<Arc<Queries>, AnalysisStatus>>>;
+static COMPILED: std::sync::Mutex<Option<HashMap<&'static str, Compiled>>> = std::sync::Mutex::new(None);
+
+pub(crate) fn shared_queries(name: &'static str) -> Result<Arc<Queries>, AnalysisStatus> {
+    let slot = COMPILED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_default()
+        .entry(name)
+        .or_default()
+        .clone();
+    slot.get_or_init(|| Queries::new(name).map(Arc::new)).clone()
+}
+
+/// Compile `languages`' queries now, on a thread of their own, so the first
+/// file of each opens coloured sooner (a workspace's languages, as it opens).
+pub fn prepare_languages(languages: Vec<&'static str>) {
+    let _ = std::thread::Builder::new()
+        .name("bedtime syntax queries".into())
+        .spawn(move || {
+            for language in languages {
+                let _ = shared_queries(language);
+            }
+        });
 }
 
 /// Whether `path`'s language has an outline (classes, functions…).
@@ -71,14 +96,7 @@ pub fn file_outline(path: &str, text: &str) -> Option<Vec<OutlineNode>> {
     if text.len() > 1 << 20 {
         return None;
     }
-    let queries = OUTLINE_QUERIES.with(|cache| {
-        if let Some(queries) = cache.borrow().get(language) {
-            return Some(queries.clone());
-        }
-        let queries = Arc::new(Queries::new(language).ok()?);
-        cache.borrow_mut().insert(language, queries.clone());
-        Some(queries)
-    })?;
+    let queries = shared_queries(language).ok()?;
     let mut parser = Parser::new();
     parser.set_language(&queries.language).ok()?;
     let tree = parser.parse(text, None)?;
@@ -199,11 +217,11 @@ fn parse(
     tree.ok_or_else(|| AnalysisStatus::Failed("Parser did not produce a tree".into()))
 }
 impl Backend {
-    fn queries(&mut self, name: &'static str) -> Result<Arc<Queries>, AnalysisStatus> {
+    pub(crate) fn queries(&mut self, name: &'static str) -> Result<Arc<Queries>, AnalysisStatus> {
         if let Some(queries) = self.queries.get(name) {
             return Ok(queries.clone());
         }
-        let queries = Arc::new(Queries::new(name)?);
+        let queries = shared_queries(name)?;
         self.queries.insert(name, queries.clone());
         Ok(queries)
     }
