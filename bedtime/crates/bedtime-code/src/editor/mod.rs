@@ -2065,6 +2065,13 @@ impl EditorView {
                                                 action.enabled,
                                                 egui::Button::new(&action.label).small(),
                                             );
+                                            // A button, not text: the editor's
+                                            // I-beam showed over it.
+                                            let response = if action.enabled {
+                                                response.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            } else {
+                                                response
+                                            };
                                             diff_controls.push((action.id, chunk, response.rect));
                                             if response.clicked() {
                                                 diff_request = Some(diff::DiffRequest {
