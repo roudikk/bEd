@@ -137,7 +137,7 @@ These came from you during the work; they're done when ticked.
 - [x] **Checkboxes apart from their labels** (Mute breakpoints, say).
 - [x] **The usages popup under what was Ctrl+clicked**, and no hover popup
   on a Ctrl+click.
-- [ ] **Tab titles a little further from the tab bar's rounded edge.**
+- [x] **Tab titles a little further from the tab bar's rounded edge.**
 - [ ] **Clicking a fold's … expands it**, with a hand cursor over it.
 - [ ] **No empty Terminal tab** when a project opens.
 - [ ] **A file reloaded from disk keeps its folds** (found while testing):

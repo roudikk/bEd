@@ -15,6 +15,9 @@ const PANEL_BORDER_WIDTH: f32 = 1.0;
 /// Longer titles are shortened in the middle.
 /// A tab pill's gap above and below in its bar.
 const TAB_INSET: f32 = 5.0;
+/// Where the first tab starts from the area's left edge: further in than
+/// the bar's top inset, clear of the area's rounded corner.
+const TAB_LEAD: f32 = 10.0;
 /// The gap between two tab pills.
 const TAB_GAP: f32 = 4.0;
 const MAX_TAB_WIDTH: f32 = 210.0;
@@ -1337,7 +1340,7 @@ fn draw(
         // Tabs in rows (IntelliJ's multiple rows): each tab's row and its
         // left in it, a row taking tabs while they fit across the area.
         let wrapped: Option<Vec<(usize, f32)>> = (show_tabs && settings.tab_rows).then(|| {
-            let room = (s.width() - 2.0 * TAB_INSET - if maximized.is_some() { 40.0 } else { 0.0 }).max(1.0);
+            let room = (s.width() - 2.0 * TAB_LEAD - if maximized.is_some() { 40.0 } else { 0.0 }).max(1.0);
             let mut row = 0;
             let mut left = 0.0;
             labels
@@ -1434,8 +1437,8 @@ fn draw(
         } else {
             bar
         };
-        // The first pill as far from the area's edge as from the bar's top.
-        let tabs_min = bar.min + Vec2::X * (TAB_INSET - TAB_GAP * 0.5);
+        // The first tab clear of the area's rounded corner.
+        let tabs_min = bar.min + Vec2::X * (TAB_LEAD - TAB_GAP * 0.5);
         let total: f32 = labels.iter().map(|(_, _, w, _)| *w).sum();
         let available = (bar.max.x - tabs_min.x).max(1.0);
         let scroll = state.tab_scroll.entry(group.entity).or_default();
