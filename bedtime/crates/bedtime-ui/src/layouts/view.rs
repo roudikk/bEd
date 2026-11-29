@@ -198,7 +198,12 @@ pub(crate) fn draw_active(ui: &mut egui::Ui, world: &mut World, context: &UiCont
     }
     let owns_titlebar = descriptor.titlebar_ownership == TitlebarOwnership::Surface;
     // Undecorated windows (Windows, Linux): bed draws the caption buttons.
-    let window_controls = owns_titlebar && super::window_controls::drawn(world, frame.surface);
+    // None while the titlebar is hidden (it has no height).
+    let window_controls = owns_titlebar
+        && super::window_controls::drawn(world, frame.surface)
+        && world
+            .get::<Titlebar>(frame.surface)
+            .is_some_and(|titlebar| titlebar.height > 0.0);
     let controls = if window_controls {
         let height = world
             .get::<Titlebar>(frame.surface)

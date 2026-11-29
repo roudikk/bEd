@@ -207,8 +207,9 @@ pub(crate) fn configure(world: &mut World) {
     );
     if let Some(titlebar) = world.get::<Titlebar>(surface) {
         assert!(
-            titlebar.height.is_finite() && titlebar.height > 0.0,
-            "Titlebar height must be finite and positive"
+            // Zero for a hidden titlebar.
+            titlebar.height.is_finite() && titlebar.height >= 0.0,
+            "Titlebar height must be finite and nonnegative"
         );
     }
 

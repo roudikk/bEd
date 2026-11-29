@@ -253,7 +253,8 @@ These came from you during the work; they're done when ticked.
 ## Workspace and UI
 
 76. [x] **Zen mode / Distraction free** (Ctrl+K Z) and **Presentation mode**.
-77. [ ] **Hide the title bar** setting (Zed 1.30).
+77. [x] **Hide the title bar** setting (Zed 1.30): Appearance > Title bar, and
+    Toggle Title Bar in the command palette; off, the panels take the whole window.
 78. [ ] **Local History**: every save kept (bounded), browse with diffs,
     revert, label versions; also for deleted files.
 79. [x] **Tabs**: Pin Tab (kept at the front, a pin for its ×, left by Close

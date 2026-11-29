@@ -32,7 +32,42 @@ settings! {
             visible: |world, _| world.resource::<Settings>().get::<WindowMenu>(),
             apply: |world, _| fit(world),
         }
+        /// The window's title bar (Zed's `title_bar.show`): off, the panels
+        /// take the whole window. Its tools stay a keystroke away (the
+        /// command palette, Ctrl+Shift+P), and Toggle Title Bar brings it
+        /// back; the window moves with Win+arrows and closes with Alt+F4.
+        pub TitleBarShown: bool {
+            default: true,
+            key: "appearance.title_bar",
+            label: "Title bar",
+            description: "The bar across the window's top with the menu, the tools and the window's buttons. Off, the panels take the whole window (Toggle Title Bar in the command palette brings it back)",
+            apply: |world, _| fit(world),
+        }
     }
+}
+
+/// Show or hide the title bar (`TitleBarShown`).
+pub struct ToggleTitleBar;
+impl Action for ToggleTitleBar {
+    const KEY: &'static str = "view.toggle_title_bar";
+    const LABEL: &'static str = "Toggle Title Bar";
+}
+
+pub fn toggle_title_bar(world: &mut World, _: bedtime::workbench::ActionInvocation) -> bedtime::workbench::ActionResult {
+    let shown = world.resource::<Settings>().get::<TitleBarShown>();
+    let store = {
+        let settings = world.resource::<Settings>();
+        settings
+            .source::<TitleBarShown>()
+            .or_else(|| settings.layers().next())
+            .ok_or("No settings to change")?
+    };
+    world
+        .bedtime_mut()
+        .settings_mut()
+        .set::<TitleBarShown>(store, !shown)?;
+    fit(world);
+    Ok(())
 }
 
 /// How the menus are drawn in the window, if they are.
@@ -72,9 +107,13 @@ pub fn height(menu: Option<MenuStyle>) -> f32 {
     }
 }
 
-/// Keep the titlebars as tall as their menu needs.
+/// Keep the titlebars as tall as their menu needs (none while hidden).
 pub fn fit(world: &mut World) {
-    let height = height(menu_style(world));
+    let height = if world.resource::<Settings>().get::<TitleBarShown>() {
+        height(menu_style(world))
+    } else {
+        0.0
+    };
     let mut titlebars = world.query::<&mut Titlebar>();
     for mut titlebar in titlebars.iter_mut(world) {
         if titlebar.height != height {

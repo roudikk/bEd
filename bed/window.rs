@@ -37,9 +37,14 @@ impl Plugin for BedWindowPlugin {
         app.init_resource::<titlebar::MenuIcon>()
             .register_setting::<titlebar::WindowMenu>()
             .register_setting::<titlebar::CompactMenu>()
+            .register_setting::<titlebar::TitleBarShown>()
             .add_systems(Startup, setup)
             // The native menu bar is installed (or not) after startup.
             .add_systems(Update, titlebar::fit);
+        bedtime::workbench::ActionAppExt::add_action_handler::<titlebar::ToggleTitleBar>(
+            app,
+            bedtime::workbench::Handler::new(titlebar::toggle_title_bar),
+        );
         // The code actions' keys, as VS Code has them, and bEd's own.
         bedtime::workbench::ActionAppExt::add_keymap(app, bedtime::code::keymap::VSCODE);
         bedtime::workbench::ActionAppExt::add_keymap(app, KEYS);
