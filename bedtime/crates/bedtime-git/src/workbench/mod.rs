@@ -102,6 +102,42 @@ impl Plugin for GitPlugin {
                 }),
             )
             .add_menu_item::<history::ShowFileHistory>(StandardMenu::View, "panels")
+            .add_action_handler::<history::ShowSelectionHistory>(
+                Handler::new(|world, invocation| {
+                    let panel = invocation.entity.ok_or("No editor is focused")?;
+                    let document = world
+                        .get::<DocumentReference>(panel)
+                        .map(DocumentReference::document)
+                        .ok_or("No file is focused")?;
+                    let file = world.bedtime().document_file(document).ok_or("No file is focused")?;
+                    let range = world
+                        .get::<bedtime_code::EditorPanel>(panel)
+                        .ok_or("No editor is focused")?
+                        .view
+                        .selection()
+                        .range();
+                    let workbench = world.bedtime();
+                    let text = workbench
+                        .cast_document::<bedtime_document::TextBuffer>(document)
+                        .ok()
+                        .and_then(|handle| workbench.read_document(handle).ok())
+                        .ok_or("The file isn't text")?;
+                    let first = text.line_of(range.start);
+                    // A selection ending at a line's start ends on the line before.
+                    let mut last = text.line_of(range.end);
+                    if last > first && text.line_start(last) == range.end {
+                        last -= 1;
+                    }
+                    history::show_history(world, &file, Some((first + 1, last + 1)))
+                })
+                .available_when(|world, panel| {
+                    panel.is_some_and(|panel| {
+                        world.get::<DocumentReference>(panel).is_some()
+                            && world.get::<bedtime_code::EditorPanel>(panel).is_some()
+                    })
+                }),
+            )
+            .add_menu_item::<history::ShowSelectionHistory>(StandardMenu::View, "panels")
             .add_path_action(PathAction {
                 label: |world, path| {
                     (world.contains_resource::<Root>() && path.is_file())

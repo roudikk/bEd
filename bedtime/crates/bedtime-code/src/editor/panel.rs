@@ -333,6 +333,62 @@ impl bedtime_workbench::Action for CompareWithClipboard {
 #[derive(Component)]
 struct ComparingClipboard;
 
+/// On an editor showing a comparison of its own (with the clipboard, another
+/// file, a branch), rather than a Git diff panel's: Close Comparison ends it.
+#[derive(Component)]
+pub struct TransientComparison;
+
+/// Close the focused editor's comparison (`TransientComparison`).
+pub struct CloseComparison;
+impl bedtime_workbench::Action for CloseComparison {
+    const KEY: &'static str = "editor.close_comparison";
+    const LABEL: &'static str = "Close Comparison";
+}
+
+/// The file picked with Select for Compare, to compare the next with.
+#[derive(Resource, Default)]
+struct CompareSelection(Option<std::path::PathBuf>);
+
+/// `text` in the line endings of `like`'s file, so endings alone don't differ.
+fn in_endings_of(text: &str, crlf: bool) -> String {
+    let text = text.replace("\r\n", "\n");
+    if crlf { text.replace('\n', "\r\n") } else { text }
+}
+
+/// Open `path` and compare it with `with`'s text, inline (VS Code's Compare
+/// with Selected).
+fn compare_files(world: &mut World, path: &std::path::Path, with: &std::path::Path) -> Result<(), String> {
+    let theirs = std::fs::read(with).map_err(|error| format!("{}: {error}", with.display()))?;
+    let ours = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let crlf = ours.windows(2).any(|pair| pair == b"\r\n");
+    let text = in_endings_of(&String::from_utf8_lossy(&theirs), crlf);
+    let panel = world.bedtime_mut().open_path(
+        path,
+        bedtime_workbench::PathOptions {
+            place: Some(bedtime_workbench::Placement::Largest),
+            ..Default::default()
+        },
+    )?;
+    world.flush();
+    if world.get::<EditorComparison>(panel).is_some() && world.get::<TransientComparison>(panel).is_none() {
+        return Err("Its editor is already showing a comparison".into());
+    }
+    let identity = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        ("file", with, &text).hash(&mut hasher);
+        hasher.finish()
+    };
+    world.entity_mut(panel).remove::<ComparingClipboard>().insert((
+        TransientComparison,
+        EditorComparison {
+            comparison: super::diff::Comparison::new(identity, TextBuffer::from(text.as_str())),
+            actions: Vec::new(),
+        },
+    ));
+    Ok(())
+}
+
 fn compare_with_clipboard(
     world: &mut World,
     invocation: bedtime_workbench::ActionInvocation,
@@ -342,7 +398,9 @@ fn compare_with_clipboard(
         .filter(|&p| world.get::<EditorPanel>(p).is_some())
         .ok_or("No editor is focused")?;
     if world.get::<ComparingClipboard>(panel).is_some() {
-        world.entity_mut(panel).remove::<(ComparingClipboard, EditorComparison)>();
+        world
+            .entity_mut(panel)
+            .remove::<(ComparingClipboard, TransientComparison, EditorComparison)>();
         return Ok(());
     }
     if world.get::<EditorComparison>(panel).is_some() {
@@ -374,6 +432,7 @@ fn compare_with_clipboard(
     };
     world.entity_mut(panel).insert((
         ComparingClipboard,
+        TransientComparison,
         EditorComparison {
             comparison: super::diff::Comparison::new(identity, TextBuffer::from(text.as_str())),
             actions: Vec::new(),
@@ -466,7 +525,49 @@ impl Plugin for CodePlugin {
                 bedtime_workbench::Handler::new(compare_with_clipboard).available_when(|world, panel| {
                     panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some())
                 }),
-            );
+            )
+            .add_action_handler::<CloseComparison>(
+                bedtime_workbench::Handler::new(|world, invocation| {
+                    let panel = invocation
+                        .entity
+                        .filter(|&p| world.get::<TransientComparison>(p).is_some())
+                        .ok_or("The editor isn't comparing")?;
+                    world
+                        .entity_mut(panel)
+                        .remove::<(ComparingClipboard, TransientComparison, EditorComparison)>();
+                    Ok(())
+                })
+                .available_when(|world, panel| {
+                    panel.is_some_and(|p| world.get::<TransientComparison>(p).is_some())
+                }),
+            )
+            .init_resource::<CompareSelection>();
+        {
+            use bedtime_workbench::{PathAction, PathActionsAppExt as _};
+            app.add_path_action(PathAction {
+                label: |_, path| path.is_file().then(|| "Select for Compare".to_owned()),
+                run: |world, path| world.resource_mut::<CompareSelection>().0 = Some(path.to_owned()),
+            })
+            .add_path_action(PathAction {
+                label: |world, path| {
+                    let selected = world.resource::<CompareSelection>().0.as_ref()?;
+                    (path.is_file() && selected != path).then(|| {
+                        let name = selected.file_name().unwrap_or_default().to_string_lossy();
+                        format!("Compare with '{name}'")
+                    })
+                },
+                run: |world, path| {
+                    let Some(with) = world.resource::<CompareSelection>().0.clone() else {
+                        return;
+                    };
+                    if let Err(error) = compare_files(world, path, &with) {
+                        world
+                            .bedtime_mut()
+                            .notify(bedtime_workbench::Notification::warning(error));
+                    }
+                },
+            });
+        }
         crate::syntax::register_language_formats(app);
         saving::install(app);
         {

@@ -120,6 +120,76 @@ pub fn log(
     Ok(parse_log(&String::from_utf8_lossy(&run.stdout)))
 }
 
+/// As `log` for `path`, only the commits that changed its lines `lines`
+/// (1-based, inclusive): Git's `log -L`, IntelliJ's Show History for
+/// Selection.
+pub fn log_lines(
+    root: &Path,
+    skip: usize,
+    limit: usize,
+    path: &str,
+    lines: (usize, usize),
+    canceled: &Arc<AtomicBool>,
+) -> Result<Vec<Commit>> {
+    if path.starts_with('-') {
+        return Err(Error::new(ErrorKind::InvalidInput, "Not a file"));
+    }
+    let range = format!("-L{},{}:{path}", lines.0.max(1), lines.1.max(lines.0).max(1));
+    let run = process::git(
+        root,
+        &["log", "--no-show-signature", "--format=%x01%H", &range, "HEAD"],
+        None,
+        canceled,
+    )?;
+    if !run.status.success() {
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        // No commits yet, or the file has none.
+        if stderr.contains("unknown revision") || stderr.contains("bad revision") || stderr.contains("no path") {
+            return Ok(Vec::new());
+        }
+        return run.checked().map(|_| Vec::new());
+    }
+    // Each commit's patch follows its hash.
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let hashes: Vec<&str> = stdout
+        .split('\x01')
+        .filter_map(|record| {
+            let hash = record.get(..40)?;
+            hash.bytes().all(|b| b.is_ascii_hexdigit()).then_some(hash)
+        })
+        .skip(skip)
+        .take(limit)
+        .collect();
+    if hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec![
+        "log",
+        "-z",
+        "--no-show-signature",
+        "--no-walk=unsorted",
+        "--decorate=full",
+        "--date=format-local:%e %b %Y %H:%M",
+        "--format=%H%x1f%P%x1f%an%x1f%at%x1f%ad%x1f%D%x1f%s",
+    ];
+    args.extend(hashes.iter().copied());
+    args.push("--");
+    let run = process::git(root, &args, None, canceled)?.checked()?;
+    Ok(parse_log(&String::from_utf8_lossy(&run.stdout)))
+}
+
+/// A file's bytes as `reference` (a branch, a tag, a commit) has it; `path`
+/// relative to the repository's folder.
+pub fn file_at_ref(root: &Path, reference: &str, path: &str, canceled: &Arc<AtomicBool>) -> Result<Vec<u8>> {
+    if reference.is_empty() || reference.starts_with('-') || path.starts_with('-') {
+        return Err(Error::new(ErrorKind::InvalidInput, "Not a branch"));
+    }
+    let object = format!("{reference}:{path}");
+    Ok(process::git(root, &["cat-file", "blob", &object], None, canceled)?
+        .checked()?
+        .stdout)
+}
+
 fn parse_log(text: &str) -> Vec<Commit> {
     text.split('\0')
         .filter_map(|record| {

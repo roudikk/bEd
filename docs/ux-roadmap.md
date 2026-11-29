@@ -136,7 +136,9 @@ These came from you during the work; they're done when ticked.
     trailing whitespace from `.editorconfig`.
 23. [x] **Line endings and encoding** switchers in the status bar (LF/CRLF,
     UTF-8…) and Convert.
-24. [ ] **Diff with clipboard / compare two files / compare with branch**.
+24. [x] **Diff with clipboard / compare two files / compare with branch**:
+    Compare with Clipboard; the tree's Select for Compare then Compare with '…';
+    Compare with Branch… (a branch picker); Close Comparison ends any of them.
     Compare with Clipboard done (inline, in the file's line endings); two
     files and a branch still to do.
 
@@ -213,8 +215,9 @@ These came from you during the work; they're done when ticked.
 57. [x] **Configurable Git date format** (S: relative / absolute) (Zed 1.29).
 58. [ ] **Drag files from the Git panel** into the terminal or an editor
     (Zed 1.28).
-59. [ ] **File History** (Show History for a file, done; for a selection) and
-    **Compare with Branch**.
+59. [x] **File History** (Show History for a file, done; for a selection) and
+    **Compare with Branch**. Show History for Selection
+    (`git log -L`) and Compare with Branch done.
 60. [x] **Cherry-pick, revert, reset** from the log.
 61. [x] **Branch switcher popup** from the status bar's branch: filter, checkout
     (Enter), New Branch, Rename, Delete (and Force Delete). Compare with a

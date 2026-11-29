@@ -43,8 +43,20 @@ pub struct HistoryPanel {
     /// repository's folder): Show History for File.
     #[reflect(default)]
     pub path: Option<String>,
+    /// Only the commits that changed these lines of `path` (1-based,
+    /// inclusive): Show History for Selection.
+    #[reflect(default)]
+    pub lines: Option<(usize, usize)>,
     #[reflect(ignore)]
     view: View,
+}
+
+/// The history of the lines selected in the focused editor (IntelliJ's
+/// Show History for Selection).
+pub struct ShowSelectionHistory;
+impl bedtime_workbench::Action for ShowSelectionHistory {
+    const KEY: &'static str = "git.selection_history";
+    const LABEL: &'static str = "Show History for Selection";
 }
 
 /// The history of the focused editor's file (IntelliJ's Show History).
@@ -56,6 +68,11 @@ impl bedtime_workbench::Action for ShowFileHistory {
 
 /// A History panel for `file` (under the workspace's folder).
 pub fn show_file_history(world: &mut World, file: &Path) -> Result<(), String> {
+    show_history(world, file, None)
+}
+
+/// A History panel for `lines` of `file` (1-based, inclusive), or all of it.
+pub fn show_history(world: &mut World, file: &Path, lines: Option<(usize, usize)>) -> Result<(), String> {
     let root = world
         .get_resource::<bedtime_workbench::Root>()
         .map(|root| root.0.clone())
@@ -71,6 +88,7 @@ pub fn show_file_history(world: &mut World, file: &Path) -> Result<(), String> {
         .spawn((
             HistoryPanel {
                 path: Some(relative),
+                lines,
                 view: View::default(),
             },
             place,
@@ -78,7 +96,11 @@ pub fn show_file_history(world: &mut World, file: &Path) -> Result<(), String> {
         .id();
     world.flush();
     if let Some(mut instance) = world.get_mut::<PanelInstance>(panel) {
-        instance.title = format!("History: {name}");
+        instance.title = match lines {
+            Some((first, last)) if first == last => format!("History: {name}:{first}"),
+            Some((first, last)) => format!("History: {name}:{first}-{last}"),
+            None => format!("History: {name}"),
+        };
     }
     Ok(())
 }
@@ -146,6 +168,7 @@ fn cancellable<T: Send>(
 fn read(
     root: &Path,
     path: Option<&str>,
+    lines: Option<(usize, usize)>,
     previous: Option<Arc<Loaded>>,
     count: usize,
     cancel: &Cancellation,
@@ -155,7 +178,10 @@ fn read(
         None => (Vec::new(), count),
     };
     let page = cancellable(cancel, |flag| {
-        history::log(root, commits.len(), limit, path, flag)
+        match (path, lines) {
+            (Some(path), Some(lines)) => history::log_lines(root, commits.len(), limit, path, lines, flag),
+            _ => history::log(root, commits.len(), limit, path, flag),
+        }
     })
     .map_err(|error| error.to_string())?;
     let complete = page.len() < limit;
@@ -188,7 +214,8 @@ pub(super) fn update(world: &mut World, session: &GitSession) {
             continue;
         };
         let path = state.path.clone();
-        update_panel(world, session, panel, key.as_ref(), path, &mut state.view);
+        let lines = state.lines;
+        update_panel(world, session, panel, key.as_ref(), path, lines, &mut state.view);
         world.entity_mut(panel).insert(state);
     }
 }
@@ -199,6 +226,7 @@ fn update_panel(
     panel: Entity,
     key: Option<&Key>,
     path: Option<String>,
+    lines: Option<(usize, usize)>,
     view: &mut View,
 ) {
     if let Some((read_for, task)) = view.task.take() {
@@ -248,7 +276,7 @@ fn update_panel(
             let task = world.resource_mut::<ManagedWork>().spawn_task(
                 Some(panel),
                 "Read Git history",
-                move |cancel| read(&root, path.as_deref(), previous, count, &cancel),
+                move |cancel| read(&root, path.as_deref(), lines, previous, count, &cancel),
             );
             match task {
                 Ok(task) => view.task = Some((key.clone(), task)),

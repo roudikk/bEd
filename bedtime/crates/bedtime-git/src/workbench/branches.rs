@@ -18,6 +18,18 @@ impl Action for ShowBranches {
     const LABEL: &'static str = "Branches…";
 }
 
+/// The focused editor's text against its file on a branch, inline as a Git
+/// diff (IntelliJ's Compare with Branch); again to stop.
+pub struct CompareWithBranch;
+impl Action for CompareWithBranch {
+    const KEY: &'static str = "git.compare_with_branch";
+    const LABEL: &'static str = "Compare with Branch…";
+}
+
+/// On an editor comparing with a branch: which.
+#[derive(Component)]
+struct ComparingBranch;
+
 #[derive(Resource, Default)]
 struct Switcher {
     open: bool,
@@ -28,6 +40,9 @@ struct Switcher {
     /// Asked to delete this one: shown again to confirm.
     deleting: Option<String>,
     surface: Option<Entity>,
+    /// Choosing compares this editor with the branch, rather than checking
+    /// it out.
+    comparing: Option<Entity>,
 }
 
 #[derive(Clone)]
@@ -98,7 +113,122 @@ impl PickerRows for Rows {
 pub(super) fn install(app: &mut App) {
     app.init_resource::<Switcher>()
         .add_action_handler::<ShowBranches>(Handler::new(open))
+        .add_action_handler::<CompareWithBranch>(
+            Handler::new(compare_with_branch).available_when(|world, panel| {
+                panel.is_some_and(|panel| {
+                    world.get::<bedtime_code::EditorPanel>(panel).is_some()
+                        && world.get::<bedtime_workbench::DocumentReference>(panel).is_some()
+                })
+            }),
+        )
         .add_modal(draw);
+}
+
+fn compare_with_branch(world: &mut World, invocation: ActionInvocation) -> ActionResult {
+    let panel = invocation.entity.ok_or("No editor is focused")?;
+    if world.get::<ComparingBranch>(panel).is_some() {
+        world
+            .entity_mut(panel)
+            .remove::<(ComparingBranch, bedtime_code::TransientComparison, bedtime_code::EditorComparison)>();
+        return Ok(());
+    }
+    if world.get::<bedtime_code::EditorComparison>(panel).is_some() {
+        return Err("This editor is already showing a comparison".into());
+    }
+    // Asked of Git itself: the session's status may not be read yet.
+    let root = repository_root(world).ok_or("No Git repository is open")?;
+    let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listed = crate::process::git(
+        &root,
+        &["for-each-ref", "--format=%(HEAD)%(refname:short)", "refs/heads", "refs/remotes"],
+        None,
+        &canceled,
+    )
+    .and_then(|run| run.checked())
+    .map_err(|error| error.to_string())?;
+    let mut current = String::new();
+    let mut branches = Vec::new();
+    for line in String::from_utf8_lossy(&listed.stdout).lines() {
+        let (head, name) = line.split_at(1.min(line.len()));
+        if name.is_empty() || name.ends_with("/HEAD") {
+            continue;
+        }
+        if head == "*" {
+            current = name.to_owned();
+        }
+        branches.push(name.to_owned());
+    }
+    // The current one first (its committed text), then the others.
+    branches.sort_by_key(|name| (*name != current, name.contains('/'), name.clone()));
+    let mut switcher = world.resource_mut::<Switcher>();
+    switcher.rows = Rows {
+        current,
+        branches,
+        shown: Vec::new(),
+    };
+    switcher.rows.filter("");
+    switcher.state = PickerState::at(0);
+    switcher.naming = None;
+    switcher.deleting = None;
+    switcher.open = true;
+    switcher.surface = None;
+    switcher.comparing = Some(panel);
+    Ok(())
+}
+
+/// The repository's folder: the session's, or the workspace's.
+fn repository_root(world: &World) -> Option<std::path::PathBuf> {
+    world
+        .get_resource::<GitSession>()
+        .map(|session| session.root.clone())
+        .or_else(|| world.get_resource::<bedtime_workbench::Root>().map(|root| root.0.clone()))
+}
+
+/// Compare `panel`'s editor with its file as `branch` has it.
+fn compare(world: &mut World, panel: Entity, branch: &str) -> Result<(), String> {
+    use bedtime_workbench::BedtimeWorldExt as _;
+    let root = repository_root(world).ok_or("No Git repository is open")?;
+    let document = world
+        .get::<bedtime_workbench::DocumentReference>(panel)
+        .map(bedtime_workbench::DocumentReference::document)
+        .ok_or("The editor closed")?;
+    let file = world.bedtime().document_file(document).ok_or("The editor has no file")?;
+    let relative = bedtime_host::plain_path(&file)
+        .strip_prefix(bedtime_host::plain_path(&root))
+        .map_err(|_| "It isn't in the repository's folder".to_owned())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let canceled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let bytes = crate::history::file_at_ref(&root, branch, &relative, &canceled)
+        .map_err(|_| format!("{relative} isn't on {branch}"))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    // In the document's line endings, as Git may check them out otherwise.
+    let crlf = world
+        .bedtime()
+        .cast_document::<bedtime_document::TextBuffer>(document)
+        .ok()
+        .and_then(|handle| world.bedtime().read_document(handle).ok().map(|t| t.to_string().contains("\r\n")))
+        .unwrap_or(false);
+    let text = text.replace("\r\n", "\n");
+    let text = if crlf { text.replace('\n', "\r\n") } else { text };
+    let identity = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        ("branch", branch, &text).hash(&mut hasher);
+        hasher.finish()
+    };
+    world.entity_mut(panel).insert((
+        ComparingBranch,
+        bedtime_code::TransientComparison,
+        bedtime_code::EditorComparison {
+            comparison: bedtime_code::editor::diff::Comparison::new(
+                identity,
+                bedtime_document::TextBuffer::from(text.as_str()),
+            ),
+            actions: Vec::new(),
+        },
+    ));
+    Ok(())
 }
 
 fn open(world: &mut World, _: ActionInvocation) -> ActionResult {
@@ -121,6 +251,7 @@ fn open(world: &mut World, _: ActionInvocation) -> ActionResult {
     switcher.deleting = None;
     switcher.open = true;
     switcher.surface = None;
+    switcher.comparing = None;
     Ok(())
 }
 
@@ -151,7 +282,10 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) -> bool {
         .backdrop_color(egui::Color32::from_black_alpha(48))
         .show(&ctx, |ui| {
             ui.set_width(width);
-            ui.label(egui::RichText::new("Branches").strong());
+            let comparing = state.comparing.is_some();
+            ui.label(
+                egui::RichText::new(if comparing { "Compare with Branch" } else { "Branches" }).strong(),
+            );
             ui.add_space(4.0);
             if let Some(naming) = &mut state.naming {
                 let (title, name) = match naming {
@@ -199,9 +333,16 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) -> bool {
                 return None;
             }
             let event = Picker::new(id, egui::Pos2::ZERO, width)
-                .hint("Type to filter; Enter checks out")
+                .hint(if comparing {
+                    "Type to filter; Enter compares the file with it"
+                } else {
+                    "Type to filter; Enter checks out"
+                })
                 .empty("No branches")
                 .show_inside(ui, context, &mut state.state, &mut state.rows);
+            if comparing {
+                return event;
+            }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if ui.button("New Branch…").clicked() {
@@ -221,11 +362,14 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) -> bool {
             });
             event
         });
+    let mut comparison = None;
     match shown.inner {
         Some(PickerEvent::Chosen(row)) => {
             if let Some((index, _)) = state.rows.shown.get(row) {
                 let name = state.rows.branches[*index].clone();
-                if name != state.rows.current {
+                if let Some(panel) = state.comparing {
+                    comparison = Some((panel, name));
+                } else if name != state.rows.current {
                     operation = Some(Operation::SwitchBranch { name });
                 }
             }
@@ -245,9 +389,18 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) -> bool {
     }
     if close {
         state.open = false;
+        state.comparing = None;
     }
     if let Some(operation) = operation {
         world.get_resource_or_init::<Asked>().0.push(operation);
+    }
+    if let Some((panel, branch)) = comparison
+        && let Err(error) = compare(world, panel, &branch)
+    {
+        use bedtime_workbench::BedtimeWorldExt as _;
+        world
+            .bedtime_mut()
+            .notify(bedtime_workbench::Notification::warning(error));
     }
     true
 }

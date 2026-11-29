@@ -70,7 +70,7 @@ pub use panel::{
     LineNumbers, TrimTrailingWhitespace, WrapLines,
 };
 pub use panel::{
-    ClickClaims, CodePlugin, ComparisonRequest, EditorComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
+    ClickClaims, CloseComparison, CodePlugin, ComparisonRequest, EditorComparison, TransientComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
     SymbolClicked, caret_position, draw_editor, editor_id, go_to_position, navigate_change, scroll_line_to_top,
     navigate_problem,
 };
