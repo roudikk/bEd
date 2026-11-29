@@ -30,6 +30,11 @@ pub fn scope(name: impl Into<Cow<'static, str>>) -> Scope {
 pub struct Scope(Option<(Cow<'static, str>, Instant)>);
 
 impl Scope {
+    /// Ends this one and starts timing `name`.
+    pub fn next(&mut self, name: impl Into<Cow<'static, str>>) {
+        *self = scope(name);
+    }
+
     /// Ends it now (by value, for a scope a closure can't move out of).
     pub fn take(&mut self) -> Scope {
         Scope(self.0.take())

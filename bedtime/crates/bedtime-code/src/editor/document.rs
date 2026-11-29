@@ -40,7 +40,7 @@ impl TextEdit {
 
 /// Position transformation only. Inserted lengths keep journal readers cheap
 /// even after a large paste or deletion.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextDelta {
     pub range: Range<usize>,
     pub inserted_bytes: usize,

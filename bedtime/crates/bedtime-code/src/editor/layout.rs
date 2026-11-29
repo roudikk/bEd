@@ -38,6 +38,7 @@ impl Metrics {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct VisibleLine {
     pub galley: Arc<egui::Galley>,
     pub source_bytes: usize,
@@ -371,6 +372,102 @@ impl Geometry<'_> {
             return (self.fold_marker_end(&segment) / self.metrics.cell).round() as usize;
         }
         self.text.column(byte).saturating_sub(segment.columns.start) + segment.indent
+    }
+}
+
+/// The text's visible lines, laid out and highlighted, as last drawn. A
+/// frame with nothing new (idle, the caret blinking, the view scrolled a
+/// little) takes them from here, instead of laying out each line twice
+/// again. They're kept for what their frame was drawn from (`LineContext`),
+/// each line by where it is (`LineKey`). Lines not drawn in a frame are
+/// dropped.
+#[derive(Default)]
+pub(crate) struct LineCache {
+    context: Option<LineContext>,
+    last: std::collections::HashMap<LineKey, VisibleLine>,
+    this: std::collections::HashMap<LineKey, VisibleLine>,
+}
+
+/// What every line's layout depends on, beyond where the line is.
+pub(crate) struct LineContext {
+    /// By identity (a rope's root), held so it can't be another's.
+    pub text: TextBuffer,
+    pub observation: Option<Arc<crate::syntax::Observation>>,
+    pub changes: Option<Vec<crate::editor::TextDelta>>,
+    pub palette: crate::editor::syntax::SyntaxPalette,
+    pub marked: Vec<(Range<usize>, Marked)>,
+    pub brackets: Arc<Vec<(usize, egui::Color32)>>,
+    pub interfaces: Arc<std::collections::HashSet<String>>,
+    pub font: FontId,
+    pub color: egui::Color32,
+    pub wrapped: bool,
+    pub pixels_per_point: f32,
+}
+
+impl PartialEq for LineContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && match (&self.observation, &other.observation) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.changes == other.changes
+            && (Arc::ptr_eq(&self.brackets, &other.brackets) || self.brackets == other.brackets)
+            && Arc::ptr_eq(&self.interfaces, &other.interfaces)
+            && self.font == other.font
+            && self.color == other.color
+            && self.wrapped == other.wrapped
+            && self.pixels_per_point == other.pixels_per_point
+            && self.marked == other.marked
+            && self.palette == other.palette
+    }
+}
+
+/// A line by its segment (its bytes and where they're drawn) and the
+/// columns in view.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct LineKey {
+    bytes: Range<usize>,
+    columns: usize,
+    indent: usize,
+    cells: Range<usize>,
+}
+
+impl LineCache {
+    /// A frame's lines start: what was kept stays if `context` is what it
+    /// was kept for.
+    pub fn begin(&mut self, context: LineContext) {
+        if self.context.as_ref() == Some(&context) {
+            std::mem::swap(&mut self.last, &mut self.this);
+        } else {
+            self.last.clear();
+            self.context = Some(context);
+        }
+        self.this.clear();
+    }
+
+    /// Row `row`'s line: as kept, or `build` it.
+    pub fn line(
+        &mut self,
+        geometry: &Geometry<'_>,
+        row: usize,
+        cells: Range<usize>,
+        build: impl FnOnce() -> VisibleLine,
+    ) -> VisibleLine {
+        let segment = geometry.segment(row);
+        let key = LineKey {
+            bytes: segment.bytes,
+            columns: segment.columns.start,
+            indent: segment.indent,
+            cells: if geometry.wrap.is_some() { 0..0 } else { cells },
+        };
+        let line = match self.last.remove(&key) {
+            Some(line) => line,
+            None => build(),
+        };
+        self.this.insert(key, line.clone());
+        line
     }
 }
 

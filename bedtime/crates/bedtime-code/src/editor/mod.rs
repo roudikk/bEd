@@ -260,6 +260,8 @@ pub struct EditorView {
     doc_measured: std::collections::HashMap<(u64, u32, u32, u32), f32>,
     /// The minimap's code, as last painted.
     minimap: minimap::MinimapCache,
+    /// The visible lines, laid out, as last drawn.
+    line_cache: layout::LineCache,
     /// The box Column Select last made: its corners (line, column), at
     /// which revision, with how many carets.
     column_box: Option<((usize, usize), (usize, usize), u64, usize)>,
@@ -1912,6 +1914,7 @@ impl EditorView {
                         ));
                         let clip = ui.clip_rect();
                         let painter = ui.painter().with_clip_rect(clip);
+                        let mut paint_part = bedtime_ui::perf::scope("paint: margin, carets, guides");
                         // The right margin's guide (not while wrapping, where
                         // lines end at the editor's width).
                         if let Some(column) = self.settings.right_margin.filter(|_| !self.settings.wrap) {
@@ -1987,6 +1990,20 @@ impl EditorView {
                             .flat_map(|(a, b)| [a, b])
                             .map(|byte| (geometry.visual_row_for(byte, false), byte))
                             .collect();
+                        paint_part.next("paint: rows");
+                        self.line_cache.begin(layout::LineContext {
+                            text: display.clone(),
+                            observation: self.syntax_highlights.clone(),
+                            changes: highlight_changes.clone(),
+                            palette: self.syntax_palette.clone(),
+                            marked: faded.clone(),
+                            brackets: bracket_inks.clone(),
+                            interfaces: self.interfaces.clone(),
+                            font: metrics.font.clone(),
+                            color: ui.visuals().text_color(),
+                            wrapped: geometry.wrap.is_some(),
+                            pixels_per_point: ui.ctx().pixels_per_point(),
+                        });
                         for row in first..last {
                             if let Some(projection) = geometry.diff {
                                 let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
@@ -2081,21 +2098,25 @@ impl EditorView {
                                 }
                             }
                             let segment = geometry.segment(row);
-                            let mut line = geometry.line(ui, row, first_cell..last_cell);
-                            if let (Some(observation), Some(changes)) =
-                                (&self.syntax_highlights, &highlight_changes)
-                            {
-                                line.apply_syntax(
-                                    ui,
-                                    &metrics,
-                                    observation,
-                                    changes,
-                                    &self.syntax_palette,
-                                    &faded,
-                                    &bracket_inks,
-                                    &self.interfaces,
-                                );
-                            }
+                            let line = self.line_cache.line(&geometry, row, first_cell..last_cell, || {
+                                let _scope = bedtime_ui::perf::scope("editor: lines laid out");
+                                let mut line = geometry.line(ui, row, first_cell..last_cell);
+                                if let (Some(observation), Some(changes)) =
+                                    (&self.syntax_highlights, &highlight_changes)
+                                {
+                                    line.apply_syntax(
+                                        ui,
+                                        &metrics,
+                                        observation,
+                                        changes,
+                                        &self.syntax_palette,
+                                        &faded,
+                                        &bracket_inks,
+                                        &self.interfaces,
+                                    );
+                                }
+                                line
+                            });
                             laid_out_bytes += line.source_bytes;
                             rendered_lines += 1;
                             let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
@@ -2586,6 +2607,7 @@ impl EditorView {
                                 }
                             }
                         }
+                        paint_part.next("paint: doc comments");
                         // Doc comments, rendered over their lines.
                         self.docs_shown.clear();
                         self.docs_text.clear();
@@ -2702,6 +2724,7 @@ impl EditorView {
                                 }
                             }
                         }
+                        paint_part.next("paint: inlay hints, lenses");
                         // Inlay hints: chips after their lines' text.
                         let hints = self.inlay_hints.clone().filter(|_| self.settings.inlay_hints);
                         let lenses = self.code_lens.clone().filter(|_| self.settings.code_lens);
@@ -2759,6 +2782,7 @@ impl EditorView {
                                 }
                             }
                         }
+                        paint_part.next("paint: conflicts");
                         // Git's conflicts: each side tinted, and on the
                         // <<<<<<< line, Accept Current / Incoming / Both.
                         self.conflict_chips.clear();
@@ -2836,12 +2860,13 @@ impl EditorView {
                                 }
                             }
                         }
-                        if geometry.diff.is_none() && geometry.rows() > 0 {
+                                                if geometry.diff.is_none() && geometry.rows() > 0 {
                             let row = geometry
                                 .row_at(viewport.top() / metrics.height)
                                 .min(geometry.rows() - 1);
                             self.top_byte = Some(display.line_start(geometry.segment(row).line));
                         }
+                        paint_part.next("paint: sticky scroll");
                         // Sticky scroll: the declarations the view's top is
                         // inside (a class, its function), pinned over it, as
                         // IntelliJ, VS Code and Zed pin them.
@@ -2943,6 +2968,7 @@ impl EditorView {
                             }
                         }
                         caret_rect = local_caret.translate(origin.to_vec2());
+                        paint_part.next("paint: accessibility, reveal, caret");
                         // Screen readers and scripts see the visible rows.
                         response.widget_info(|| {
                             let visible: Vec<String> = (first..last)
