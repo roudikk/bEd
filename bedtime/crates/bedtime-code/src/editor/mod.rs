@@ -2280,7 +2280,13 @@ impl EditorView {
                             }
                             // Whitespace: dots for spaces, arrows for tabs, where
                             // selected (as VS Code), or everywhere when asked.
-                            if body.len() <= 4096 {
+                            // Only where shown: a row with no selection in
+                            // it isn't read (a copy of its text, each frame).
+                            let whitespace_shown = self.settings.show_whitespace
+                                || selected_ranges
+                                    .iter()
+                                    .any(|r| !r.is_empty() && r.start < body.end && body.start < r.end);
+                            if body.len() <= 4096 && whitespace_shown {
                                 let ink = self.syntax_palette.indent_guide_selected;
                                 let row_text = display.slice(body.clone()).to_string();
                                 for (offset, c) in row_text.char_indices() {
