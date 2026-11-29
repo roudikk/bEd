@@ -937,8 +937,11 @@ fn draw(
         return;
     }
     let layout = world.layouts().active().unwrap();
+    let snapshot_scope = crate::perf::scope("layout: topology, snapshot");
     let topology = layout_topology(world, layout);
     let snapshot = world.layouts_mut().snapshot(layout).unwrap();
+    drop(snapshot_scope);
+    let geometry_scope = crate::perf::scope("layout: areas, geometry");
     // Tab bars and backgrounds stay as they are in the whole layout.
     let areas = snapshot.geometry.areas.len();
     let maximized = world.layouts().maximized(layout);
@@ -1302,6 +1305,7 @@ fn draw(
     .max(8.0);
     let mut floating_restore = None;
     let mut restore = false;
+    drop(geometry_scope);
     let tabs_scope = crate::perf::scope("tab bars");
     for group in &groups {
         let (_, _, r, s) = *visual
@@ -1749,6 +1753,7 @@ fn draw(
         }
     }
     drop(tabs_scope);
+    let _rest_scope = crate::perf::scope("layout: panels' frames and the rest");
     for group in &groups {
         if let Some(panel) = group.selected {
             // `groups` was read before any panel drew, and a panel's drawing
