@@ -15,6 +15,13 @@ pub(crate) fn finish(
 ) {
     let mut boundary = Vec::new();
     egui::epaint::tessellator::path::rounded_rectangle(&mut boundary, outline, radius.into());
+    // Inside the outline, clear of its corners: the outline less its largest
+    // radius across, or less it down. Nearly every shape is, and these are
+    // four comparisons where the outline's every edge is dozens.
+    let r = f32::from(radius.nw.max(radius.ne).max(radius.sw).max(radius.se));
+    let across = outline.shrink2(egui::vec2(r, 0.0));
+    let down = outline.shrink2(egui::vec2(0.0, r));
+    let clear_of_corners = |bounds: Rect| across.contains_rect(bounds) || down.contains_rect(bounds);
     let mut pending = Vec::new();
     ctx.graphics_mut(|graphics| {
         let list = graphics.entry(layer);
@@ -28,7 +35,7 @@ pub(crate) fn finish(
                     .intersect(shape.clip_rect);
                 if !bounds.is_positive() {
                     shape.shape = Shape::Noop;
-                } else if !bounds_inside(&boundary, bounds) {
+                } else if !clear_of_corners(bounds) && !bounds_inside(&boundary, bounds) {
                     pending.push((index, shape.clone()));
                 }
             });
