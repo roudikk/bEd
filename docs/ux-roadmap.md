@@ -135,7 +135,7 @@ These came from you during the work; they're done when ticked.
   corners, even gaps.
 - [x] **The Debug panel's text** away from the panel's edges.
 - [x] **Checkboxes apart from their labels** (Mute breakpoints, say).
-- [ ] **The usages popup under what was Ctrl+clicked**, and no hover popup
+- [x] **The usages popup under what was Ctrl+clicked**, and no hover popup
   on a Ctrl+click.
 - [ ] **Tab titles a little further from the tab bar's rounded edge.**
 - [ ] **Clicking a fold's … expands it**, with a hand cursor over it.

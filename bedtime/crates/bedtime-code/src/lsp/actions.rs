@@ -119,6 +119,9 @@ struct Asks {
     /// The plugins' actions for the code actions asked last (their panel),
     /// put in the menu with the server's answer.
     local: Option<(Entity, Vec<LocalAction>)>,
+    /// Where the last Cmd/Ctrl-click was (its panel, the bottom left of the
+    /// name clicked, when): the usages popup it brings opens there.
+    click_anchor: Option<(Entity, egui::Pos2, std::time::Instant)>,
     /// References clicked, opened in `Update` (opening can close panels):
     /// where, and the panel to open it away from (the References panel's),
     /// or none to open it as Go to Definition does.
@@ -561,6 +564,8 @@ fn rename(world: &mut World, invocation: ActionInvocation) -> ActionResult {
 
 fn find_references(world: &mut World, invocation: ActionInvocation) -> ActionResult {
     let (panel, text) = editor(world, &invocation)?;
+    // From the keyboard: at the caret.
+    world.resource_mut::<Asks>().click_anchor = None;
     let head = world
         .get::<EditorPanel>(panel)
         .unwrap()
@@ -848,6 +853,20 @@ fn respond(
 
 /// Do a chosen code action: resolve it first if the server sent it bare,
 /// then apply its edit and run its command.
+/// A Cmd/Ctrl-click in `panel` at `at` (below the name clicked): the
+/// usages popup it brings opens there, not at the caret (which a click
+/// with Cmd/Ctrl doesn't move).
+pub(crate) fn remember_click(world: &mut World, panel: Entity, at: egui::Pos2) {
+    world.resource_mut::<Asks>().click_anchor = Some((panel, at, std::time::Instant::now()));
+}
+
+/// Whether `panel` shows the usages popup.
+pub(crate) fn usages_open(world: &World, panel: Entity) -> bool {
+    world
+        .get_resource::<Asks>()
+        .is_some_and(|asks| asks.usages.as_ref().is_some_and(|usages| usages.panel == panel))
+}
+
 /// Whether Optimize Imports may fold imports into `.*`.
 fn wildcard_imports(world: &World) -> bool {
     world

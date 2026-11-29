@@ -36,6 +36,9 @@ pub(super) struct UsagesPopup {
     selected: usize,
     /// Scroll the selected row into view (it moved by key).
     reveal: bool,
+    /// Where it opens: below the name Cmd/Ctrl-clicked; at the caret when
+    /// `None` (asked from the keyboard).
+    at: Option<egui::Pos2>,
 }
 
 /// What a list of places is: a name's usages, or what implements it.
@@ -269,13 +272,21 @@ pub(super) fn show_found(world: &mut World, panel: Entity, locations: Vec<Locati
             world.resource_mut::<Asks>().open.push(open);
         }
         _ if world.get::<EditorPanel>(panel).is_some() => {
-            world.resource_mut::<Asks>().usages = Some(UsagesPopup {
+            // Below the name clicked, if this came from a click (just now).
+            let mut asks = world.resource_mut::<Asks>();
+            let at = asks
+                .click_anchor
+                .take()
+                .filter(|(of, _, when)| *of == panel && when.elapsed().as_secs_f32() < 10.0)
+                .map(|(_, at, _)| at);
+            asks.usages = Some(UsagesPopup {
                 panel,
                 found,
                 of,
                 usages,
                 selected: 0,
                 reveal: true,
+                at,
             });
         }
         _ => show_references(world, found, of, usages),
@@ -644,6 +655,7 @@ pub(super) fn draw_usages(
     let Some(popup) = asks.usages.as_mut().filter(|u| u.panel == panel) else {
         return;
     };
+    let at = popup.at.unwrap_or(at);
     let count = popup.usages.len();
     let keys = ui.input_mut(|input| {
         [

@@ -108,7 +108,11 @@ pub(crate) fn draw(
     problem_tip(ui, world, panel, output, &style);
     let activity = language_activity(world, panel);
     // Hovers of diagnostics need no server; asking one needs one (`capable`).
-    let eligible = !output.composing;
+    // None while Cmd/Ctrl is held (a click goes to the definition, the hover
+    // would be in its way) or the usages popup is open.
+    let eligible = !output.composing
+        && !ui.input(|i| i.modifiers.command)
+        && !super::actions::usages_open(world, panel);
     // Unless something else answers this click (a Gradle script's `libs.`).
     let claimed = |world: &World, byte: usize| {
         let file = world
@@ -124,6 +128,10 @@ pub(crate) fn draw(
         && !claimed(world, byte)
     {
         completions::clear(world, panel, &mut state);
+        // Usages it brings open below the name clicked.
+        if let Some(hit) = &output.hovered_symbol {
+            super::actions::remember_click(world, panel, hit.rect.left_bottom() + egui::vec2(0.0, 2.0));
+        }
         // On a constructor (Kotlin's `constructor`, a class header's
         // parentheses): where it's called, as IntelliJ shows.
         let text = completions::current_text(world, panel);
