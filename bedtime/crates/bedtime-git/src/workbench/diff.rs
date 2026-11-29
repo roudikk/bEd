@@ -56,6 +56,9 @@ pub struct DiffPanel {
     /// A Discard… clicked: asked about before it's done.
     #[reflect(ignore)]
     confirm: Option<DiffRequest>,
+    /// Where it was clicked: the question is asked there.
+    #[reflect(ignore)]
+    confirm_at: Option<egui::Pos2>,
     #[reflect(ignore)]
     error: Option<String>,
 }
@@ -366,7 +369,9 @@ pub(super) fn update(world: &mut World, session: &mut GitSession) {
             world.entity_mut(panel).take::<ComparisonRequest>()
         {
             if clicked.action == DISCARD {
-                world.get_mut::<DiffPanel>(panel).unwrap().confirm = Some(clicked);
+                let mut diff = world.get_mut::<DiffPanel>(panel).unwrap();
+                diff.confirm = Some(clicked);
+                diff.confirm_at = None;
             } else if let Err(error) = request(world, session, panel, clicked) {
                 world.get_mut::<DiffPanel>(panel).unwrap().error = Some(error);
             }
@@ -696,16 +701,44 @@ impl Panel for DiffPanel {
                         }
                     });
                 });
+                // Asked where Discard… was clicked, not at the top, far
+                // from it (scrolled down a long file, it went unseen).
                 if let Some(request) = &confirm {
-                    ui.horizontal(|ui| {
-                        ui.label("Discard this change? It can't be undone here.");
-                        if ui.button("Discard").clicked() {
-                            asked = Some(Asked::Discard(request.clone()));
-                        }
-                        if ui.button("Keep").clicked() {
-                            asked = Some(Asked::Keep);
-                        }
-                    });
+                    let at = *world
+                        .get_mut::<DiffPanel>(panel)
+                        .unwrap()
+                        .confirm_at
+                        .get_or_insert_with(|| {
+                            ui.ctx().pointer_latest_pos().unwrap_or(ui.max_rect().center())
+                        });
+                    let shown = egui::Area::new(ui.id().with(("discard-confirm", panel)))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(at + egui::vec2(-12.0, 14.0))
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                ui.label("Discard this change? It can't be undone.");
+                                ui.horizontal(|ui| {
+                                    let discard = ui.button(
+                                        egui::RichText::new("Discard").color(theme::color(p.error)),
+                                    );
+                                    discard.request_focus();
+                                    if discard.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                        asked = Some(Asked::Discard(request.clone()));
+                                    }
+                                    if ui.button("Keep").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                        asked = Some(Asked::Keep);
+                                    }
+                                });
+                            });
+                        });
+                    // A click elsewhere keeps it.
+                    if asked.is_none()
+                        && ui.input(|i| i.pointer.any_pressed())
+                        && !shown.response.contains_pointer()
+                        && ui.ctx().pointer_latest_pos() != Some(at)
+                    {
+                        asked = Some(Asked::Keep);
+                    }
                 }
                 if let Some(error) = &error {
                     ui.horizontal(|ui| {
@@ -760,10 +793,15 @@ impl Panel for DiffPanel {
                     world.get_mut::<DiffPanel>(panel).unwrap().error = Some(error);
                 }
             }
-            Some(Asked::Keep) => world.get_mut::<DiffPanel>(panel).unwrap().confirm = None,
+            Some(Asked::Keep) => {
+                let mut diff = world.get_mut::<DiffPanel>(panel).unwrap();
+                diff.confirm = None;
+                diff.confirm_at = None;
+            }
             Some(Asked::Dismiss) => world.get_mut::<DiffPanel>(panel).unwrap().error = None,
             Some(Asked::Discard(clicked)) => {
                 world.get_mut::<DiffPanel>(panel).unwrap().confirm = None;
+                world.get_mut::<DiffPanel>(panel).unwrap().confirm_at = None;
                 let result = match world.remove_resource::<GitSession>() {
                     Some(mut session) => {
                         let result = request(world, &mut session, panel, clicked);

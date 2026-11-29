@@ -73,6 +73,9 @@ These came from you during the work; they're done when ticked.
   from the pill's left edge than the × from its right.
 - [x] **Test results' stack traces selectable and copyable**: drag across
   them, Ctrl+C; a Copy button takes the whole failure.
+- [x] **A change's Discard… seemed to do nothing**: its question showed at
+  the diff's top, out of sight down a long file; now it pops up at the
+  button (Enter discards, Escape keeps).
 - [ ] **Run with Coverage on a folder ran a `.claude` task**: Gradle said
   "Task '.claude' not found in root project".
 - [ ] **Compact folders in the Git panel's tree**: `src/commonMain/kotlin`
