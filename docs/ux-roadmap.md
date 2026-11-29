@@ -140,6 +140,8 @@ These came from you during the work; they're done when ticked.
 - [x] **Tab titles a little further from the tab bar's rounded edge.**
 - [x] **Clicking a fold's … expands it**, with a hand cursor over it.
 - [ ] **No empty Terminal tab** when a project opens.
+  Not reproduced yet: a project reopened with its terminal (shown, or behind
+  another tab) comes back as a working shell named after it (pwsh).
 - [ ] **A file reloaded from disk keeps its folds** (found while testing):
   its text replaced whole, every fold opens, the imports too.
 - [x] **WGSL and WESL**: highlighting, folds and outline (tree-sitter-wesl,
