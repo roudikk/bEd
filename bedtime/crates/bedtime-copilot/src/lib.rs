@@ -22,6 +22,7 @@
 //! it's off for.
 pub mod chat;
 pub mod composer;
+mod mentions;
 pub mod tools;
 pub mod documents;
 pub mod inline;

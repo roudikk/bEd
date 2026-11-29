@@ -1,12 +1,13 @@
 //! Where a Copilot Chat message is written, as Zed's agent panel has it: a
-//! framed box with what goes along (the file being edited, and what's been
-//! added: files, folders, images) as chips above the text, and below it the
-//! mode (Ask or Agent), the model, how hard it thinks, and Send (Stop while
-//! a reply comes).
+//! framed box with the file being edited as a chip above the text, and
+//! below it the mode (Ask or Agent), the model, how hard it thinks, and
+//! Send (Stop while a reply comes). Files, folders and images are mentioned
+//! in the text where they're talked about (`mentions`): chips with their
+//! icon and name, an image shown on hover.
 //!
-//! - Ctrl+V with an image on the clipboard attaches it.
+//! - Ctrl+V with an image on the clipboard mentions it at the caret.
 //! - Files dropped on the panel (from the file tree, or from outside bEd)
-//!   are added: images as images, others as context.
+//!   are mentioned at the caret: images as images, others as context.
 //! - `@` (Add Context) searches the project's files and folders.
 use crate::chat::Chat;
 use bedtime_ui::{BuiltinIcon, UiContext, egui};
@@ -21,17 +22,81 @@ pub enum Attachment {
 }
 
 impl Attachment {
+    /// Its name, as mentioned (`@name`): an image's `Image 1`, a file's name,
+    /// a folder's with a `/`. Two files of a name are told apart by their
+    /// folders (`labels`).
     pub fn label(&self) -> String {
         match self {
             Self::Image(image) => image.name.clone(),
-            Self::File(path) | Self::Folder(path) => name_of(path),
+            Self::File(path) => name_of(path),
+            Self::Folder(path) => format!("{}/", name_of(path)),
         }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) | Self::Folder(path) => Some(path),
+            Self::Image(_) => None,
+        }
+    }
+}
+
+/// Each attachment's name as mentioned: its `label`, with as many of its
+/// folders before it as tell it from another of the same name
+/// (`impl/build.gradle.kts`). Its spaces are no-break spaces, so a line
+/// breaks before a mention, not inside it (`Image 1`).
+pub fn labels(attachments: &[Attachment]) -> Vec<String> {
+    attachments
+        .iter()
+        .map(|attachment| {
+            let Some(path) = attachment.path() else {
+                return attachment.label();
+            };
+            let mut depth = 1;
+            loop {
+                let label = tail(path, depth, attachment);
+                let clash = attachments.iter().any(|other| {
+                    other.path().is_some_and(|p| p != path) && tail(other.path().unwrap(), depth, other) == label
+                });
+                if !clash || depth > 6 {
+                    return label;
+                }
+                depth += 1;
+            }
+        })
+        .map(|label| label.replace(' ', NO_BREAK))
+        .collect()
+}
+
+/// In a mention's name for a space (`labels`).
+pub(crate) const NO_BREAK: &str = "\u{a0}";
+
+/// `label` as written out (its no-break spaces back as spaces).
+pub(crate) fn spaced(label: &str) -> String {
+    label.replace(NO_BREAK, " ")
+}
+
+/// The last `depth` parts of `path`, as `attachment` is labelled.
+fn tail(path: &Path, depth: usize, attachment: &Attachment) -> String {
+    let parts: Vec<String> = path
+        .components()
+        .rev()
+        .take(depth)
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let joined = parts.into_iter().rev().collect::<Vec<_>>().join("/");
+    match attachment {
+        Attachment::Folder(_) => format!("{joined}/"),
+        _ => joined,
     }
 }
 
 /// An image to send: as a data URL, and a thumbnail to show.
 pub struct ImageAttachment {
+    /// As mentioned: `Image 1`.
     pub name: String,
+    /// Where it came from, shown on hover: its file, or Pasted.
+    pub source: String,
     /// `data:image/png;base64,…`
     pub url: String,
     pixels: Option<egui::ColorImage>,
@@ -51,10 +116,22 @@ impl ImageAttachment {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             name,
+            source: "Pasted".into(),
             url: data_url("image/png", &png),
             pixels: Some(thumbnail(&image)),
             texture: None,
         })
+    }
+
+    #[cfg(test)]
+    pub fn test(name: &str, url: &str) -> Self {
+        Self {
+            name: name.into(),
+            source: String::new(),
+            url: url.into(),
+            pixels: None,
+            texture: None,
+        }
     }
 
     /// From a file: PNG and JPEG as they are; others it can read, as PNG.
@@ -81,6 +158,7 @@ impl ImageAttachment {
         };
         Ok(Self {
             name: name_of(path),
+            source: path.display().to_string(),
             url,
             pixels: Some(thumbnail(&image)),
             texture: None,
@@ -153,28 +231,51 @@ pub fn is_image(path: &Path) -> bool {
     })
 }
 
-/// Paths dropped or added: images attached as images, folders and other
-/// files as context; what's already there isn't added twice.
+/// The next image's name: `Image 1`, `Image 2`…
+pub fn next_image_name(chat: &Chat) -> String {
+    let taken = chat
+        .attachments
+        .iter()
+        .filter_map(|a| match a {
+            Attachment::Image(image) => image.name.strip_prefix("Image ")?.parse::<usize>().ok(),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    format!("Image {}", taken + 1)
+}
+
+/// Paths dropped or added: mentioned at the caret (`Chat::mention`),
+/// images as images, folders and other files as context; one already
+/// there is mentioned again, not added twice.
 pub fn add_paths(chat: &mut Chat, paths: &[PathBuf]) -> Vec<String> {
     let mut problems = Vec::new();
     for path in paths {
-        let present = chat.attachments.iter().any(|a| match a {
+        let present = chat.attachments.iter().position(|a| match a {
             Attachment::File(p) | Attachment::Folder(p) => p == path,
-            Attachment::Image(image) => image.name == name_of(path),
+            Attachment::Image(image) => image.source == path.display().to_string(),
         });
-        if present {
+        if let Some(index) = present {
+            chat.mention.push(index);
             continue;
         }
         if path.is_dir() {
             chat.attachments.push(Attachment::Folder(path.clone()));
         } else if is_image(path) {
             match ImageAttachment::from_file(path) {
-                Ok(image) => chat.attachments.push(Attachment::Image(image)),
-                Err(error) => problems.push(format!("{}: {error}", name_of(path))),
+                Ok(mut image) => {
+                    image.name = next_image_name(chat);
+                    chat.attachments.push(Attachment::Image(image));
+                }
+                Err(error) => {
+                    problems.push(format!("{}: {error}", name_of(path)));
+                    continue;
+                }
             }
         } else {
             chat.attachments.push(Attachment::File(path.clone()));
         }
+        chat.mention.push(chat.attachments.len() - 1);
     }
     problems
 }
@@ -246,7 +347,17 @@ pub fn draw(
     intents: &mut Vec<ComposerIntent>,
 ) {
     let visuals = ui.visuals().clone();
-    let id = ui.make_persistent_id("copilot-chat-input");
+    let id = egui::Id::new("copilot-chat-input");
+    // What was added (picked, dropped, pasted): mentioned at the caret.
+    if !chat.mention.is_empty() {
+        let labels = labels(&chat.attachments);
+        for index in std::mem::take(&mut chat.mention) {
+            if let Some(label) = labels.get(index) {
+                crate::mentions::insert(ui.ctx(), id, &mut chat.input, label);
+            }
+        }
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
     let focused = ui.memory(|memory| memory.has_focus(id));
     // Enter sends; Shift+Enter is a new line.
     if focused && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
@@ -320,49 +431,45 @@ pub fn draw(
                         chat.leave_out_current = !chat.leave_out_current;
                     }
                 }
-                let mut remove = None;
-                for (index, attachment) in chat.attachments.iter_mut().enumerate() {
-                    // One chip each: its thumbnail (an image's), its name, ×.
-                    let label = match attachment {
-                        Attachment::Folder(_) => format!("{}/  ×", attachment.label()),
-                        _ => format!("{}  ×", attachment.label()),
-                    };
-                    let text = egui::RichText::new(label).small();
-                    let thumbnail = match attachment {
-                        Attachment::Image(image) => image.texture(ui.ctx()).map(|texture| {
-                            let size = texture.size_vec2();
-                            egui::Image::new((texture.id(), size * (18.0 / size.y.max(1.0)))).corner_radius(2.0)
-                        }),
-                        _ => None,
-                    };
-                    let button = match thumbnail {
-                        Some(image) => egui::Button::image_and_text(image, text),
-                        None => egui::Button::new(text),
-                    }
-                    .fill(ui.visuals().widgets.inactive.weak_bg_fill)
-                    .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
-                    .corner_radius(4.0)
-                    .truncate();
-                    let response = ui.add(button);
-                    if response.on_hover_text("Remove").clicked() {
-                        remove = Some(index);
-                    }
-                }
-                if let Some(index) = remove {
-                    intents.push(ComposerIntent::Remove(index));
-                }
             });
             ui.add_space(4.0);
             // The text, and Send (or Stop) at its right.
             ui.horizontal_top(|ui| {
                 let send_width = 30.0;
-                ui.add(
-                    egui::TextEdit::multiline(&mut chat.input)
-                        .id(id)
-                        .frame(egui::Frame::NONE)
-                        .desired_rows(3)
-                        .desired_width((ui.available_width() - send_width - 6.0).max(40.0))
-                        .hint_text("Ask Copilot… (@ adds context)"),
+                // Mentions drawn as chips, removed whole.
+                let mentions: Vec<crate::mentions::Mention> = {
+                    let labels = labels(&chat.attachments);
+                    chat.attachments
+                        .iter_mut()
+                        .zip(labels)
+                        .map(|(attachment, label)| crate::mentions::Mention::of(attachment, label, ui.ctx()))
+                        .collect()
+                };
+                let names: Vec<&str> = mentions.iter().map(|m| m.label.as_str()).collect();
+                if focused {
+                    crate::mentions::delete_whole(ui, id, &mut chat.input, &names);
+                }
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let ink = ui.visuals().text_color();
+                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                    crate::mentions::layout(ui, text.as_str(), &mentions, font.clone(), ink, wrap)
+                };
+                let shown = egui::TextEdit::multiline(&mut chat.input)
+                    .id(id)
+                    .frame(egui::Frame::NONE)
+                    .desired_rows(3)
+                    .desired_width((ui.available_width() - send_width - 6.0).max(40.0))
+                    .hint_text("Ask Copilot… (@ mentions a file; drop or paste images)")
+                    .layouter(&mut layouter)
+                    .show(ui);
+                crate::mentions::decorate(
+                    ui,
+                    context,
+                    &shown.galley,
+                    shown.galley_pos,
+                    &chat.input,
+                    &mentions,
+                    shown.text_clip_rect,
                 );
                 if busy {
                     let stop = context

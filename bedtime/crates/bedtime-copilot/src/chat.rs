@@ -56,8 +56,10 @@ pub struct Chat {
     models_failed: bool,
     /// Sent before the models were known: goes once they are.
     pub(crate) send_when_ready: bool,
-    /// What goes with the next message.
+    /// What the next message mentions (`@name` in `input`, `mentions`).
     pub attachments: Vec<Attachment>,
+    /// Attachments just added, to mention at the caret (the composer does).
+    pub mention: Vec<usize>,
     /// The file being edited doesn't go along.
     pub leave_out_current: bool,
     /// Agent mode, rather than Ask.
@@ -110,10 +112,8 @@ pub struct Turn {
     pub about: Option<String>,
     /// The name of the model it went to, to show.
     pub model: Option<String>,
-    /// What was added to it, to show: files, folders, images by name.
-    pub attachments: Vec<String>,
-    /// Its images' thumbnails.
-    pub images: Vec<egui::TextureHandle>,
+    /// What it mentions, to draw as chips in `question`.
+    pub mentions: Vec<crate::mentions::Mention>,
     /// The tools Copilot used for it (Agent mode).
     pub steps: Vec<protocol::ToolStep>,
     /// What the model thought, where it says.
@@ -178,16 +178,14 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
         .get_resource::<Root>()
         .and_then(|root| bedtime_code::lsp::FileUri::from_path(&root.0).ok())
         .map(|uri| uri.as_str().to_owned());
+    let root_path = world.get_resource::<Root>().map(|root| root.0.clone());
     let mut chat = world.resource_mut::<Chat>();
-    let images: Vec<String> = chat
-        .attachments
+    // Files as their paths where they're mentioned, images in place.
+    let (message, used) = crate::mentions::message(&question, &chat.attachments, root_path.as_deref());
+    let images = used
         .iter()
-        .filter_map(|attachment| match attachment {
-            Attachment::Image(image) => Some(image.url.clone()),
-            _ => None,
-        })
-        .collect();
-    if !images.is_empty() {
+        .any(|&index| matches!(chat.attachments.get(index), Some(Attachment::Image(_))));
+    if images {
         let model = chat.model().map(str::to_owned);
         if let Some(model) = chat.models.iter().find(|m| Some(&m.id) == model.as_ref())
             && !model.vision
@@ -195,9 +193,9 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
             return Err(format!("{} doesn't read images: pick a model marked (images)", model.name));
         }
     }
-    let references: Vec<Value> = chat
-        .attachments
+    let references: Vec<Value> = used
         .iter()
+        .filter_map(|&index| chat.attachments.get(index))
         .filter_map(|attachment| match attachment {
             Attachment::File(path) => bedtime_code::lsp::FileUri::from_path(path)
                 .ok()
@@ -208,13 +206,29 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
             Attachment::Image(_) => None,
         })
         .collect();
-    let attachments: Vec<String> = chat.attachments.iter().map(Attachment::label).collect();
-    let thumbnails: Vec<egui::TextureHandle> = chat
-        .attachments
+    // What it mentions, to show in the conversation as in the composer.
+    let labels = composer::labels(&chat.attachments);
+    let mentions: Vec<crate::mentions::Mention> = used
         .iter()
-        .filter_map(|attachment| match attachment {
-            Attachment::Image(image) => image.texture.clone(),
-            _ => None,
+        .map(|&index| {
+            let label = labels[index].clone();
+            let attachment = &chat.attachments[index];
+            crate::mentions::Mention {
+                label,
+                kind: match attachment {
+                    Attachment::File(_) => crate::mentions::MentionKind::File,
+                    Attachment::Folder(_) => crate::mentions::MentionKind::Folder,
+                    Attachment::Image(_) => crate::mentions::MentionKind::Image,
+                },
+                detail: match attachment {
+                    Attachment::File(path) | Attachment::Folder(path) => path.display().to_string(),
+                    Attachment::Image(image) => image.source.clone(),
+                },
+                texture: match attachment {
+                    Attachment::Image(image) => image.texture.clone(),
+                    _ => None,
+                },
+            }
         })
         .collect();
     chat.next_token += 1;
@@ -226,7 +240,7 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
         .filter(|effort| chat.efforts().contains(effort));
     let request = protocol::ChatRequest {
         token: &token,
-        message: protocol::chat_message(&question, &images),
+        message,
         document,
         root: root.as_deref(),
         model: model.as_deref(),
@@ -255,8 +269,7 @@ pub fn ask(world: &mut World, question: String) -> Result<(), String> {
         question,
         about,
         model: model_name,
-        attachments,
-        images: thumbnails,
+        mentions,
         ..default()
     });
     let id = world
@@ -664,9 +677,12 @@ fn paste_image(world: &mut World) -> Result<(), String> {
         return Ok(());
     };
     let mut chat = world.resource_mut::<Chat>();
-    let name = format!("Pasted image {}", chat.attachments.len() + 1);
+    let name = composer::next_image_name(&chat);
     let attachment = composer::ImageAttachment::from_rgba(name, image.width, image.height, image.rgba)?;
     chat.attachments.push(Attachment::Image(attachment));
+    // Mentioned at the caret.
+    let index = chat.attachments.len() - 1;
+    chat.mention.push(index);
     Ok(())
 }
 
@@ -772,26 +788,28 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                                 ui.weak(format!("· {about}"));
                             }
                         });
-                        ui.add(egui::Label::new(&turn.question).wrap());
-                        if !turn.images.is_empty() {
-                            ui.horizontal_wrapped(|ui| {
-                                for texture in &turn.images {
-                                    let size = texture.size_vec2();
-                                    let scale = 64.0 / size.y.max(1.0);
-                                    ui.add(egui::Image::new((texture.id(), size * scale)).corner_radius(4.0));
-                                }
-                            });
-                        }
-                        if !turn.attachments.is_empty() {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(format!("with {}", turn.attachments.join(", ")))
-                                        .small()
-                                        .weak(),
-                                )
-                                .wrap(),
-                            );
-                        }
+                        // The question, its mentions as chips (an image
+                        // shown on hover), as written.
+                        let galley = crate::mentions::layout(
+                            ui,
+                            &turn.question,
+                            &turn.mentions,
+                            font.clone(),
+                            ink,
+                            inner,
+                        );
+                        let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+                        ui.painter().galley(rect.min, galley.clone(), ink);
+                        let clip = ui.clip_rect();
+                        crate::mentions::decorate(
+                            ui,
+                            context,
+                            &galley,
+                            rect.min,
+                            &turn.question,
+                            &turn.mentions,
+                            clip,
+                        );
                     },
                 );
             });

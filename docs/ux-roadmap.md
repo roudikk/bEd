@@ -346,6 +346,10 @@ These came from you during the work; they're done when ticked.
 83. [x] **TODO panel** exists, with tag filters: add custom patterns (S).
 84. [x] **Power save mode** (no background analysis) toggle.
 85. [x] **Tip of the day / What's new** page after updates (S, on).
+85b. [x] **Copilot chat mentions inline**: files, folders and images added
+    (@, a drop, a paste) are chips where they're written: a file's icon and
+    name, an image's icon and "Image N" (its picture on hover). The message
+    sends a file as its path and an image in place, where it's mentioned.
 
 ## Performance
 
