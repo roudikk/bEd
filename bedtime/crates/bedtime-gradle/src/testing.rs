@@ -84,6 +84,24 @@ pub(crate) fn run_requests(world: &mut World, mut cursor: Local<MessageCursor<Ru
 
 /// The module folder `file` is in: the nearest with a build script.
 pub fn module_folder(root: &Path, file: &Path) -> Option<PathBuf> {
+    // Not this build's: a hidden folder's (`.claude/worktrees/…`, `.git`),
+    // or another build inside it (its own settings script), whose path
+    // would make a task Gradle doesn't have (`:.claude:…`).
+    let relative = file.strip_prefix(root).ok()?;
+    if relative
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return None;
+    }
+    let nested = file.ancestors().skip(1).take_while(|folder| *folder != root && folder.starts_with(root)).any(|folder| {
+        ["settings.gradle.kts", "settings.gradle"]
+            .iter()
+            .any(|script| folder.join(script).is_file())
+    });
+    if nested {
+        return None;
+    }
     file.ancestors()
         .skip(1)
         .take_while(|folder| folder.starts_with(root))
@@ -881,6 +899,23 @@ mod tests {
         assert_eq!(at("src/test"), Some(String::new()));
         assert_eq!(at("src/main/kotlin/com"), None);
         assert_eq!(at("build/x"), None);
+    }
+
+    #[test]
+    fn hidden_folders_and_builds_inside_are_not_this_builds_modules() {
+        let root = std::env::temp_dir().join(format!("bed-modules-{}", std::process::id()));
+        let module = root.join("feature").join("chat");
+        let copy = root.join(".claude").join("worktrees").join("x").join("feature");
+        let nested = root.join("tools").join("plugin");
+        for folder in [&module, &copy, &nested] {
+            std::fs::create_dir_all(folder.join("src")).unwrap();
+            std::fs::write(folder.join("build.gradle.kts"), "").unwrap();
+        }
+        std::fs::write(root.join("tools").join("settings.gradle.kts"), "").unwrap();
+        assert_eq!(module_folder(&root, &module.join("src").join("A.kt")), Some(module.clone()));
+        assert_eq!(module_folder(&root, &copy.join("src").join("A.kt")), None);
+        assert_eq!(module_folder(&root, &nested.join("src").join("A.kt")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
