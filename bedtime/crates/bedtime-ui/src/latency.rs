@@ -23,31 +23,33 @@ use bevy::{
 /// bevy_egui turns any repaint request into an immediate redraw, so a caret
 /// blinking every 250 ms (or a terminal polling every 50 ms) had bEd
 /// drawing every frame, a CPU core's worth in a debug build. Here a request
-/// for later becomes winit waking then (`UpdateMode::Reactive`'s `wait`),
-/// and an immediate one stays immediate. While the app updates continuously
+/// for later becomes a timer that wakes winit then ([`WakeTimer`]), and an
+/// immediate one stays immediate. While the app updates continuously
 /// (effects on, a script driving it) there's nothing to pace. Raw device
 /// events (the mouse moving over other windows) don't wake it either: the
 /// window's own events do.
+///
+/// The app's `WinitSettings` are left as they are but for device events:
+/// winit redraws at once whenever the update mode changes, so writing each
+/// frame's remaining delay into `UpdateMode::Reactive`'s `wait` (as this
+/// once did) had a focused editor, whose caret blinks, drawing back to back
+/// at the display's rate: a whole core, idle (tools/perf.py `cpu`).
 fn wake_when_egui_asks(
     mut contexts: Query<&mut bevy_egui::EguiContext>,
     mut redraws: ResMut<Messages<bevy::window::RequestRedraw>>,
     winit: Option<ResMut<bevy::winit::WinitSettings>>,
-    mut paced: Local<Option<(bevy::winit::WinitSettings, bevy::winit::WinitSettings)>>,
+    proxy: Option<Res<bevy::winit::EventLoopProxyWrapper>>,
+    mut timer: Local<Option<WakeTimer>>,
     mut log_causes: Local<Option<bool>>,
 ) {
     use bevy::winit::{UpdateMode, WinitSettings};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     let Some(mut winit) = winit else {
         return;
     };
     if winit.focused_mode == UpdateMode::Continuous {
         return;
     }
-    // The app's own settings, unless they're the ones written here last.
-    let base = match &*paced {
-        Some((base, written)) if same(written, &winit) => base.clone(),
-        _ => winit.clone(),
-    };
     let delay = contexts
         .iter_mut()
         .map(|mut context| context.get_mut().repaint_delay_for(&egui::ViewportId::ROOT))
@@ -56,6 +58,13 @@ fn wake_when_egui_asks(
     if delay > Duration::ZERO {
         // Nothing wants drawing at once: what bevy_egui asked for was later.
         redraws.clear();
+        if delay < Duration::MAX
+            && let Some(proxy) = &proxy
+        {
+            timer
+                .get_or_insert_with(|| WakeTimer::new((**proxy).clone()))
+                .wake_at(Instant::now() + delay);
+        }
     } else if *log_causes.get_or_insert_with(|| std::env::var_os("BED_REPAINT_CAUSES").is_some()) {
         // What keeps it drawing: `BED_REPAINT_CAUSES=1`.
         for mut context in &mut contexts {
@@ -65,9 +74,9 @@ fn wake_when_egui_asks(
             }
         }
     }
-    let wake = |mode: UpdateMode| match mode {
+    let quiet = |mode: UpdateMode| match mode {
         UpdateMode::Reactive { wait, .. } => UpdateMode::Reactive {
-            wait: wait.min(delay),
+            wait,
             react_to_device_events: false,
             react_to_user_events: true,
             react_to_window_events: true,
@@ -75,17 +84,59 @@ fn wake_when_egui_asks(
         continuous => continuous,
     };
     let written = WinitSettings {
-        focused_mode: wake(base.focused_mode),
-        unfocused_mode: wake(base.unfocused_mode),
+        focused_mode: quiet(winit.focused_mode),
+        unfocused_mode: quiet(winit.unfocused_mode),
     };
-    if !same(&winit, &written) {
-        *winit = written.clone();
+    if winit.focused_mode != written.focused_mode || winit.unfocused_mode != written.unfocused_mode {
+        *winit = written;
     }
-    *paced = Some((base, written));
 }
 
-fn same(a: &bevy::winit::WinitSettings, b: &bevy::winit::WinitSettings) -> bool {
-    a.focused_mode == b.focused_mode && a.unfocused_mode == b.unfocused_mode
+/// A thread that wakes the event loop at the earliest instant asked for.
+/// A wake asked for later than one already set changes nothing: the frame
+/// that one wakes asks again.
+struct WakeTimer {
+    shared: std::sync::Arc<(std::sync::Mutex<Option<std::time::Instant>>, std::sync::Condvar)>,
+}
+
+impl WakeTimer {
+    fn new(proxy: bevy::winit::EventLoopProxy<bevy::winit::WinitUserEvent>) -> Self {
+        let shared = std::sync::Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+        let theirs = shared.clone();
+        std::thread::Builder::new()
+            .name("bedtime wake timer".into())
+            .spawn(move || {
+                let (deadline, changed) = &*theirs;
+                let mut next = deadline.lock().unwrap();
+                loop {
+                    match *next {
+                        None => next = changed.wait(next).unwrap(),
+                        Some(at) => {
+                            let now = std::time::Instant::now();
+                            if now >= at {
+                                *next = None;
+                                if proxy.send_event(bevy::winit::WinitUserEvent::WakeUp).is_err() {
+                                    return;
+                                }
+                            } else {
+                                next = changed.wait_timeout(next, at - now).unwrap().0;
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("a thread for waking the window");
+        Self { shared }
+    }
+
+    fn wake_at(&self, at: std::time::Instant) {
+        let (deadline, changed) = &*self.shared;
+        let mut next = deadline.lock().unwrap();
+        if next.is_none_or(|next| at < next) {
+            *next = Some(at);
+            changed.notify_one();
+        }
+    }
 }
 
 /// Bevy's plugins without pipelined rendering.
