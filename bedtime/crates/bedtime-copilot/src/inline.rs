@@ -221,7 +221,8 @@ pub fn answered(world: &mut World, id: u64, cycling: bool, result: Result<Value,
     let Some((text, revision)) = documents::text(world, spot.document) else {
         return;
     };
-    if revision != spot.revision {
+    // Not where one was just dismissed (an answer still on its way then).
+    if revision != spot.revision || world.resource::<Copilot>().dismissed == Some(spot) {
         return;
     }
     let tag = {
@@ -272,6 +273,28 @@ fn handled(world: &mut World, panel: Entity, event: InlineHintEvent) {
         | InlineHintEvent::Dismissed { tag }
         | InlineHintEvent::Cycle { tag, .. } => *tag,
     };
+    // Dismissed (Escape): none is asked for here again until the caret or
+    // the text moves on, whichever suggestion it was. Kept only for the one
+    // shown last, a dismissal of an older one (its answer replaced) was
+    // lost, and a suggestion came back after the pause.
+    if matches!(event, InlineHintEvent::Dismissed { .. }) {
+        let caret = world.get::<EditorPanel>(panel).map(|editor| editor.view.selection().head());
+        let document = documents::focused_editor(world)
+            .filter(|(focused, _)| *focused == panel)
+            .map(|(_, document)| document)
+            .or_else(|| world.resource::<Copilot>().shown.as_ref().map(|shown| shown.spot.document));
+        let revision = document.and_then(|document| documents::text(world, document).map(|(_, revision)| revision));
+        let mut copilot = world.resource_mut::<Copilot>();
+        copilot.shown = None;
+        if let (Some(document), Some(caret), Some(revision)) = (document, caret, revision) {
+            copilot.dismissed = Some(Spot { document, revision, caret });
+        }
+        // What was in flight for here goes too.
+        if let Some(withdrawn) = copilot.debounce.at(None, std::time::Instant::now()) {
+            copilot.cancel(withdrawn);
+        }
+        return;
+    }
     let Some(mut shown) = world.resource::<Copilot>().shown.clone().filter(|shown| shown.tag == tag) else {
         return;
     };
@@ -302,19 +325,8 @@ fn handled(world: &mut World, panel: Entity, event: InlineHintEvent) {
             );
             copilot.shown = Some(shown);
         }
-        InlineHintEvent::Dismissed { .. } => {
-            let spot = world.get::<EditorPanel>(panel).map(|editor| editor.view.selection().head());
-            let revision = documents::text(world, shown.spot.document).map(|(_, revision)| revision);
-            let mut copilot = world.resource_mut::<Copilot>();
-            copilot.shown = None;
-            if let (Some(caret), Some(revision)) = (spot, revision) {
-                copilot.dismissed = Some(Spot {
-                    document: shown.spot.document,
-                    revision,
-                    caret,
-                });
-            }
-        }
+        // Taken above, whichever suggestion it was.
+        InlineHintEvent::Dismissed { .. } => {}
         InlineHintEvent::Cycle { forward, .. } => {
             // Only where it was asked: typed into, its alternatives no
             // longer fit.
