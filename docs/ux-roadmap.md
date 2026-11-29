@@ -385,7 +385,9 @@ research behind them is in `docs/performance/`.
     an atlas generation; then a **retained glyph renderer** (instanced
     quads through bevy_egui's paint callback) for the terminal, then the
     editor.
-98. [ ] **Doc comments while a long line scrolls sideways** are measured
-    again each frame (~1.3 ms); wrap them at the view's width.
+98. [x] **Doc comments don't rewrap while the view scrolls sideways**: they
+    wrap at the view's width and scroll with the code (they rewrapped at
+    its right edge each frame: ~1.3 ms, and the editor jumped as their
+    heights changed).
 99. [ ] **Present mode / frame latency** A/B (`desired_maximum_frame_latency
     = 1`) with a latency measurement.

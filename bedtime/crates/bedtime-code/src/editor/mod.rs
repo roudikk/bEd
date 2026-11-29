@@ -2686,7 +2686,10 @@ impl EditorView {
                                     (top + 3.0)..=(bottom - 3.0),
                                     egui::Stroke::new(2.0, style.text.gamma_multiply(0.45)),
                                 );
-                                let width = docs::text_width(viewport.right(), indent, metrics.cell);
+                                // The view's width, not its right edge: scrolled
+                                // sideways, a comment moves with the code, as it
+                                // is, rather than wrapping again.
+                                let width = docs::text_width(viewport.width(), indent, metrics.cell);
                                 let markdown = docs::strip(&display.range_text(block.clone()));
                                 // As large as fits in its source's lines (a
                                 // narrow editor wraps it more).
@@ -4376,7 +4379,9 @@ impl EditorView {
         wrap_width: Option<usize>,
         viewport: egui::Rect,
     ) -> Vec<(f32, usize)> {
-        let right = viewport.right();
+        // As wide as the view, wherever it's scrolled sideways: a comment
+        // keeps its lines (and height) while the code scrolls under it.
+        let right = viewport.width();
         if !self.settings.render_docs || self.composition.is_some() || self.diff_active() {
             return Vec::new();
         }

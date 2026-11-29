@@ -189,7 +189,7 @@ typing`.
 
 | Where | Cost now | Idea |
 |---|---|---|
-| Doc comment heights while a long line scrolls sideways | ~1.2–1.5 ms a frame while typing past the right edge (`typing`) | Their width follows the view's right edge; wrap docs at the view's width instead, or quantise the width |
+| ~~Doc comment heights while a long line scrolls sideways~~ | fixed: they wrap at the view's width and scroll with the code | |
 | Rows re-laid out per keystroke | ~0.2–0.7 ms | `LineCache` keyed by row content (5) |
 | Per-revision text scans | ~0.5–1 ms a keystroke | `DocumentFacts` (2.2) |
 | Tessellation | 0.2–0.6 ms a frame | Fewer shapes; option C |
