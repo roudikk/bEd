@@ -66,7 +66,13 @@ def summarize(log):
     n = max(1, len(frames_))
     scopes = sorted(((name, us / 1000 / n) for name, (us, _count) in log.get("scopes", {}).items()),
                     key=lambda item: -item[1])
+    # Frames a second over the run: from frame starts (meaningful when
+    # uncapped, BEDTIME_UNCAPPED=1; else the display's rate caps it).
+    span = (frames_[-1][0] - frames_[0][0]) / 1000 if len(frames_) > 1 else 0
+    intervals = [b[0] - a[0] for a, b in zip(frames_, frames_[1:])]
     return {
+        "fps": round((len(frames_) - 1) / span, 1) if span else None,
+        "interval_ms": spread(intervals),
         "update_ms": spread([f[1] / 1000 for f in frames_]),
         "ui_ms": spread([f[2] / 1000 for f in frames_]),
         "scopes_ms_per_frame": {name: round(ms, 3) for name, ms in scopes[:30]},
@@ -274,7 +280,7 @@ def print_table(results):
             continue
         flat = []
         for key, inner in value.items():
-            if key == "scopes_ms_per_frame":
+            if key in ("scopes_ms_per_frame", "interval_ms"):
                 continue
             if isinstance(inner, dict):
                 if inner:

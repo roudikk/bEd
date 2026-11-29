@@ -176,6 +176,20 @@ impl Plugin for LowLatencyPlugin {
             PostUpdate,
             wake_when_egui_asks.after(bevy_egui::EguiPostUpdateSet::ProcessOutput),
         );
+        // `BEDTIME_UNCAPPED=1`: no frame pacing and no vsync, to measure how
+        // many frames a second the app could draw (tools/perf.py `fps`).
+        if std::env::var("BEDTIME_UNCAPPED").is_ok_and(|value| value == "1") {
+            app.insert_resource(bevy_framepace::FramepaceSettings {
+                limiter: bevy_framepace::Limiter::Off,
+            })
+            .add_systems(Update, |mut windows: Query<&mut Window>| {
+                for mut window in &mut windows {
+                    if window.present_mode != bevy::window::PresentMode::AutoNoVsync {
+                        window.present_mode = bevy::window::PresentMode::AutoNoVsync;
+                    }
+                }
+            });
+        }
     }
 
     /// After every plugin has built and finished, so every schedule exists,
