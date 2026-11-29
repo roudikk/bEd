@@ -29,7 +29,7 @@ pub(crate) mod actions;
 pub use actions::{
     CallHierarchy, HierarchyPanel, TypeHierarchy, CodeActions, FindReferences, OptimizeImports, GoToImplementation, GoToSuper, GoToTypeDefinition, find_implementations_at, FormatDocument, ReferencesPanel, RenameSymbol, choose_code_action,
     find_references_at, format_document, offered_code_actions, rename_symbol, request_code_actions,
-    ask_symbols, run_command, show_places, apply_workspace_edit,
+    ask_symbols, run_command, show_places, apply_workspace_edit, LocalAction, LocalCodeActions,
 };
 pub(crate) mod assist;
 pub use assist::{LocalCompletion, LocalCompletions};

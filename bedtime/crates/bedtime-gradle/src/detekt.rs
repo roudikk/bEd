@@ -48,7 +48,77 @@ impl Plugin for DetektPlugin {
                 }),
             )
             .add_systems(Update, (lint, apply_corrections));
+        app.world_mut()
+            .get_resource_or_init::<bedtime_code::lsp::LocalCodeActions>()
+            .0
+            .push(fixes_at);
     }
+}
+
+/// Alt+Enter on a detekt finding: detekt's fix for it (its auto-correct,
+/// kept to the finding's lines), and for the whole file.
+fn fixes_at(world: &World, panel: Entity, range: std::ops::Range<usize>) -> Vec<bedtime_code::lsp::LocalAction> {
+    use bedtime_code::lsp::LocalAction;
+    let Some(document) = world.get::<DocumentReference>(panel).map(DocumentReference::document) else {
+        return Vec::new();
+    };
+    let workbench = world.bedtime();
+    let (Ok(info), Ok(text)) = (
+        workbench.inspect_document(document),
+        workbench
+            .cast_document::<TextBuffer>(document)
+            .and_then(|handle| workbench.read_document(handle).cloned()),
+    ) else {
+        return Vec::new();
+    };
+    let Some(report) = world
+        .get::<LintDiagnostics>(document.entity())
+        .and_then(|lint| lint.report.clone())
+        .filter(|report| report.revision == info.revision)
+    else {
+        return Vec::new();
+    };
+    // The caret's lines.
+    let lines = |range: std::ops::Range<usize>| {
+        let start = text.line_start(text.line_of(range.start.min(text.len())));
+        let end_line = text.line_of(range.end.min(text.len())) + 1;
+        let end = if end_line >= text.line_count() { text.len() } else { text.line_start(end_line) };
+        start..end
+    };
+    let around = lines(range);
+    let mut actions = Vec::new();
+    let mut rules = Vec::new();
+    for finding in report.items() {
+        if finding.range.start > around.end || finding.range.end < around.start {
+            continue;
+        }
+        let Some(rule) = finding
+            .message
+            .strip_prefix("detekt · ")
+            .and_then(|rest| rest.split(':').next())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if rules.contains(&rule) {
+            continue;
+        }
+        rules.push(rule.clone());
+        let only = lines(finding.range.clone());
+        actions.push(LocalAction {
+            title: format!("Fix '{rule}' with detekt"),
+            run: std::sync::Arc::new(move |world: &mut World, panel: Entity| {
+                start_correction(world, panel, Some((only.clone(), rule.clone())))
+            }),
+        });
+    }
+    if !actions.is_empty() {
+        actions.push(LocalAction {
+            title: "Auto-correct the file with detekt".to_owned(),
+            run: std::sync::Arc::new(|world: &mut World, panel: Entity| start_correction(world, panel, None)),
+        });
+    }
+    actions
 }
 
 /// Fix what detekt can in the focused Kotlin file, as the detekt plugin's
@@ -97,12 +167,27 @@ struct Detekt {
     linted: HashMap<Entity, u64>,
     /// Auto-corrections running: the document's text they started from, at
     /// its revision; what detekt made of it.
-    correcting: HashMap<Entity, (u64, TextBuffer, ManagedTask<Result<String, String>>)>,
+    /// With `Some`, only the corrections in those bytes (a finding's lines,
+    /// and its rule) are applied.
+    correcting: HashMap<
+        Entity,
+        (u64, TextBuffer, ManagedTask<Result<String, String>>, Option<(std::ops::Range<usize>, String)>),
+    >,
 }
 
 /// The focused editor's Kotlin file, given to detekt to fix.
 fn auto_correct(world: &mut World, invocation: ActionInvocation) -> ActionResult {
     let panel = invocation.entity.ok_or("No editor is focused")?;
+    start_correction(world, panel, None)
+}
+
+/// Have detekt correct `panel`'s Kotlin file; with `only`, the corrections
+/// in those bytes are applied (the lines of one finding, and its rule).
+fn start_correction(
+    world: &mut World,
+    panel: Entity,
+    only: Option<(std::ops::Range<usize>, String)>,
+) -> Result<(), String> {
     let document = world
         .get::<DocumentReference>(panel)
         .ok_or("No document is shown")?
@@ -156,7 +241,7 @@ fn auto_correct(world: &mut World, invocation: ActionInvocation) -> ActionResult
     world
         .resource_mut::<Detekt>()
         .correcting
-        .insert(document.0, (revision, text, task));
+        .insert(document.0, (revision, text, task, only));
     Ok(())
 }
 
@@ -224,12 +309,13 @@ pub fn correction_arguments(setup: &Setup, root: &Path, file: &Path, copy: &Path
 /// Finished auto-corrections: the corrected text replaces the document's,
 /// as one undoable edit, if it hasn't changed since.
 fn apply_corrections(world: &mut World) {
-    let finished: Vec<(Entity, u64, TextBuffer, Result<String, String>)> = {
+    #[allow(clippy::type_complexity)]
+    let finished: Vec<(Entity, u64, TextBuffer, Result<String, String>, Option<(std::ops::Range<usize>, String)>)> = {
         let mut detekt = world.resource_mut::<Detekt>();
         let done: Vec<(Entity, Result<String, String>)> = detekt
             .correcting
             .iter()
-            .filter_map(|(document, (_, _, task))| match task.try_recv() {
+            .filter_map(|(document, (_, _, task, _))| match task.try_recv() {
                 Ok(result) => Some((*document, result)),
                 Err(std::sync::mpsc::TryRecvError::Empty) => None,
                 Err(_) => Some((*document, Err("detekt stopped".into()))),
@@ -237,12 +323,12 @@ fn apply_corrections(world: &mut World) {
             .collect();
         done.into_iter()
             .filter_map(|(document, result)| {
-                let (revision, text, _) = detekt.correcting.remove(&document)?;
-                Some((document, revision, text, result))
+                let (revision, text, _, only) = detekt.correcting.remove(&document)?;
+                Some((document, revision, text, result, only))
             })
             .collect()
     };
-    for (document, revision, text, result) in finished {
+    for (document, revision, text, result, only) in finished {
         let corrected = match result {
             Ok(corrected) => corrected,
             Err(error) => {
@@ -252,10 +338,22 @@ fn apply_corrections(world: &mut World) {
                 continue;
             }
         };
-        let Some(edits) = corrections(&text, &corrected) else {
-            world
-                .bedtime_mut()
-                .notify(Notification::info("detekt: nothing to correct"));
+        let edits = corrections(&text, &corrected).map(|mut edits| {
+            // One finding's fix: the corrections that reach its lines.
+            if let Some((lines, _)) = &only {
+                edits.retain(|edit| {
+                    let range = edit.range();
+                    range.start <= lines.end && range.end >= lines.start
+                });
+            }
+            edits
+        });
+        let Some(edits) = edits.filter(|edits| !edits.is_empty()) else {
+            let message = match &only {
+                Some((_, rule)) => format!("detekt: it can't correct '{rule}' by itself"),
+                None => "detekt: nothing to correct".to_owned(),
+            };
+            world.bedtime_mut().notify(Notification::info(message));
             continue;
         };
         let id = DocumentId(document);

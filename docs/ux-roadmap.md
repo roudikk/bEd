@@ -117,7 +117,9 @@ These came from you during the work; they're done when ticked.
   detekt (or another tool) rewrites the file.
 - [x] **Optimize Imports without wildcard imports** (`import a.b.*`), with a
   setting for it (S, off).
-- [ ] **Alt+Enter offers detekt's fixes** for the finding at the caret.
+- [x] **Alt+Enter offers detekt's fixes** for the finding at the caret
+  (its auto-correct, kept to the finding's lines), and for the whole file;
+  also without a language server.
 - [ ] **Scrolling in a Run panel's output.**
 - [ ] **Running a Rust test** in a package without a library (a binary's
   tests) fails: "no library targets found in package".

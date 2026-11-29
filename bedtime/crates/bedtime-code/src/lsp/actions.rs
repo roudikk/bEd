@@ -116,6 +116,9 @@ struct Asks {
     references_at: Option<(PathBuf, u32, u32)>,
     /// The usages popup, over the editor they were asked in.
     usages: Option<UsagesPopup>,
+    /// The plugins' actions for the code actions asked last (their panel),
+    /// put in the menu with the server's answer.
+    local: Option<(Entity, Vec<LocalAction>)>,
     /// References clicked, opened in `Update` (opening can close panels):
     /// where, and the panel to open it away from (the References panel's),
     /// or none to open it as Go to Definition does.
@@ -126,6 +129,48 @@ struct Menu {
     panel: Entity,
     actions: Vec<CodeAction>,
     selected: usize,
+    /// What the menu's plugin-given actions do, by their index here.
+    local: Vec<LocalAction>,
+}
+
+/// The kind of a plugin's own action in the menu (a quick fix, so it's
+/// listed with the server's fixes).
+const LOCAL_KIND: &str = "quickfix.bedtime.local";
+
+/// An action a plugin adds to Alt+Enter's menu for the code at the caret
+/// (detekt's fix for its finding there, say): its title, and what it does.
+#[derive(Clone)]
+pub struct LocalAction {
+    pub title: String,
+    pub run: std::sync::Arc<dyn Fn(&mut World, Entity) -> Result<(), String> + Send + Sync>,
+}
+
+/// What a plugin offers in Alt+Enter's menu for `range` of `panel`'s
+/// document: `app.world_mut().resource_mut::<LocalCodeActions>().0.push(..)`.
+#[derive(Resource, Default)]
+pub struct LocalCodeActions(pub Vec<fn(&World, Entity, std::ops::Range<usize>) -> Vec<LocalAction>>);
+
+/// The plugins' actions for `range`, as menu entries.
+fn local_actions(world: &World, panel: Entity, range: std::ops::Range<usize>) -> Vec<LocalAction> {
+    world
+        .get_resource::<LocalCodeActions>()
+        .map(|providers| {
+            providers
+                .0
+                .iter()
+                .flat_map(|provider| provider(world, panel, range.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn local_entry(index: usize, action: &LocalAction) -> CodeAction {
+    CodeAction {
+        title: action.title.clone(),
+        kind: Some(LOCAL_KIND.to_owned()),
+        disabled: None,
+        raw: std::sync::Arc::new(serde_json::json!({ "bedtime_local": index })),
+    }
 }
 
 struct RenameBox {
@@ -141,7 +186,11 @@ pub(crate) fn install(app: &mut App) {
     let editing =
         |world: &World, panel: Option<Entity>| panel.is_some_and(|p| server_of(world, p).is_some());
     app.init_resource::<Asks>()
-        .add_action_handler::<CodeActions>(Handler::new(code_actions).available_when(editing))
+        .init_resource::<LocalCodeActions>()
+        // In any editor: plugins (detekt) offer fixes without a server.
+        .add_action_handler::<CodeActions>(Handler::new(code_actions).available_when(
+            |world: &World, panel: Option<Entity>| panel.is_some_and(|p| world.get::<EditorPanel>(p).is_some()),
+        ))
         .add_action_handler::<RenameSymbol>(Handler::new(rename).available_when(editing))
         .add_action_handler::<FindReferences>(Handler::new(find_references).available_when(editing))
         .add_action_handler::<GoToImplementation>(
@@ -269,7 +318,27 @@ fn code_actions(world: &mut World, invocation: ActionInvocation) -> ActionResult
         .map_or(0, |info| info.revision);
     let view = &world.get::<EditorPanel>(panel).unwrap().view;
     let range = view.fix_range(&text, revision, view.selection().range());
-    request_code_actions(world, panel, range)
+    let local = local_actions(world, panel, range.clone());
+    match request_code_actions(world, panel, range) {
+        // The server's answer opens the menu, these with them.
+        Ok(()) => {
+            world.resource_mut::<Asks>().local = Some((panel, local));
+            Ok(())
+        }
+        // No server: the plugins' own, if there are any.
+        Err(_) if !local.is_empty() => {
+            let actions = local.iter().enumerate().map(|(i, a)| local_entry(i, a)).collect();
+            world.resource_mut::<Asks>().menu = Some(Menu {
+                panel,
+                actions,
+                selected: 0,
+                local,
+            });
+            Ok(())
+        }
+        Err(_) if server_of(world, panel).is_none() => Err("Nothing to fix or change here".into()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Fixes first, as IntelliJ lists them: the server's preferred ones, then
@@ -311,10 +380,28 @@ pub fn offered_code_actions(world: &World, panel: Entity) -> Option<&[CodeAction
 /// Do the menu's code action `index` (and close the menu).
 pub fn choose_code_action(world: &mut World, panel: Entity, index: usize) {
     let mut asks = world.resource_mut::<Asks>();
-    if asks.menu.as_ref().is_some_and(|menu| menu.panel == panel)
-        && let Some(action) = asks.menu.take().unwrap().actions.get(index).cloned()
-    {
-        perform(world, panel, action);
+    if asks.menu.as_ref().is_some_and(|menu| menu.panel == panel) {
+        let menu = asks.menu.take().unwrap();
+        run_chosen(world, panel, menu, index);
+    }
+}
+
+/// Do the `index`th of `menu`'s actions: a plugin's own, or the server's.
+fn run_chosen(world: &mut World, panel: Entity, menu: Menu, index: usize) {
+    let Some(action) = menu.actions.get(index).cloned() else {
+        return;
+    };
+    let local = (action.kind.as_deref() == Some(LOCAL_KIND))
+        .then(|| action.raw["bedtime_local"].as_u64())
+        .flatten()
+        .and_then(|i| menu.local.get(i as usize).cloned());
+    match local {
+        Some(local) => {
+            if let Err(error) = (local.run)(world, panel) {
+                tell(world, Notification::warning(format!("{}: {error}", action.title)));
+            }
+        }
+        None => perform(world, panel, action),
     }
 }
 
@@ -666,15 +753,27 @@ fn respond(
                 None => tell(world, Notification::info("Optimize Imports: nothing to change")),
             }
         }
-        Answer::CodeActions(actions) if actions.is_empty() => {
-            tell(world, Notification::info("Nothing to fix or change here"));
-        }
         Answer::CodeActions(mut actions) => {
+            // The plugins' own for the same place (asked with these), first.
+            let local = world
+                .resource_mut::<Asks>()
+                .local
+                .take()
+                .filter(|(of, _)| *of == panel)
+                .map(|(_, local)| local)
+                .unwrap_or_default();
+            if actions.is_empty() && local.is_empty() {
+                tell(world, Notification::info("Nothing to fix or change here"));
+                return;
+            }
             rank_actions(&mut actions);
+            let mut all: Vec<CodeAction> = local.iter().enumerate().map(|(i, a)| local_entry(i, a)).collect();
+            all.extend(actions);
             world.resource_mut::<Asks>().menu = Some(Menu {
                 panel,
-                actions,
+                actions: all,
                 selected: 0,
+                local,
             });
         }
         Answer::CodeAction(action) => perform(world, panel, action),
@@ -1035,7 +1134,7 @@ fn draw_menu(ui: &mut egui::Ui, world: &mut World, panel: Entity, at: egui::Pos2
     if escape || clicked_outside || chosen.is_some() {
         let menu = asks.menu.take().unwrap();
         if let Some(index) = chosen {
-            perform(world, panel, menu.actions[index].clone());
+            run_chosen(world, panel, menu, index);
         }
     }
 }
