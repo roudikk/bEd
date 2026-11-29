@@ -1302,6 +1302,7 @@ fn draw(
     .max(8.0);
     let mut floating_restore = None;
     let mut restore = false;
+    let tabs_scope = crate::perf::scope("tab bars");
     for group in &groups {
         let (_, _, r, s) = *visual
             .iter()
@@ -1747,6 +1748,7 @@ fn draw(
             edits.push(LayoutEdit::FocusArea(group.entity));
         }
     }
+    drop(tabs_scope);
     for group in &groups {
         if let Some(panel) = group.selected {
             // `groups` was read before any panel drew, and a panel's drawing

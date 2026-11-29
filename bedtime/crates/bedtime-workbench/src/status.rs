@@ -489,7 +489,11 @@ pub fn body(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     );
     let panels = egui::Rect::from_min_max(available.min, egui::pos2(available.right(), bar.top()));
     let mut panels_ui = ui.new_child(egui::UiBuilder::new().id_salt("panels").max_rect(panels));
-    view::show(&mut panels_ui, world, context);
+    {
+        let _scope = bedtime_ui::perf::scope("layout (panels, tabs)");
+        view::show(&mut panels_ui, world, context);
+    }
+    let _status_scope = bedtime_ui::perf::scope("status bar");
 
     let background = bedtime_ui::window_fill(world, context.surface, context.theme);
     ui.painter().rect_filled(bar, 0.0, background);

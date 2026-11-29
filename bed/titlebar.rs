@@ -176,6 +176,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
             // Each tool on a tile of its own, a little apart.
             ui.spacing_mut().item_spacing.x = 5.0;
             ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
+            let tools_scope = bedtime::ui::perf::scope("titlebar: tools");
             tool::<bedtime::code::StructurePanel>(ui, world, context, BuiltinIcon::Structure);
             tool::<bedtime::git::GitPanel>(ui, world, context, BuiltinIcon::GitBranch);
             tool::<FileExplorer>(ui, world, context, BuiltinIcon::Folder);
@@ -188,7 +189,9 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
                 PanelFactory::of::<bedtime::search::SearchPanel>(),
             );
             tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
+            drop(tools_scope);
             // Left of the tools: what the workspace's build can run.
+            let _scope = bedtime::ui::perf::scope("titlebar: run");
             crate::run::draw(ui, world, context);
         })
         .response
@@ -210,6 +213,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     left.add_space(6.0);
     left.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
     let icon = world.resource::<MenuIcon>().0.clone();
+    let _scope = bedtime::ui::perf::scope("titlebar: menus");
     let result = match style {
         MenuStyle::Button => {
             draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
