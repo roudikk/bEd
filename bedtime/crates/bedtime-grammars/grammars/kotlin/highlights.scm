@@ -44,6 +44,15 @@
 	(navigation_suffix
 		(simple_identifier) @property))
 
+; bEd: by Kotlin's naming, a PascalCase name in code is a class or object
+; (`NavigationKey.Presentation.Screen`), a SCREAMING_CASE one a constant.
+; Calls below still win (`BottomSheet()`).
+((simple_identifier) @type
+	(#match? @type "^[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*$"))
+
+((simple_identifier) @constant
+	(#match? @constant "^[A-Z][A-Z0-9_]+$"))
+
 (enum_entry
 	(simple_identifier) @constant)
 
