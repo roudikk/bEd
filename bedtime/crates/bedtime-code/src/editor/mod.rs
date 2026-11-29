@@ -1996,6 +1996,30 @@ impl EditorView {
                             .map(|byte| (geometry.visual_row_for(byte, false), byte))
                             .collect();
                         paint_part.next("paint: rows");
+                        // The lines a rendered doc comment is drawn over: their
+                        // source isn't drawn under it (it showed through the
+                        // comment's background, with the panels see-through).
+                        let under_docs: Vec<(usize, usize)> = if self.settings.render_docs
+                            && geometry.diff.is_none()
+                            && self.composition.is_none()
+                        {
+                            self.doc_heights
+                                .as_ref()
+                                .filter(|((revision, _, _), _)| *revision == snapshot.revision)
+                                .map(|(_, heights)| {
+                                    heights
+                                        .iter()
+                                        .filter(|h| {
+                                            !self.raw_docs.contains(&h.line)
+                                                && !self.folding.collapsed_at(&display, h.line)
+                                        })
+                                        .map(|h| (h.line, h.last_line))
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
                         self.line_cache.begin(layout::LineContext {
                             text: display.clone(),
                             observation: self.syntax_highlights.clone(),
@@ -2450,11 +2474,13 @@ impl EditorView {
                                     egui::Stroke::new(1.0, ui.visuals().hyperlink_color),
                                 );
                             }
-                            painter.galley(
-                                egui::pos2(origin.x + 8.0 + line.left(), y),
-                                line.galley.clone(),
-                                ui.visuals().text_color(),
-                            );
+                            if !under_docs.iter().any(|&(first, last)| first <= segment.line && segment.line <= last) {
+                                painter.galley(
+                                    egui::pos2(origin.x + 8.0 + line.left(), y),
+                                    line.galley.clone(),
+                                    ui.visuals().text_color(),
+                                );
+                            }
                             if !self.debug.inline.is_empty()
                                 && segment.bytes.end == display.line_range(segment.line).end
                             {
