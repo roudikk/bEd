@@ -37,11 +37,12 @@ impl Spinner {
     /// Paint the spinner in the given rectangle.
     pub fn paint_at(&self, ui: &Ui, rect: Rect) {
         if ui.is_rect_visible(rect) {
-            // Animated at 12.5 frames a second, IntelliJ's progress icon's
-            // pace, without redrawing the whole window every frame (bEd's
-            // patch).
+            // Animated at 30 frames a second: smooth, without redrawing the
+            // whole window every frame (bEd's patch). At 12.5 (IntelliJ's
+            // progress icon's pace) it looked stuck, and the frame rate
+            // shown dropped to about 11 while only a spinner moved.
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(80));
+                .request_repaint_after(std::time::Duration::from_millis(33));
 
             let color = self
                 .color

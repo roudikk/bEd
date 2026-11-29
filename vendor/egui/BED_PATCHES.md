@@ -104,9 +104,10 @@ output and redraws at once for any request, so a 250 ms caret blink drew every
 frame; bEd's `bedtime-ui` reads the delay after the pass and has winit wake it
 then instead.
 
-`Spinner` asks to be drawn again in 80 ms (12.5 frames a second, IntelliJ's
-progress icon's pace) rather than at once: a language server's progress spinner had the whole window redrawn
-every frame for as long as it indexed.
+`Spinner` asks to be drawn again in 33 ms (30 frames a second) rather than
+at once: a language server's progress spinner had the whole window redrawn
+every frame for as long as it indexed. (80 ms, IntelliJ's 12.5 frames a
+second, looked stuck.)
 
 `Context::request_repaint_after` no longer subtracts the predicted frame time
 from the delay (egui 0.37's #8595): every delayed repaint woke a frame early,

@@ -92,6 +92,10 @@ fn wake_when_egui_asks(
     }
 }
 
+/// How close to its deadline the wake timer stops waiting on its condition
+/// variable (coarse on Windows) and sleeps out the rest.
+const NEAR: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// A thread that wakes the event loop at the earliest instant asked for.
 /// A wake asked for later than one already set changes nothing: the frame
 /// that one wakes asks again.
@@ -118,8 +122,17 @@ impl WakeTimer {
                                 if proxy.send_event(bevy::winit::WinitUserEvent::WakeUp).is_err() {
                                     return;
                                 }
+                            } else if at - now > NEAR {
+                                // Woken early for a sooner one, or near it.
+                                next = changed.wait_timeout(next, at - now - NEAR).unwrap().0;
                             } else {
-                                next = changed.wait_timeout(next, at - now).unwrap().0;
+                                // The rest precisely: a condition variable's wait
+                                // ends on Windows' 15.6 ms timer tick, so a
+                                // spinner asking every 33 ms drew every 47.
+                                // `sleep` uses a high-resolution timer there.
+                                drop(next);
+                                std::thread::sleep(at - now);
+                                next = deadline.lock().unwrap();
                             }
                         }
                     }
