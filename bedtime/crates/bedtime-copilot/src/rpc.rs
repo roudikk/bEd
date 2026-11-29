@@ -62,6 +62,18 @@ impl std::fmt::Display for RpcError {
 pub const REQUEST_CANCELLED: i64 = -32800;
 
 /// `value` framed for the wire.
+/// `BED_COPILOT_TRACE=1`: each message to (`->`) and from (`<-`) the
+/// server on stderr, with the time since the first, cut to 300 characters.
+fn trace(way: &str, value: Value) -> Value {
+    static ON: std::sync::OnceLock<Option<std::time::Instant>> = std::sync::OnceLock::new();
+    if let Some(start) = ON.get_or_init(|| std::env::var_os("BED_COPILOT_TRACE").map(|_| std::time::Instant::now())) {
+        let text = value.to_string();
+        let cut: String = text.chars().take(300).collect();
+        eprintln!("copilot {:>9.3}s {way} {} {cut}", start.elapsed().as_secs_f64(), text.len());
+    }
+    value
+}
+
 pub fn encode(value: &Value) -> Vec<u8> {
     let body = serde_json::to_vec(value).expect("JSON values serialize");
     let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
@@ -180,7 +192,7 @@ impl Connection {
                 let mut reader = BufReader::with_capacity(64 * 1024, reader);
                 loop {
                     let message = match read_frame(&mut reader) {
-                        Ok(Some(value)) => match classify(value) {
+                        Ok(Some(value)) => match classify(trace("<-", value)) {
                             Some(message) => message,
                             None => continue,
                         },
@@ -252,8 +264,9 @@ impl Connection {
     }
 
     fn send(&self, message: &Value) {
+        let message = trace("->", message.clone());
         // A closed server says so through `Closed`.
-        let _ = self.out.send(encode(message));
+        let _ = self.out.send(encode(&message));
     }
 
     /// Ask `method`; the answer comes as a `Response` with the id returned.
