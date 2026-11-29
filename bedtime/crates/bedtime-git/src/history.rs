@@ -72,6 +72,22 @@ pub struct Detail {
 
 const FIELD: char = '\x1f';
 
+/// What the log is narrowed to (IntelliJ's log filters): messages with
+/// `text`, by `author`, from every branch rather than HEAD's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LogFilter {
+    pub text: String,
+    pub author: String,
+    pub all: bool,
+}
+
+impl LogFilter {
+    /// Whether it narrows the commits (so the graph's lines don't join up).
+    pub fn narrows(&self) -> bool {
+        !self.text.trim().is_empty() || !self.author.trim().is_empty()
+    }
+}
+
 /// Up to `limit` commits reachable from HEAD, newest first, after the first
 /// `skip`; with `path`, those that changed it (across renames), their
 /// parents those of the file's history. A repository without commits has
@@ -83,8 +99,22 @@ pub fn log(
     path: Option<&str>,
     canceled: &Arc<AtomicBool>,
 ) -> Result<Vec<Commit>> {
+    log_filtered(root, skip, limit, path, &LogFilter::default(), canceled)
+}
+
+/// As `log`, narrowed by `filter`.
+pub fn log_filtered(
+    root: &Path,
+    skip: usize,
+    limit: usize,
+    path: Option<&str>,
+    filter: &LogFilter,
+    canceled: &Arc<AtomicBool>,
+) -> Result<Vec<Commit>> {
     let skip = format!("--skip={skip}");
     let limit = format!("--max-count={limit}");
+    let grep = format!("--grep={}", filter.text.trim());
+    let author = format!("--author={}", filter.author.trim());
     let mut args = vec![
         "log",
         "-z",
@@ -98,7 +128,17 @@ pub fn log(
     if path.is_some() {
         args.extend(["--follow", "--parents"]);
     }
-    args.extend(["HEAD", "--"]);
+    // Fixed text, either case, as a search box takes it.
+    if !filter.text.trim().is_empty() {
+        args.extend(["--regexp-ignore-case", "--fixed-strings", &grep]);
+    }
+    if !filter.author.trim().is_empty() {
+        if filter.text.trim().is_empty() {
+            args.extend(["--regexp-ignore-case", "--fixed-strings"]);
+        }
+        args.push(&author);
+    }
+    args.extend([if filter.all { "--all" } else { "HEAD" }, "--"]);
     if let Some(path) = path {
         args.push(path);
     }

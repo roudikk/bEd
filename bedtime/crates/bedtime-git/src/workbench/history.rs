@@ -115,6 +115,8 @@ struct Key {
     behind: usize,
     /// The session's refreshes: one follows every operation.
     epoch: u64,
+    /// What the list is narrowed to.
+    filter: history::LogFilter,
 }
 
 struct Loaded {
@@ -144,6 +146,10 @@ struct View {
     /// The list's scroll offset and height, as last drawn.
     offset: f32,
     viewport: f32,
+    /// The filters as typed, and as applied (a moment after typing stops).
+    typing: history::LogFilter,
+    filter: history::LogFilter,
+    typed_at: Option<std::time::Instant>,
 }
 
 /// Run `work` with a flag that's raised when `cancel` is.
@@ -169,6 +175,7 @@ fn read(
     root: &Path,
     path: Option<&str>,
     lines: Option<(usize, usize)>,
+    filter: &history::LogFilter,
     previous: Option<Arc<Loaded>>,
     count: usize,
     cancel: &Cancellation,
@@ -180,13 +187,18 @@ fn read(
     let page = cancellable(cancel, |flag| {
         match (path, lines) {
             (Some(path), Some(lines)) => history::log_lines(root, commits.len(), limit, path, lines, flag),
-            _ => history::log(root, commits.len(), limit, path, flag),
+            _ => history::log_filtered(root, commits.len(), limit, path, filter, flag),
         }
     })
     .map_err(|error| error.to_string())?;
     let complete = page.len() < limit;
     commits.extend(page);
-    let (graph, lanes) = history::graph(&commits);
+    // Narrowed, the commits' lines don't join up: no graph.
+    let (graph, lanes) = if filter.narrows() {
+        (vec![GraphRow::default(); commits.len()], 1)
+    } else {
+        history::graph(&commits)
+    };
     Ok(Loaded {
         commits,
         graph,
@@ -208,6 +220,7 @@ pub(super) fn update(world: &mut World, session: &GitSession) {
         ahead: view.status.ahead,
         behind: view.status.behind,
         epoch: session.view_epoch,
+        filter: history::LogFilter::default(),
     });
     for panel in panels {
         let Some(mut state) = world.entity_mut(panel).take::<HistoryPanel>() else {
@@ -215,6 +228,11 @@ pub(super) fn update(world: &mut World, session: &GitSession) {
         };
         let path = state.path.clone();
         let lines = state.lines;
+        // Read again when the filters change, as when the status moves.
+        let key = key.clone().map(|mut key| {
+            key.filter = state.view.filter.clone();
+            key
+        });
         update_panel(world, session, panel, key.as_ref(), path, lines, &mut state.view);
         world.entity_mut(panel).insert(state);
     }
@@ -273,10 +291,11 @@ fn update_panel(
                 .as_ref()
                 .map_or(PAGE, |loaded| loaded.commits.len().max(PAGE));
             let root = session.root.clone();
+            let filter = key.filter.clone();
             let task = world.resource_mut::<ManagedWork>().spawn_task(
                 Some(panel),
                 "Read Git history",
-                move |cancel| read(&root, path.as_deref(), lines, previous, count, &cancel),
+                move |cancel| read(&root, path.as_deref(), lines, &filter, previous, count, &cancel),
             );
             match task {
                 Ok(task) => view.task = Some((key.clone(), task)),
@@ -1073,11 +1092,66 @@ impl Panel for HistoryPanel {
             return;
         };
         let view = &mut state.view;
-        let bounds = ui.available_rect_before_wrap();
+        let whole = ui.available_rect_before_wrap();
+        // The filters across the top (IntelliJ's log toolbar).
+        let bar_height = bedtime_ui::tree::row_height(context) + 10.0;
+        let (bar, bounds) = whole.split_top_bottom_at_y(whole.top() + bar_height);
+        {
+            let mut bar_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(bar.shrink2(egui::vec2(8.0, 4.0)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            let width = bar_ui.available_width();
+            let search = bar_ui.add(
+                egui::TextEdit::singleline(&mut view.typing.text)
+                    .hint_text("Search messages")
+                    .desired_width((width * 0.42).clamp(70.0, 320.0)),
+            );
+            let author = bar_ui.add(
+                egui::TextEdit::singleline(&mut view.typing.author)
+                    .hint_text("Author")
+                    .desired_width((width * 0.2).clamp(50.0, 160.0)),
+            );
+            // Narrow, the checkbox says less (its tooltip says it all).
+            let label = if width >= 420.0 { "All branches" } else { "All" };
+            let all = bar_ui
+                .checkbox(&mut view.typing.all, label)
+                .on_hover_text("Commits from every branch, not only the current one's");
+            if search.changed() || author.changed() {
+                view.typed_at = Some(std::time::Instant::now());
+            }
+            let entered = (search.lost_focus() || author.lost_focus())
+                && bar_ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let settled = view
+                .typed_at
+                .is_some_and(|at| at.elapsed() >= std::time::Duration::from_millis(350));
+            if all.changed() || entered || settled {
+                view.typed_at = None;
+                if view.filter != view.typing {
+                    view.filter = view.typing.clone();
+                    view.selected = None;
+                }
+            } else if view.typed_at.is_some() {
+                bar_ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            if view.filter.narrows() || view.filter.all {
+                let shown = view.loaded.as_ref().map_or(0, |loaded| loaded.commits.len());
+                let complete = view.loaded.as_ref().is_some_and(|loaded| loaded.complete);
+                bar_ui.weak(format!("{shown}{}", if complete { "" } else { "+" }));
+            }
+            ui.painter().hline(
+                whole.x_range(),
+                bar.bottom(),
+                ui.visuals().widgets.noninteractive.bg_stroke,
+            );
+        }
+        // Under the filters.
         let says = |ui: &mut egui::Ui, draw: &dyn Fn(&mut egui::Ui)| {
+            let mut below = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| draw(ui));
+                .show(&mut below, |ui| draw(ui));
         };
         let mut asked = None;
         match (&status, view.loaded.clone()) {
@@ -1094,6 +1168,11 @@ impl Panel for HistoryPanel {
                     ui.weak("Reading history…");
                 }),
             },
+            (_, Some(loaded)) if loaded.commits.is_empty() && view.filter.narrows() => {
+                says(ui, &|ui| {
+                    ui.weak("No commits match.");
+                });
+            }
             (_, Some(loaded)) if loaded.commits.is_empty() => {
                 says(ui, &|ui| {
                     ui.label("No commits yet");

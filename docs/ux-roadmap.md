@@ -203,8 +203,9 @@ These came from you during the work; they're done when ticked.
     one git call, no full status first. (The current click is slow.)
 50. [ ] **Branch mode** (Zed 1.29): every file changed since a base branch,
     with its diff.
-51. [ ] **Git log graph** with branches, refs column, search and filters
-    (IntelliJ Log, Zed's Git Graph).
+51. [x] **Git log graph** with branches, refs column, search and filters
+    (IntelliJ Log, Zed's Git Graph). History's filters: search messages,
+    author, all branches.
 52. [x] **Stash / shelve**: stash list, apply, pop, drop, stash selected files.
 53. [x] **Amend commit** checkbox and **commit message history**.
 54. [x] **Commit checks**: reformat, optimize imports, run detekt, before
