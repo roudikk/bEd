@@ -467,8 +467,11 @@ pub fn columns<R>(
 ) -> R {
     let width = ui.available_width();
     let row_height = ui.spacing().interact_size.y;
-    // How wide the control was last time, to put it against the right edge.
-    let id = ui.id().with(("setting-control", label));
+    // How wide the control was last time, to put it against the right edge:
+    // by its setting's name, wherever it shows (its section, a search), so a
+    // section shown the first time knows it (the panel measures them all
+    // as it opens) and isn't drawn once with a guess, then moved.
+    let id = egui::Id::new(("setting-control", label));
     let control_width = ui
         .data(|data| data.get_temp::<f32>(id))
         .unwrap_or(CONTROL_WIDTH);

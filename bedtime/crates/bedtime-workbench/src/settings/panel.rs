@@ -197,6 +197,23 @@ impl Panel for SettingsPanel {
             main.colored_label(main.visuals().error_fg_color, error);
         }
         main.add_space(14.0);
+        // Every section measured once, unseen (and untouchable), as the panel
+        // first opens: the first time one is chosen it's drawn as it stays,
+        // not once with its controls' widths guessed, then moved.
+        let warmed = id.with("measured");
+        if !main.data(|data| data.get_temp::<bool>(warmed).unwrap_or(false)) {
+            main.data_mut(|data| data.insert_temp(warmed, true));
+            let mut unseen = main.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(warmed)
+                    .max_rect(egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), f32::INFINITY)))
+                    .invisible()
+                    .disabled(),
+            );
+            for section in &sections {
+                ui::sections_matching(&mut unseen, world, context, layer, "", Some(section));
+            }
+        }
         egui::ScrollArea::vertical()
             .id_salt((id.with("page"), if searching { "search" } else { page.as_str() }))
             .auto_shrink([false, false])
