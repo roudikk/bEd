@@ -128,6 +128,9 @@ These came from you during the work; they're done when ticked.
   With screen effects on, the burn-in brightens what changed for ~6 frames
   (measured); with them off, bEd's frames don't change (measured), so it'd
   be after rendering (Windows composition, the driver).
+- [x] **A file opens coloured**: no frames of plain text before its
+  highlighting comes (each language's queries compiled once, warmed as the
+  workspace opens; a file's first analysis waited for, briefly, once).
 - [ ] **A file reloaded from disk keeps its folds** (found while testing):
   its text replaced whole, every fold opens, the imports too.
 - [x] **WGSL and WESL**: highlighting, folds and outline (tree-sitter-wesl,

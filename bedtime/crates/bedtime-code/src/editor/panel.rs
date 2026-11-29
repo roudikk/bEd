@@ -1353,6 +1353,10 @@ fn draw(
         editor.view.fold_imports_early(&text);
     }
     let s = bedtime_ui::perf::scope("gather: analysis");
+    // Its first colours before its first frame (a short wait, once).
+    if editor.view.language.is_some() {
+        crate::syntax::analyse_first(world, document.entity(), std::time::Duration::from_millis(50));
+    }
     match world.get::<crate::syntax::DocumentSyntax>(document.entity()) {
         Some(syntax) => editor.view.set_analysis(&syntax.session),
         None => editor.view.set_syntax(None),
