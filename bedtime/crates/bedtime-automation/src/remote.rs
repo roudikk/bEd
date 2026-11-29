@@ -65,7 +65,8 @@ pub(crate) fn install(app: &mut App, port: u16) {
             .with_method_main("bedtime.screenshot", screenshot)
             .with_method_main("bedtime.invoke", invoke)
             .with_method_main("bedtime.exit", exit)
-            .with_method_main("bedtime.pace", pace),
+            .with_method_main("bedtime.pace", pace)
+            .with_method_main("bedtime.frames", frames),
     );
     app.add_plugins(RemoteHttpPlugin::default().with_port(port))
         // Scripts wait for this to change when they switch workspace.
@@ -80,9 +81,76 @@ pub(crate) fn install(app: &mut App, port: u16) {
             (pretend_focus, clicks_take_as_long_as_they_take, run_step),
         )
         .add_systems(PostUpdate, stop_pretending)
-        .add_systems(Last, |mut automation: ResMut<Automation>| {
-            automation.frame += 1
+        .init_resource::<FrameLog>()
+        .add_systems(First, start_frame_timing.before(run_step))
+        .add_systems(Last, |mut automation: ResMut<Automation>, mut log: ResMut<FrameLog>, ui: Query<&bedtime_ui::UiDiagnostics>| {
+            automation.frame += 1;
+            log.finish(ui.iter().map(|d| d.draw_ms).sum());
         });
+}
+
+/// Each frame's timings, for scripts that measure (`bedtime.frames`).
+#[derive(Resource, Default)]
+struct FrameLog {
+    started: Option<std::time::Instant>,
+    /// Finished frames since the last `bedtime.frames`: (started, `First`
+    /// to `Last` in µs, the UI pass in µs).
+    frames: Vec<(std::time::Instant, u64, u64)>,
+    epoch: Option<std::time::Instant>,
+}
+
+impl FrameLog {
+    fn finish(&mut self, ui_ms: f64) {
+        if let Some(started) = self.started.take() {
+            let update = started.elapsed().as_micros() as u64;
+            self.frames.push((started, update, (ui_ms * 1000.0) as u64));
+            if self.frames.len() > 100_000 {
+                self.frames.drain(..50_000);
+            }
+        }
+    }
+}
+
+fn start_frame_timing(mut log: ResMut<FrameLog>) {
+    let now = std::time::Instant::now();
+    log.epoch.get_or_insert(now);
+    log.started = Some(now);
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FramesParams {
+    /// Leave the frames for the next call.
+    keep: bool,
+    /// Turn the accessibility tree (which `bedtime.ui` reads, and which costs
+    /// the UI pass) off or on.
+    accessibility: Option<bool>,
+}
+
+/// The frames finished since the last call, as `[started_ms, update_us,
+/// ui_us]`, and forgets them unless `keep`.
+fn frames(In(request): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let FramesParams { keep, accessibility } = params(request.or(Some(json!({}))))?;
+    match accessibility {
+        Some(false) => {
+            world.remove_resource::<AccessibilityTree>();
+        }
+        Some(true) => {
+            world.init_resource::<AccessibilityTree>();
+        }
+        None => {}
+    }
+    let mut log = world.resource_mut::<FrameLog>();
+    let epoch = log.epoch.unwrap_or_else(std::time::Instant::now);
+    let list: Vec<Value> = log
+        .frames
+        .iter()
+        .map(|(at, update, ui)| json!([(*at - epoch).as_secs_f64() * 1000.0, update, ui]))
+        .collect();
+    if !keep {
+        log.frames.clear();
+    }
+    Ok(json!(list))
 }
 
 fn params<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> BrpResult<T> {
@@ -357,7 +425,7 @@ fn logical_key(key: KeyCode) -> Key {
 /// The last frame's widgets in tree order, each with its parent's id. Nodes
 /// the root doesn't reach (egui attaches some popups elsewhere) follow.
 fn ui(_: In<Option<Value>>, world: &mut World) -> BrpResult {
-    let Some(tree) = &world.resource::<AccessibilityTree>().0 else {
+    let Some(Some(tree)) = world.get_resource::<AccessibilityTree>().map(|t| &t.0) else {
         return Ok(json!([]));
     };
     let nodes: std::collections::HashMap<_, _> =
