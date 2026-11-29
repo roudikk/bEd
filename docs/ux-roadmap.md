@@ -125,6 +125,11 @@ These came from you during the work; they're done when ticked.
 - [x] **Running a Rust test** in a package without a library (a binary's
   tests) fails: "no library targets found in package".
 - [ ] **The window flickers** a shade lighter and back when clicking around.
+  With screen effects on, the burn-in brightens what changed for ~6 frames
+  (measured); with them off, bEd's frames don't change (measured), so it'd
+  be after rendering (Windows composition, the driver).
+- [ ] **A file reloaded from disk keeps its folds** (found while testing):
+  its text replaced whole, every fold opens, the imports too.
 - [ ] **WGSL and WESL**: highlighting, and a language server (completion,
   diagnostics) where one is installed.
 
