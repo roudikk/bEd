@@ -255,6 +255,9 @@ pub struct EditorView {
     inlay_chips: Vec<(egui::Rect, usize, usize)>,
     /// Rendered doc comments' heights, at (revision, width, font size).
     doc_heights: Option<((u64, u32, u32), Vec<docs::DocHeight>)>,
+    /// Whether `doc_heights` has every block measured (some are left for
+    /// the next frames).
+    doc_heights_complete: bool,
     /// Each doc comment's rendered height, by (its source's hash, width,
     /// room, font size): an edit measures again only the blocks it changed.
     doc_measured: std::collections::HashMap<(u64, u32, u32, u32), f32>,
@@ -1203,7 +1206,7 @@ impl EditorView {
                         self.prepare_folds(&snapshot, wrap_width);
                         drop(folds_scope);
                         let docs_scope = bedtime_ui::perf::scope("editor: doc comment heights");
-                        self.folding.shrinks = self.doc_shrinks(ui, &snapshot, &metrics, wrap_width, viewport.right());
+                        self.folding.shrinks = self.doc_shrinks(ui, &snapshot, &metrics, wrap_width, viewport);
                         drop(docs_scope);
                         self.folding.animate(
                             &snapshot.text,
@@ -4360,8 +4363,9 @@ impl EditorView {
         snapshot: &TextSnapshot,
         metrics: &layout::Metrics,
         wrap_width: Option<usize>,
-        right: f32,
+        viewport: egui::Rect,
     ) -> Vec<(f32, usize)> {
+        let right = viewport.right();
         if !self.settings.render_docs || self.composition.is_some() || self.diff_active() {
             return Vec::new();
         }
@@ -4372,7 +4376,7 @@ impl EditorView {
             return Vec::new();
         }
         let key = (snapshot.revision, right.round() as u32, metrics.font.size.to_bits());
-        if self.doc_heights.as_ref().is_none_or(|(at, _)| *at != key) {
+        if self.doc_heights.as_ref().is_none_or(|(at, _)| *at != key) || !self.doc_heights_complete {
             let text = &snapshot.text;
             let wrap = self
                 .wrapping
@@ -4392,6 +4396,13 @@ impl EditorView {
             if measured.len() > blocks.len() * 4 + 64 {
                 measured.clear();
             }
+            // The blocks above the view and in it are measured now (they
+            // place what's shown); those below as time allows, a few ms a
+            // frame, at their source's height till then. Opening a file
+            // with many doc comments measured them all in its first frame.
+            let shown_rows = ((viewport.bottom() + viewport.height()) / metrics.height) as usize + 1;
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(3);
+            let mut complete = true;
             let heights = blocks
                 .iter()
                 .map(|block| {
@@ -4409,14 +4420,30 @@ impl EditorView {
                         (&style.font, &style.mono).hash(&mut hasher);
                         hasher.finish()
                     };
-                    let height = *measured
-                        .entry((hash, width.to_bits(), room.to_bits(), metrics.font.size.to_bits()))
-                        .or_insert_with(|| docs::galley(ui, &docs::strip(&source), &style, width, room).size().y);
-                    let shown = ((height + 8.0) / metrics.height).clamp(1.0, (end - first) as f32);
+                    let at = (hash, width.to_bits(), room.to_bits(), metrics.font.size.to_bits());
+                    let height = match measured.get(&at) {
+                        Some(height) => Some(*height),
+                        None if first <= shown_rows || std::time::Instant::now() < until => {
+                            let height = docs::galley(ui, &docs::strip(&source), &style, width, room).size().y;
+                            measured.insert(at, height);
+                            Some(height)
+                        }
+                        None => {
+                            complete = false;
+                            None
+                        }
+                    };
+                    let shown = height.map_or((end - first) as f32, |height| {
+                        ((height + 8.0) / metrics.height).clamp(1.0, (end - first) as f32)
+                    });
                     docs::DocHeight { line, last_line: text.line_of(block.end), first, end, shown }
                 })
                 .collect();
             self.doc_heights = Some((key, heights));
+            self.doc_heights_complete = complete;
+            if !complete {
+                ui.ctx().request_repaint();
+            }
         }
         let heights = &self.doc_heights.as_ref().unwrap().1;
         heights
