@@ -198,7 +198,10 @@ impl Panel for DebugPanel {
         let debugger = world.resource::<Debugger>();
         let watches = debugger.watches.clone();
         let Some(session) = debugger.session.as_ref() else {
-            ui.weak("Nothing is being debugged. Debug a main or a test from the gutter, or press Shift+F9.");
+            // Inset as the panel's other text is, off its edges.
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+                ui.weak("Nothing is being debugged. Debug a main or a test from the gutter, or press Shift+F9.");
+            });
             return;
         };
         let suspended = session.is_suspended();
@@ -718,7 +721,7 @@ impl Panel for BreakpointsPanel {
         let before = breakpoints.clone();
         let mut go = None;
         let mut remove = None;
-        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
             ui.checkbox(&mut breakpoints.muted, "Mute breakpoints");
             ui.separator();
             if breakpoints.list.is_empty() {

@@ -133,8 +133,8 @@ These came from you during the work; they're done when ticked.
   file was tried and taken out: plain text first, then colours.)
 - [x] **The breadcrumbs strip tidied**: centred, clear of the rounded
   corners, even gaps.
-- [ ] **The Debug panel's text** away from the panel's edges.
-- [ ] **Checkboxes apart from their labels** (Mute breakpoints, say).
+- [x] **The Debug panel's text** away from the panel's edges.
+- [x] **Checkboxes apart from their labels** (Mute breakpoints, say).
 - [ ] **The usages popup under what was Ctrl+clicked**, and no hover popup
   on a Ctrl+click.
 - [ ] **Tab titles a little further from the tab bar's rounded edge.**
