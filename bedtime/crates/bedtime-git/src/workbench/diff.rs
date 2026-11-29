@@ -680,8 +680,27 @@ impl Panel for DiffPanel {
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(12, 6))
             .show(ui, |ui| {
+                // The file: its name, then its folder, cut short.
+                let file_label = |ui: &mut egui::Ui| {
+                    let (folder, name) = match path.rsplit_once('/') {
+                        Some((folder, name)) => (folder, name),
+                        None => ("", path.as_str()),
+                    };
+                    let mut job = egui::text::LayoutJob::default();
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    job.append(name, 0.0, egui::TextFormat::simple(font.clone(), ui.visuals().strong_text_color()));
+                    if !folder.is_empty() {
+                        job.append(&format!("  {folder}"), 0.0, egui::TextFormat::simple(font, ui.visuals().weak_text_color()));
+                    }
+                    ui.add(egui::Label::new(job).truncate()).on_hover_text(&path);
+                };
+                // Narrow, the file has a line of its own above the buttons;
+                // else it's beside them, in what they leave.
+                let narrow = ui.available_width() < 460.0;
+                if narrow {
+                    file_label(ui);
+                }
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&path).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut frame = context.frame(ui);
                         let open = frame.icon_button(BuiltinIcon::NewFile);
@@ -698,6 +717,10 @@ impl Panel for DiffPanel {
                         }
                         if comparing && let Some(forward) = change_buttons(ui, context) {
                             asked = Some(Asked::Change(forward));
+                        }
+                        if !narrow {
+                            ui.add_space(8.0);
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), file_label);
                         }
                     });
                 });

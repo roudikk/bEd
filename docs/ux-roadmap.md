@@ -78,7 +78,11 @@ These came from you during the work; they're done when ticked.
 - [x] **Ctrl+click a constructor to see where it's constructed** (IntelliJ),
   in any language whose server can say; in Kotlin also on a class's
   primary constructor parentheses.
-- [ ] **Diff header's buttons cover the file name** (narrow diff panels).
+- [x] **Diff header's buttons cover the file name** (narrow diff panels): the
+  name is cut short in the room the buttons leave, or above them when narrow.
+- [ ] **Opening a file, its imports twitch**: shown open, then folded.
+- [ ] **Opening a file, its text jumps sideways**: drawn a few points left,
+  then where it belongs.
 - [x] **A change's Discard… seemed to do nothing**: its question showed at
   the diff's top, out of sight down a long file; now it pops up at the
   button (Enter discards, Escape keeps).
