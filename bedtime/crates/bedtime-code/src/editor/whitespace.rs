@@ -105,6 +105,11 @@ pub(crate) fn newline(
     // `App::new()`), the next line goes back to where the statement began.
     let indent = if smart && previous == Some(b';') {
         statement_indent(text, range.start - 1).unwrap_or(indent)
+    } else if smart && closing.is_none() {
+        // Kotlin and the like end statements without `;`: a property's
+        // `get() = …` under it, or a value under its `=`, ends it, and the
+        // next line goes back to the declaration's indent.
+        continued_from(text, range.start).unwrap_or(indent)
     } else {
         indent
     };
@@ -117,6 +122,55 @@ pub(crate) fn newline(
         replacement = replacement.concat(&TextBuffer::from(eol)).concat(&indent);
     }
     (BufferEdit::new(range, replacement), head)
+}
+
+/// The line above's indentation when the line `at` ends (the caret, Enter
+/// pressed) continues it and is complete: it's indented past the line
+/// above, which ends with `=` (`val x =` / `    compute()`), or it's a
+/// property's accessor (`get() = …`, `set(value) { … }` ended, `private
+/// set`). Not for a chain going on (`.map { }`) or a line that doesn't end
+/// a value (an operator, a comma, an opening bracket).
+fn continued_from(text: &TextBuffer, at: usize) -> Option<TextBuffer> {
+    let line = text.line_of(at);
+    if line == 0 {
+        return None;
+    }
+    let current = text.range_text(text.line_start(line)..at);
+    let body = current.trim();
+    if body.is_empty() || body.starts_with('.') || body.starts_with("?.") || body.starts_with("//") {
+        return None;
+    }
+    let last = body.chars().last()?;
+    if matches!(last, '=' | ',' | '(' | '[' | '{' | '.' | '+' | '-' | '*' | '/' | '&' | '|' | '?' | ':' | '>' | '<') {
+        return None;
+    }
+    // The nearest line above with text.
+    let mut above = line;
+    let previous = loop {
+        if above == 0 {
+            return None;
+        }
+        above -= 1;
+        let range = text.line_range(above);
+        let text_above = text.range_text(range);
+        if !text_above.trim().is_empty() {
+            break text_above;
+        }
+    };
+    let indent_of = |s: &str| s.len() - s.trim_start_matches([' ', '\t']).len();
+    let previous = previous.trim_end_matches(['\r', '\n']);
+    if indent_of(&current) <= indent_of(previous) {
+        return None;
+    }
+    let accessor = ["get(", "get ", "set(", "set ", "private set", "protected set", "internal set"]
+        .iter()
+        .any(|start| body.starts_with(start))
+        || body == "set";
+    if !(accessor || previous.trim_end().ends_with('=')) {
+        return None;
+    }
+    let start = text.line_start(above);
+    Some(text.slice(start..start + indent_of(previous)))
 }
 
 /// The indentation of the line a statement ending at `end` (its `;`)
@@ -265,5 +319,18 @@ mod tests {
         // Kotlin chain.
         let kotlin = "fun f() {\n    val s = list\n        .map { it }\n        .size;\n}\n";
         assert!(enter_after(kotlin, ".size;").contains(".size;\n    \n}"));
+    }
+
+    #[test]
+    fn a_kotlin_getter_or_value_under_its_declaration_ends_it() {
+        let getter = "class A {\n    override val p: T\n        get() = T.Sheet()\n}\n";
+        assert!(enter_after(getter, "T.Sheet()").contains("T.Sheet()\n    \n}"));
+        let value = "fun f() {\n    val x =\n        compute()\n}\n";
+        assert!(enter_after(value, "compute()").contains("compute()\n    \n}"));
+        // A chain goes on at its indent; so does a line not yet a value.
+        let chain = "fun f() {\n    val x = list\n        .map { it }\n}\n";
+        assert!(enter_after(chain, ".map { it }").contains(".map { it }\n        \n}"));
+        let open = "fun f() {\n    val x =\n        a +\n}\n";
+        assert!(enter_after(open, "a +").contains("a +\n        \n}"));
     }
 }
