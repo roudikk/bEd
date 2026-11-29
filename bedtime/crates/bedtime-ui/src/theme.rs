@@ -475,6 +475,9 @@ impl Theme {
         style.interaction.selectable_labels = false;
         style.spacing.item_spacing = egui::vec2(m.spacing[0], m.spacing[1]);
         style.spacing.button_padding = egui::vec2(m.padding[0], m.padding[1]);
+        // A checkbox's or radio button's label a clear gap from its box
+        // (egui's 4 px read as glued to it).
+        style.spacing.icon_spacing = 8.0;
         // egui starts each row at `interact_size.y` and centres widgets on it.
         // Make that exactly one control (a line of text plus button padding),
         // so widgets that nest a row, like combo boxes and sliders, stay
