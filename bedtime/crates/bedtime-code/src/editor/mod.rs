@@ -237,6 +237,10 @@ pub struct EditorView {
     doc_blocks: Option<(u64, Vec<Range<usize>>)>,
     /// Doc comments shown as their source (by first line), from the gutter.
     raw_docs: std::collections::HashSet<usize>,
+    /// The fold regions' first lines of the last analysis of the text as it
+    /// is, with its line count: shown till the next arrives while the lines
+    /// stay as they were (typing in a line), not hidden at each keystroke.
+    fold_lines: Option<(usize, Vec<usize>)>,
     /// The doc comments in view this frame, for the gutter.
     docs_shown: Vec<docs::DocShown>,
     /// The rendered doc comments painted last frame, to select in.
@@ -3281,6 +3285,16 @@ impl EditorView {
             }
         }
         if self.settings.line_numbers || fold_gutter {
+            let line_count = snapshot.text.line_count();
+            if let Some(observation) = self.syntax.as_ref().filter(|o| o.key.revision == snapshot.revision) {
+                self.fold_lines = Some((line_count, observation.folds.iter().map(|f| f.start_line).collect()));
+            }
+            let fold_lines: Vec<usize> = self
+                .fold_lines
+                .as_ref()
+                .filter(|(lines, _)| *lines == line_count)
+                .map(|(_, starts)| starts.clone())
+                .unwrap_or_default();
             let painter = ui
                 .painter()
                 .with_clip_rect(gutter.intersect(ui.clip_rect()));
@@ -3339,11 +3353,7 @@ impl EditorView {
                         ui.ctx().request_repaint();
                     }
                 } else if fold_gutter
-                    && (self.folding.collapsed_at(&snapshot.text, row)
-                        || self.syntax.as_ref().is_some_and(|o| {
-                            o.key.revision == snapshot.revision
-                                && o.folds.binary_search_by_key(&row, |f| f.start_line).is_ok()
-                        }))
+                    && (self.folding.collapsed_at(&snapshot.text, row) || fold_lines.binary_search(&row).is_ok())
                 {
                     let rect = egui::Rect::from_min_size(
                         egui::pos2(gutter.right() - 14.0, y),
