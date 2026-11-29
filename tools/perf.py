@@ -202,17 +202,23 @@ def run(args):
             start = time.monotonic()
             bed.type("remember")
             bed.call("bedtime.frames", {"accessibility": True, "keep": True})
-            # Done when the status line (" in N files") stops changing.
-            def done(last=[None, 0]):
+            # The status line (" in N files") as it changes: when the first
+            # results showed, and when the last did (unchanged for 1.5 s).
+            first = last_change = None
+            last_text = None
+            while time.monotonic() - (last_change or start) < 1.5 and time.monotonic() - start < 60:
                 text = next((w.get("value") for w in bed.widgets()
                              if w["role"] == "Label" and " in " in (w.get("value") or "")), None)
-                last[1] = last[1] + 1 if text and text == last[0] else 0
-                last[0] = text
-                return last[1] >= 3
-            found = until(bed, done, 60, 2)
-            took = time.monotonic() - start
+                now = time.monotonic() - start
+                if text != last_text:
+                    last_text, last_change = text, time.monotonic()
+                    if first is None and text and not text.startswith("0 "):
+                        first = now
+                    settled = now
+            found = last_text is not None
+            took = settled if found else None
             log = frames(bed)
-            results["search"] = {"results_s": round(took, 2) if found else None, **summarize(log)}
+            results["search"] = {"first_results_s": first and round(first, 2), "results_s": took and round(took, 2), **summarize(log)}
             bed.key("Escape")
 
         if "git" in wanted:

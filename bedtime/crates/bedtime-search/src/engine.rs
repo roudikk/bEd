@@ -472,6 +472,29 @@ mod tests {
             .collect()
     }
 
+    /// How long a search of a real project takes, without the app:
+    /// `BED_SEARCH_ROOT=<folder> cargo test -p bedtime-search search_speed
+    /// -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn search_speed() {
+        let root = std::env::var("BED_SEARCH_ROOT").expect("BED_SEARCH_ROOT");
+        let matcher = query("remember").matcher().unwrap().unwrap();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            let files = std::sync::atomic::AtomicUsize::new(0);
+            let summary = matcher.search(
+                Path::new(&root),
+                &OpenFiles::new(),
+                &|| false,
+                &|_| {
+                    files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                },
+            );
+            println!("{} files, {} matches in {:?}", summary.files, summary.matches, start.elapsed());
+        }
+    }
+
     #[test]
     fn case_whole_words_and_regular_expressions() {
         let text = "Cat cat concat cat.dog c.t";
