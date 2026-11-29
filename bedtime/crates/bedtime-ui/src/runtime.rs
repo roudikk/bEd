@@ -234,6 +234,7 @@ pub(crate) fn draw(world: &mut World) {
     if accessible {
         ctx.enable_accesskit();
     }
+    let pass_scope = crate::perf::scope("ui pass (run_ui)");
     let mut output = ctx.run_ui(raw, |ui| {
         if world.get::<UiBackground>(surface) == Some(&UiBackground::Theme) {
             ui.painter()
@@ -254,11 +255,13 @@ pub(crate) fn draw(world: &mut World) {
                     icons: &runtime.icons,
                 };
                 let draw = world.get::<UiView>(*view).unwrap().draw;
+                let _scope = crate::perf::scope("views");
                 draw(ui, world, &context);
             });
         }
         active_animations = motion::active(&ctx);
     });
+    drop(pass_scope);
     // A callback may detach the UI while its pass is running. Do not republish
     // that pass's shapes or capture state after the removal hook cleared them.
     if world.get::<UiCamera>(camera).is_none() {

@@ -125,12 +125,17 @@ struct FramesParams {
     /// Turn the accessibility tree (which `bedtime.ui` reads, and which costs
     /// the UI pass) off or on.
     accessibility: Option<bool>,
+    /// Time the UI's named scopes (`bedtime_ui::perf`) from now on, or stop.
+    scopes: Option<bool>,
 }
 
 /// The frames finished since the last call, as `[started_ms, update_us,
 /// ui_us]`, and forgets them unless `keep`.
 fn frames(In(request): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let FramesParams { keep, accessibility } = params(request.or(Some(json!({}))))?;
+    let FramesParams { keep, accessibility, scopes } = params(request.or(Some(json!({}))))?;
+    if let Some(on) = scopes {
+        bedtime_ui::perf::enable(on);
+    }
     match accessibility {
         Some(false) => {
             world.remove_resource::<AccessibilityTree>();
@@ -150,7 +155,15 @@ fn frames(In(request): In<Option<Value>>, world: &mut World) -> BrpResult {
     if !keep {
         log.frames.clear();
     }
-    Ok(json!(list))
+    let scopes: serde_json::Map<String, Value> = if keep {
+        Default::default()
+    } else {
+        bedtime_ui::perf::take()
+            .into_iter()
+            .map(|(name, (took, count))| (name.into_owned(), json!([took.as_micros() as u64, count])))
+            .collect()
+    };
+    Ok(json!({"frames": list, "scopes": scopes}))
 }
 
 fn params<T: for<'de> Deserialize<'de>>(params: Option<Value>) -> BrpResult<T> {

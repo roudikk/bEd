@@ -263,6 +263,7 @@ pub(crate) fn draw_active(ui: &mut egui::Ui, world: &mut World, context: &UiCont
                 frame
                     .for_view(frame.surface, &mut ui)
                     .clip_rounded(content, 0, |frame| {
+                        let _scope = crate::perf::scope("titlebar");
                         (titlebar.draw)(frame.ui, world, &context);
                     });
             }
@@ -1808,7 +1809,14 @@ fn draw(
                                 world.get::<PanelInstance>(panel).and_then(|p| p.draw)
                             {
                                 let context = content_frame.context();
-                                super::headers::draw(content_frame.ui, world, &context, panel);
+                                let _scope = crate::perf::enabled().then(|| {
+                                    let title = world.get::<PanelInstance>(panel).map_or(String::new(), |p| p.title.clone());
+                                    crate::perf::scope(format!("panel {title}"))
+                                });
+                                {
+                                    let _scope = crate::perf::scope("panel headers");
+                                    super::headers::draw(content_frame.ui, world, &context, panel);
+                                }
                                 let zoom = PanelZoom::of(world, panel);
                                 if zoom == 1.0 {
                                     draw(content_frame.ui, world, &context, panel);

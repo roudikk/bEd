@@ -876,6 +876,7 @@ impl EditorView {
         session: &mut dyn TextSession,
         motion: MotionPolicy,
     ) -> Result<EditorOutput, EditorError> {
+        let mut setup_scope = bedtime_ui::perf::scope("editor: setup");
         let now = ui.input(|i| i.time);
         let mut snapshot = session.snapshot()?;
         if self
@@ -1176,7 +1177,9 @@ impl EditorView {
                         ..Default::default()
                     })
                     .show_viewport(ui, |ui, viewport| {
+                        drop(setup_scope.take());
                         let origin = ui.cursor().min;
+                        let prepare_scope = bedtime_ui::perf::scope("editor: prepare");
                         let wrap_width = self.settings.wrap.then_some(
                             (((viewport.width() - 16.0) / metrics.cell).floor() as usize).max(8),
                         );
@@ -1189,8 +1192,12 @@ impl EditorView {
                             let wrap = self.active_wrap(&snapshot, wrap_width).cloned();
                             self.diff.prepare(ui.ctx(), &snapshot, wrap);
                         }
+                        let folds_scope = bedtime_ui::perf::scope("editor: prepare folds");
                         self.prepare_folds(&snapshot, wrap_width);
+                        drop(folds_scope);
+                        let docs_scope = bedtime_ui::perf::scope("editor: doc comment heights");
                         self.folding.shrinks = self.doc_shrinks(ui, &snapshot, &metrics, wrap_width, viewport.right());
+                        drop(docs_scope);
                         self.folding.animate(
                             &snapshot.text,
                             self.wrapping.index.as_ref().filter(|index| {
@@ -1201,6 +1208,7 @@ impl EditorView {
                             motion.enabled,
                             ui.ctx(),
                         );
+                        let hints_scope = bedtime_ui::perf::scope("editor: hint space");
                         self.folding.display_map.space = self.hint_space(
                             &snapshot.text,
                             self.wrapping.index.as_ref().filter(|index| {
@@ -1208,6 +1216,7 @@ impl EditorView {
                             }),
                             snapshot.revision,
                         );
+                        drop(hints_scope);
                         let geometry = layout::Geometry {
                             text: &snapshot.text,
                             metrics: &metrics,
@@ -1218,6 +1227,8 @@ impl EditorView {
                                 .current(snapshot.revision, self.active_wrap(&snapshot, wrap_width))
                                 .filter(|_| self.composition.is_none()),
                         };
+                        drop(prepare_scope);
+                        let input_scope = bedtime_ui::perf::scope("editor: input");
                         let size = geometry.size(viewport.size());
                         let rect = egui::Rect::from_min_size(origin, size);
                         ui.allocate_rect(rect, egui::Sense::hover());
@@ -1688,6 +1699,8 @@ impl EditorView {
                         if let Err(error) = self.sync_others(session, &snapshot) {
                             failure = Some(error);
                         }
+                        drop(input_scope);
+                        let decorations_scope = bedtime_ui::perf::scope("editor: brackets, occurrences");
                         let bracket_pair = if self.composition.is_none() {
                             self.bracket_pair(&snapshot)
                         } else {
@@ -1708,6 +1721,8 @@ impl EditorView {
                                 None
                             };
                         occurrence_shown = occurrence.clone();
+                        drop(decorations_scope);
+                        let _paint_scope = bedtime_ui::perf::scope("editor: paint");
                         let (display, selection) = if let Some(composition) = &self.composition {
                             let mut display = snapshot.text.clone();
                             BufferEdit::new(
@@ -3046,6 +3061,7 @@ impl EditorView {
                 (gutter, scroll, map)
             })
             .inner;
+        let _after_scope = bedtime_ui::perf::scope("editor: gutter, minimap, popups");
         if self.request_focus {
             // Request only after the canvas has registered its current rect.
             // Removing the find bar changes the scroll layout in this pass.

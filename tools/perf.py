@@ -60,10 +60,16 @@ def frames(bed, **params):
 
 
 def summarize(log):
-    """Frames as [started_ms, update_us, ui_us] to ms spreads."""
+    """`bedtime.frames`' frames ([started_ms, update_us, ui_us]) to ms
+    spreads, and its scopes to ms per frame, largest first."""
+    frames_ = log["frames"]
+    n = max(1, len(frames_))
+    scopes = sorted(((name, us / 1000 / n) for name, (us, _count) in log.get("scopes", {}).items()),
+                    key=lambda item: -item[1])
     return {
-        "update_ms": spread([f[1] / 1000 for f in log]),
-        "ui_ms": spread([f[2] / 1000 for f in log]),
+        "update_ms": spread([f[1] / 1000 for f in frames_]),
+        "ui_ms": spread([f[2] / 1000 for f in frames_]),
+        "scopes_ms_per_frame": {name: round(ms, 3) for name, ms in scopes[:30]},
     }
 
 
@@ -106,13 +112,13 @@ def launch(project, lsp=False, settings=None):
 def measure_frames(bed, steps, chunk=20):
     """Run input steps a chunk at a time with accessibility off; returns
     the frame log over them."""
-    frames(bed, accessibility=False)
+    frames(bed, accessibility=False, scopes=True)
     bed.wait(3)
     frames(bed)
     for i in range(0, len(steps), chunk):
         bed.call("bedtime.input", {"steps": steps[i:i + chunk]})
         bed.settle(frames=0, timeout=120)
-    log = frames(bed, accessibility=True)
+    log = frames(bed, accessibility=True, scopes=False)
     bed.wait(3)
     return log
 
@@ -121,7 +127,7 @@ def run(args):
     project = Path(args.project)
     path = project / args.file
     results = {"label": args.label, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "file": args.file}
-    wanted = set(args.scenarios) or {"startup", "open", "idle", "typing", "scroll", "tree", "search", "cpu"}
+    wanted = set(args.scenarios) or {"startup", "open", "idle", "typing", "lines", "scroll", "tree", "search", "cpu"}
 
     bed, ready, listed = launch(project)
     try:
@@ -147,6 +153,18 @@ def run(args):
             results["typing"] = summarize(measure_frames(bed, steps, chunk=10))
             bed.key("Primary+Z")
             for _ in range(10):
+                bed.key("Primary+Z")
+
+        if "lines" in wanted:
+            # Typing code a line at a time, as you would (no sideways scroll).
+            bed.input({"move": {"x": cx, "y": cy}}, {"press": "Left"}, {"release": "Left"})
+            bed.key("End")
+            steps = []
+            for _ in range(5):
+                steps += [{"key_down": "Enter"}, {"key_up": "Enter"}]
+                steps += [{"text": c} for c in "val total = items.sumOf { it.price }"]
+            results["lines"] = summarize(measure_frames(bed, steps, chunk=10))
+            for _ in range(12):
                 bed.key("Primary+Z")
 
         if "scroll" in wanted:
@@ -207,12 +225,17 @@ def print_table(results):
             continue
         flat = []
         for key, inner in value.items():
+            if key == "scopes_ms_per_frame":
+                continue
             if isinstance(inner, dict):
                 if inner:
                     flat.append(f"{key} med {inner['median']} p95 {inner['p95']} max {inner['max']} (n={inner['n']})")
             else:
                 flat.append(f"{key} {inner}")
         print(f"  {name:8} " + " | ".join(flat))
+        scopes = value.get("scopes_ms_per_frame")
+        if scopes:
+            print("           " + ", ".join(f"{k} {v}" for k, v in list(scopes.items())[:8]))
 
 
 if __name__ == "__main__":

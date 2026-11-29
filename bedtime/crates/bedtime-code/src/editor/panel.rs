@@ -1214,6 +1214,7 @@ fn draw(
         let strip_height = crate::structure::breadcrumbs::height(context).min(full.height());
         let (top, bottom) = full.split_top_bottom_at_y(full.bottom() - strip_height);
         let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+        let _scope = bedtime_ui::perf::scope("editor panel: breadcrumbs");
         crate::structure::breadcrumbs::draw(&mut strip, world, context, panel);
         text_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -1225,6 +1226,7 @@ fn draw(
     } else {
         ui
     };
+    let gather_scope = bedtime_ui::perf::scope("editor panel: gather state");
     let Some(mut editor) = world.entity_mut(panel).take::<EditorPanel>() else {
         return Ok(());
     };
@@ -1251,6 +1253,7 @@ fn draw(
         .is_some_and(|mode| mode.0);
     editor.view.settings.inline_blame = defaults.inline_blame && !saving;
     // The project's line length (.editorconfig, detekt) over the setting.
+    let s0 = bedtime_ui::perf::scope("gather: settings, editorconfig, baselines");
     let project_margin = editor
         .editorconfig
         .as_ref()
@@ -1289,13 +1292,16 @@ fn draw(
     };
     editor.view.line_changes.set_baseline(baseline);
     editor.view.line_changes.set_blame(blame);
+    drop(s0);
     // The focused editor's blame is read (once per commit).
     if (defaults.inline_blame && editor.view.has_keyboard() || editor.annotate)
         && let Some(file) = file
     {
         world.resource_mut::<LineBaselines>().wanted_blame.insert(file);
     }
+    let s = bedtime_ui::perf::scope("gather: language");
     editor.view.language = crate::syntax::document_language(world, document, &info.title);
+    drop(s);
     editor.view.has_syntax = editor.view.language.is_some();
     // The imports fold on the first frame, not once the analysis is in.
     if editor.view.language.is_some()
@@ -1305,11 +1311,15 @@ fn draw(
         let text = text.to_string();
         editor.view.fold_imports_early(&text);
     }
+    let s = bedtime_ui::perf::scope("gather: analysis");
     match world.get::<crate::syntax::DocumentSyntax>(document.entity()) {
         Some(syntax) => editor.view.set_analysis(&syntax.session),
         None => editor.view.set_syntax(None),
     }
+    drop(s);
+    let s = bedtime_ui::perf::scope("gather: palette");
     editor.view.syntax_palette = syntax::SyntaxPalette::from_theme(context.theme);
+    drop(s);
     if let Some(index) = world.get_resource::<crate::interfaces::InterfaceNames>()
         && !std::sync::Arc::ptr_eq(&index.names, &editor.view.interfaces)
     {
@@ -1322,7 +1332,9 @@ fn draw(
         .zip(world.get_resource::<crate::bookmarks::Bookmarks>())
         .map(|(file, bookmarks)| bookmarks.lines(&file))
         .unwrap_or_default();
+    let s = bedtime_ui::perf::scope("gather: gutter marks");
     gutter_marks(world, &mut editor, document, info.revision, server);
+    drop(s);
     let file = world.bedtime().document_file(document);
     editor.view.debug = crate::debugging::line_state(world, file.as_deref());
     editor.view.coverage = file.as_deref().and_then(|file| {
@@ -1342,12 +1354,14 @@ fn draw(
     editor.view.code_lens = world
         .get::<crate::lsp::DocumentServer>(document.entity())
         .and_then(|server| server.code_lens.clone());
+    let s = bedtime_ui::perf::scope("gather: diagnostics");
     editor.view.set_diagnostics(crate::lint::shown(
         world
             .get::<crate::lsp::DocumentServer>(document.entity())
             .and_then(|server| server.diagnostics.clone()),
         world.get::<crate::lint::LintDiagnostics>(document.entity()),
     ));
+    drop(s);
     // Keyboard focus follows the panel's: the text takes it when the panel
     // becomes focused, and gives it up when another panel is.
     let focused = world
@@ -1389,7 +1403,9 @@ fn draw(
         None if editor.view.comparing() => editor.view.set_comparison(None, Vec::new()),
         None => {}
     }
+    drop(gather_scope);
     let shown = editor.view.show(ui, id, &mut session, context.motion);
+    let _after_scope = bedtime_ui::perf::scope("editor panel: after show");
     // Cmd/Ctrl-click on a web address: the browser.
     if let Ok(output) = &shown
         && let Some(url) = output.link_clicked.clone()

@@ -3,6 +3,7 @@
 extern crate self as bedtime_ui;
 /// `#[bedtime_ui::panel]`: see [`layouts::panel`].
 pub use layouts::panel;
+pub mod perf;
 mod backdrop;
 mod clipping;
 pub mod code;
