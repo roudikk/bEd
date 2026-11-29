@@ -128,9 +128,18 @@ These came from you during the work; they're done when ticked.
   With screen effects on, the burn-in brightens what changed for ~6 frames
   (measured); with them off, bEd's frames don't change (measured), so it'd
   be after rendering (Windows composition, the driver).
-- [x] **A file opens coloured**: no frames of plain text before its
-  highlighting comes (each language's queries compiled once, warmed as the
-  workspace opens; a file's first analysis waited for, briefly, once).
+- [x] **A file's colours come sooner**: each language's queries compiled
+  once, warmed as the workspace opens. (Waiting for them before drawing a
+  file was tried and taken out: plain text first, then colours.)
+- [x] **The breadcrumbs strip tidied**: centred, clear of the rounded
+  corners, even gaps.
+- [ ] **The Debug panel's text** away from the panel's edges.
+- [ ] **Checkboxes apart from their labels** (Mute breakpoints, say).
+- [ ] **The usages popup under what was Ctrl+clicked**, and no hover popup
+  on a Ctrl+click.
+- [ ] **Tab titles a little further from the tab bar's rounded edge.**
+- [ ] **Clicking a fold's … expands it**, with a hand cursor over it.
+- [ ] **No empty Terminal tab** when a project opens.
 - [ ] **A file reloaded from disk keeps its folds** (found while testing):
   its text replaced whole, every fold opens, the imports too.
 - [x] **WGSL and WESL**: highlighting, folds and outline (tree-sitter-wesl,

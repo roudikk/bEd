@@ -34,7 +34,7 @@ impl Trail {
 
 /// The strip's height.
 pub(crate) fn height(context: &UiContext<'_>) -> f32 {
-    (context.metrics.font_size + 8.0).max(22.0)
+    (context.metrics.font_size + 14.0).max(26.0)
 }
 
 /// Draw `panel`'s breadcrumbs at the top of `ui` (the strip below the
@@ -62,19 +62,23 @@ pub(crate) fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>
         ),
     );
     let mut chosen = None;
+    // Clear of the panel's rounded corners, the crumbs centred in the strip.
+    let inner = rect.shrink2(egui::vec2(12.0, 0.0));
     let mut strip = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(8.0, 0.0)))
+            .max_rect(inner)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    strip.set_clip_rect(rect.intersect(ui.clip_rect()));
+    strip.set_clip_rect(inner.intersect(ui.clip_rect()));
     egui::ScrollArea::horizontal()
         .id_salt((panel, "breadcrumbs"))
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .stick_to_right(true)
         .show(&mut strip, |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
+            ui.set_min_height(inner.height());
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
             let small = egui::FontId::proportional((context.metrics.font_size - 1.0).max(9.0));
             let muted = bedtime_ui::theme::color(palette.muted);
             ui.label(egui::RichText::new(&title).font(small.clone()).color(muted));
@@ -83,7 +87,9 @@ pub(crate) fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>
             };
             let outline = &trail.observation.outline;
             for &index in &trail.path {
+                ui.add_space(4.0);
                 ui.label(egui::RichText::new("›").font(small.clone()).color(muted));
+                ui.add_space(4.0);
                 let node = &outline[index];
                 let category = Category::of(&node.kind);
                 let side = (context.metrics.font_size - 1.0).clamp(10.0, 15.0);
@@ -139,6 +145,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>
                         .memory_mut(|m| m.data.remove::<bool>(crumb.id.with("opened")));
                 }
             }
+            });
         });
     if let Some((key, item)) = chosen {
         super::reveal_entry_as(world, panel, key, item, Reveal::Focus);
