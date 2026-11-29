@@ -88,7 +88,13 @@ pub fn paint_highlight(
     response: &egui::Response,
     selected: bool,
 ) {
-    let visuals = ui.style().interact_selectable(response, selected);
+    let mut visuals = ui.style().interact_selectable(response, selected);
+    // Pressed, not yet chosen (a click chooses as it's released): the hover's
+    // fill. The pressed one is a selection's colour, so the row looked chosen
+    // a moment before its name took the chosen colour.
+    if !selected && response.is_pointer_button_down_on() {
+        visuals.bg_fill = ui.visuals().widgets.hovered.bg_fill;
+    }
     let fill = ui.ctx().animate_color_with_time(
         response.id.with("row-fill"),
         visuals.bg_fill,
