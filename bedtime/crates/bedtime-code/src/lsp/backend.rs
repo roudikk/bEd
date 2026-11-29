@@ -1032,10 +1032,21 @@ impl Runtime {
                     .collect(),
                 _ => continue,
             };
+            // One insertion (rust-analyzer's type written out): what a
+            // double-click on it puts in the code.
+            let insert = match value["textEdits"].as_array().map(Vec::as_slice) {
+                Some([edit]) => serde_json::from_value::<ProtocolRange>(edit["range"].clone())
+                    .ok()
+                    .filter(|range| range.start == range.end)
+                    .and_then(|range| self.capabilities.encoding.offset(text, range.start).ok())
+                    .zip(edit["newText"].as_str().map(str::to_owned)),
+                _ => None,
+            };
             hints.push(crate::editor::InlayHint {
                 byte,
                 label,
                 parameter: value["kind"].as_u64() == Some(2),
+                insert,
             });
         }
         let hints = crate::editor::InlayHints::new(text, doc.update.revision, hints);

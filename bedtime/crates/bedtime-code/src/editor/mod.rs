@@ -250,6 +250,9 @@ pub struct EditorView {
     /// The Accept chips painted last frame: where, the conflict's range,
     /// and what it becomes.
     conflict_chips: Vec<(egui::Rect, std::ops::Range<usize>, String)>,
+    /// The inlay hints' chips painted last frame: where, their line and
+    /// which chip in it (a double-click inserts what it says).
+    inlay_chips: Vec<(egui::Rect, usize, usize)>,
     /// Rendered doc comments' heights, at (revision, width, font size).
     doc_heights: Option<((u64, u32, u32), Vec<docs::DocHeight>)>,
     /// The box Column Select last made: its corners (line, column), at
@@ -1299,6 +1302,43 @@ impl EditorView {
                             self.conflict_chips.clear();
                         }
                         let pressed = pressed && chip.is_none();
+                        // An inlay hint double-clicked: its text put in the
+                        // code (a type written out), as IntelliJ's.
+                        let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+                        let hint = (response.hovered() && double)
+                            .then(|| ui.input(|i| i.pointer.interact_pos()))
+                            .flatten()
+                            .and_then(|p| self.inlay_chips.iter().find(|(rect, ..)| rect.contains(p)).copied())
+                            .and_then(|(_, line, index)| {
+                                let hints = self.inlay_hints.clone()?;
+                                if line >= snapshot.text.line_count() {
+                                    return None;
+                                }
+                                let range = snapshot.text.line_range(line);
+                                let content = snapshot.text.range_text(range.clone());
+                                let (at, inserted) = hints.insert(&content, index)?.clone();
+                                let first = range.start + (content.len() - content.trim_start().len());
+                                let byte = (first + at).min(range.end);
+                                snapshot.text.is_char_boundary(byte).then_some((byte, inserted))
+                            });
+                        if let Some((byte, inserted)) = hint
+                            && let Ok(caret) = TextSelection::caret(&snapshot.text, byte)
+                        {
+                            session.end_undo_group();
+                            let _ = self.apply_edit(
+                                id,
+                                session,
+                                &mut snapshot,
+                                TextEdit {
+                                    range: byte..byte,
+                                    replacement: inserted,
+                                },
+                                caret,
+                                now,
+                            );
+                            session.end_undo_group();
+                            self.inlay_chips.clear();
+                        }
                         // In a rendered doc comment: select its text, the
                         // caret staying where it is.
                         let doc_press = (response.hovered() && pressed && !box_press)
@@ -2653,6 +2693,7 @@ impl EditorView {
                             let ink = ui.visuals().weak_text_color();
                             let lens_ink = self.syntax_palette.format("function", ink).0.gamma_multiply(0.8);
                             let fill = ui.visuals().text_color().gamma_multiply(0.07);
+                            self.inlay_chips.clear();
                             for row in first..=last.min(geometry.rows() - 1) {
                                 let segment = geometry.segment(row);
                                 let range = display.line_range(segment.line);
@@ -2683,7 +2724,7 @@ impl EditorView {
                                 let column = geometry.column_for(range.end, true);
                                 let mut x = origin.x + 8.0 + (column as f32 + 2.0) * metrics.cell;
                                 let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
-                                for (chip, lens) in chips {
+                                for (index, (chip, lens)) in chips.into_iter().enumerate() {
                                     let color = if lens { lens_ink } else { ink };
                                     let galley = painter.layout_no_wrap(chip.clone(), font.clone(), color);
                                     let size = galley.size();
@@ -2691,6 +2732,7 @@ impl EditorView {
                                     if !lens {
                                         let back = egui::Rect::from_min_size(at, size).expand2(egui::vec2(5.0, 1.0));
                                         painter.rect_filled(back, 4.0, fill);
+                                        self.inlay_chips.push((back, segment.line, index));
                                     }
                                     painter.galley(at, galley, color);
                                     x += size.x + 16.0;

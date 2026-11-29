@@ -15,6 +15,9 @@ pub struct InlayHint {
     pub label: String,
     /// A parameter's name (else an inferred type).
     pub parameter: bool,
+    /// What double-clicking it inserts, and where (the server's text edit:
+    /// a type written out).
+    pub insert: Option<(usize, String)>,
 }
 
 /// A document's hints, as chips by line.
@@ -22,6 +25,9 @@ pub struct InlayHint {
 pub struct InlayHints {
     pub revision: u64,
     by_line: HashMap<String, Vec<String>>,
+    /// Each chip's insertion, by line as `by_line`: its place counted from
+    /// the line's first non-blank character.
+    inserts: HashMap<String, Vec<Option<(usize, String)>>>,
 }
 
 impl InlayHints {
@@ -29,14 +35,20 @@ impl InlayHints {
     /// type as `name: Type` (the name before it), the parameters together
     /// as `(a, b)`.
     pub fn new(text: &TextBuffer, revision: u64, hints: Vec<InlayHint>) -> Self {
-        let mut lines: Vec<(usize, Vec<String>, Vec<String>)> = Vec::new();
+        let mut lines: Vec<(usize, Vec<String>, Vec<String>, Vec<Option<(usize, String)>>)> = Vec::new();
         for hint in hints {
             let byte = hint.byte.min(text.len());
             let line = text.line_of(byte);
+            // A closing brace's hint (rust-analyzer's `fn name` after a
+            // `}`): the folds and sticky headers say that already.
+            let content = text.range_text(text.line_range(line));
+            if content.trim().chars().all(|c| matches!(c, '}' | ')' | ']' | ';' | ',')) {
+                continue;
+            }
             let index = match lines.iter().position(|(l, ..)| *l == line) {
                 Some(index) => index,
                 None => {
-                    lines.push((line, Vec::new(), Vec::new()));
+                    lines.push((line, Vec::new(), Vec::new(), Vec::new()));
                     lines.len() - 1
                 }
             };
@@ -69,19 +81,40 @@ impl InlayHints {
             };
             if !chip.is_empty() {
                 lines[index].1.push(chip);
+                // Counted from the line's first non-blank character, as the
+                // line's key is its trimmed text.
+                let insert = hint.insert.and_then(|(at, inserted)| {
+                    let range = text.line_range(line);
+                    let content = text.range_text(range.clone());
+                    let first = range.start + (content.len() - content.trim_start().len());
+                    (at >= first && at <= range.end).then(|| (at - first, inserted))
+                });
+                lines[index].3.push(insert);
             }
         }
         let mut by_line = HashMap::new();
-        for (line, mut chips, parameters) in lines {
-            if !parameters.is_empty() {
-                chips.push(format!("({})", parameters.join(", ")));
-            }
+        let mut inserts = HashMap::new();
+        // Chips are found by their line's text: a text on two lines would
+        // put one line's chips on both.
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for line in 0..text.line_count() {
             let key = text.range_text(text.line_range(line)).trim().to_owned();
             if !key.is_empty() {
-                by_line.insert(key, chips);
+                *seen.entry(key).or_default() += 1;
             }
         }
-        Self { revision, by_line }
+        for (line, mut chips, parameters, mut edits) in lines {
+            if !parameters.is_empty() {
+                chips.push(format!("({})", parameters.join(", ")));
+                edits.push(None);
+            }
+            let key = text.range_text(text.line_range(line)).trim().to_owned();
+            if !key.is_empty() && seen.get(&key) == Some(&1) {
+                by_line.insert(key.clone(), chips);
+                inserts.insert(key, edits);
+            }
+        }
+        Self { revision, by_line, inserts }
     }
 
     /// Ready-made chips at bytes of `text` (code lenses' titles).
@@ -99,7 +132,13 @@ impl InlayHints {
                 }
             }
         }
-        Self { revision, by_line }
+        Self { revision, by_line, inserts: HashMap::new() }
+    }
+
+    /// What the `chip`th chip of the line whose text is `line` inserts, and
+    /// where, from the line's first non-blank character.
+    pub fn insert(&self, line: &str, chip: usize) -> Option<&(usize, String)> {
+        self.inserts.get(line.trim())?.get(chip)?.as_ref()
     }
 
     /// The chips of the line whose text (trimmed) is `line`.
@@ -120,14 +159,28 @@ mod tests {
             &text,
             1,
             vec![
-                InlayHint { byte: 9, label: ": i32".into(), parameter: false },
-                InlayHint { byte: 16, label: "left:".into(), parameter: true },
-                InlayHint { byte: 19, label: "right:".into(), parameter: true },
-                InlayHint { byte: 27, label: "count:".into(), parameter: true },
+                InlayHint { byte: 9, label: ": i32".into(), parameter: false, insert: Some((9, ": i32".into())) },
+                InlayHint { byte: 16, label: "left:".into(), parameter: true, insert: None },
+                InlayHint { byte: 19, label: "right:".into(), parameter: true, insert: None },
+                InlayHint { byte: 27, label: "count:".into(), parameter: true, insert: None },
             ],
         );
         assert_eq!(hints.chips("let total = sum(a, b);").unwrap(), ["total: i32", "(left, right)"]);
         assert_eq!(hints.chips("    foo(1);").unwrap(), ["(count)"]);
         assert!(hints.chips("bar();").is_none());
+        assert_eq!(hints.insert("let total = sum(a, b);", 0), Some(&(9, ": i32".to_owned())));
+        assert_eq!(hints.insert("let total = sum(a, b);", 1), None);
+        // A closing brace's hint, and a line whose text is on two lines.
+        let text = TextBuffer::from("fn a() {\n    let x = 1;\n}\nfn b() {\n    let x = 1;\n}\n");
+        let hints = InlayHints::new(
+            &text,
+            1,
+            vec![
+                InlayHint { byte: 19, label: "fn a".into(), parameter: false, insert: None },
+                InlayHint { byte: 18, label: ": i32".into(), parameter: false, insert: None },
+            ],
+        );
+        assert!(hints.chips("}").is_none());
+        assert!(hints.chips("let x = 1;").is_none());
     }
 }

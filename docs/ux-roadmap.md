@@ -80,6 +80,10 @@ These came from you during the work; they're done when ticked.
   primary constructor parentheses.
 - [x] **Diff header's buttons cover the file name** (narrow diff panels): the
   name is cut short in the room the buttons leave, or above them when narrow.
+- [x] **Rust's closing-brace hints on every `}`** (`fn …`, `mod tests`): they're
+  left out, and a line whose text is on several lines gets no chips (chips
+  are found by their line's text).
+- [x] **Double-click an inlay hint to insert it** (a type written out).
 - [x] **Opening a file, its imports twitch**: shown open, then folded.
 - [x] **Opening a file, its text jumps sideways**: drawn a few points left,
   then where it belongs.
