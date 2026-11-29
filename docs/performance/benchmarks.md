@@ -277,6 +277,33 @@ in ms, unless noted.
 
 Startup (window ready, tree listed) stayed at 0.55–0.6 s.
 
+## Frames a second
+
+bEd paces its frames to the display (240 Hz here, a 4.17 ms budget) and,
+left alone, draws only when something changes. So FPS matters while
+something keeps it drawing: typing, scrolling, an animation. To see what it
+*could* draw, `BEDTIME_UNCAPPED=1` turns off pacing and vsync, and
+`perf.py` counts frames (fed706e). The frame interval is the main
+schedule plus extracting, rendering and presenting. Rendering adds 2–3.5 ms
+a frame that the update times above don't include.
+
+"Before" is estimated: the update time measured before this work, plus
+today's render overhead for the same scenario. Before, there were more
+shapes to tessellate and draw, so this flatters "before" slightly.
+
+| Scenario (uncapped, debug build) | Before (est.) | After (measured) |
+|---|---|---|
+| idle frame | ~113 fps (8.9 ms) | 146 fps (6.8 ms) |
+| typing | ~86 fps (11.6 ms) | 131 fps (7.7 ms) |
+| typing line by line | ~115 fps (8.7 ms) | 175 fps (5.7 ms) |
+| scrolling | ~162 fps (6.2 ms) | 202 fps (5.0 ms) |
+| file tree | ~174 fps (5.7 ms) | 253 fps (4.0 ms) |
+
+That is roughly +30% to +50% frames a second. On a 240 Hz display, typing
+went from about 86 fps to 131 fps. This is a debug build (`opt-level = 1`).
+A release build is several times faster on the CPU side and would hold the
+display's rate in all of these.
+
 ## Not yet done
 
 See `architecture.md` §6: measured costs left, with what would remove them.
