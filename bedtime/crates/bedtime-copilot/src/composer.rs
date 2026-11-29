@@ -454,6 +454,8 @@ pub fn draw(
                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
                     crate::mentions::layout(ui, text.as_str(), &mentions, font.clone(), ink, wrap)
                 };
+                // The chips, under the text.
+                let behind = ui.painter().add(egui::Shape::Noop);
                 let shown = egui::TextEdit::multiline(&mut chat.input)
                     .id(id)
                     .frame(egui::Frame::NONE)
@@ -470,6 +472,7 @@ pub fn draw(
                     &chat.input,
                     &mentions,
                     shown.text_clip_rect,
+                    behind,
                 );
                 if busy {
                     let stop = context

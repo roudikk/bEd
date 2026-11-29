@@ -77,8 +77,14 @@ pub fn find(text: &str, labels: &[&str]) -> Vec<(Range<usize>, usize)> {
     found
 }
 
-/// `text` laid out with its mentions as chips: the `@` kept as room for
-/// the icon (`decorate` paints), the name on a chip's fill.
+/// Room inside a chip around its icon and name.
+const PAD: f32 = 4.0;
+/// Between a chip's icon and its name.
+const GAP: f32 = 4.0;
+
+/// `text` laid out with its mentions as chips: the `@` (not drawn) kept as
+/// room for the icon, with room for the chip's padding around it and its
+/// name (`decorate` paints the chips and icons).
 pub fn layout(
     ui: &egui::Ui,
     text: &str,
@@ -88,44 +94,112 @@ pub fn layout(
     wrap: f32,
 ) -> Arc<egui::Galley> {
     let labels: Vec<&str> = mentions.iter().map(|m| m.label.as_str()).collect();
-    let chip = ui.visuals().widgets.inactive.weak_bg_fill;
-    let ink = ui.visuals().strong_text_color();
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap;
-    let plain = egui::TextFormat::simple(font.clone(), color);
+    let plain = egui::TextFormat::simple(font, color);
     let mut at = 0;
+    // Room for the padding at a chip's end, before the text after it.
+    let mut after_chip = 0.0;
     for (range, _) in find(text, &labels) {
         if range.start > at {
-            job.append(&text[at..range.start], 0.0, plain.clone());
+            job.append(&text[at..range.start], after_chip, plain.clone());
         }
-        // The `@`: room for the icon, on the chip (and a little before it).
         job.append(
             "@",
-            2.0,
+            PAD,
             egui::TextFormat {
-                background: chip,
                 color: egui::Color32::TRANSPARENT,
-                ..egui::TextFormat::simple(font.clone(), color)
+                ..plain.clone()
             },
         );
-        job.append(
-            &text[range.start + 1..range.end],
-            0.0,
-            egui::TextFormat {
-                background: chip,
-                ..egui::TextFormat::simple(font.clone(), ink)
-            },
-        );
+        job.append(&text[range.start + 1..range.end], GAP, plain.clone());
         at = range.end;
+        after_chip = PAD;
     }
     if at < text.len() || text.is_empty() {
-        job.append(&text[at..], 0.0, plain);
+        job.append(&text[at..], after_chip, plain);
     }
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-/// The mentions' icons on `galley` (drawn at `at`), and on hover an
-/// image's picture or a file's path.
+/// Where a mention shows in a galley `layout` made: its chip on each row it
+/// spans, its icon's square (on the row its `@` is on).
+struct Placed {
+    index: usize,
+    start: usize,
+    chips: Vec<egui::Rect>,
+    icon: Option<egui::Rect>,
+}
+
+/// The mentions of `text` placed in `galley` (laid out by `layout`), in
+/// galley coordinates.
+fn placed(galley: &egui::Galley, text: &str, labels: &[&str]) -> Vec<Placed> {
+    // Each mention's characters: its `@`'s index, then its name's end.
+    let found = find(text, labels);
+    let spans: Vec<(usize, usize)> = found
+        .iter()
+        .map(|(range, _)| {
+            let start = text[..range.start].chars().count();
+            (start, start + text[range.clone()].chars().count())
+        })
+        .collect();
+    let size = galley
+        .job
+        .sections
+        .first()
+        .map_or(14.0, |section| section.format.font_id.size);
+    // The text's middle: half the capitals' height above the baseline.
+    let middle_above_baseline = size * 0.36;
+    let mut out: Vec<Placed> = found
+        .iter()
+        .map(|(range, index)| Placed {
+            index: *index,
+            start: range.start,
+            chips: Vec::new(),
+            icon: None,
+        })
+        .collect();
+    let mut row_start = 0;
+    for row in &galley.rows {
+        let first = row_start;
+        row_start += row.char_count_including_newline().0;
+        for (n, (at_char, end)) in spans.iter().enumerate() {
+            let mut span: Option<(f32, f32, f32)> = None;
+            for (i, glyph) in row.glyphs.iter().enumerate() {
+                let char = first + i;
+                if char < *at_char || char >= *end {
+                    continue;
+                }
+                let left = row.pos.x + glyph.pos.x;
+                let right = left + glyph.advance_width;
+                let baseline = row.pos.y + glyph.pos.y;
+                span = Some(match span {
+                    None => (left, right, baseline),
+                    Some((l, r, b)) => (l.min(left), r.max(right), b),
+                });
+                if char == *at_char {
+                    let side = (size * 0.8).round();
+                    let center = egui::pos2(left + glyph.advance_width / 2.0, baseline - middle_above_baseline);
+                    out[n].icon = Some(egui::Rect::from_center_size(center, egui::vec2(side, side)));
+                }
+            }
+            if let Some((left, right, baseline)) = span {
+                let middle = baseline - middle_above_baseline;
+                let height = (size + 5.0).min(row.rect().height() - 2.0);
+                out[n].chips.push(egui::Rect::from_min_max(
+                    egui::pos2(left - PAD, middle - height / 2.0),
+                    egui::pos2(right + PAD, middle + height / 2.0),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The mentions' chips (painted at `behind`, a shape added before the
+/// text, so they're under it) and icons on `galley` (drawn at `at`), and
+/// on hover an image's picture or a file's path.
+#[allow(clippy::too_many_arguments)]
 pub fn decorate(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
@@ -134,33 +208,22 @@ pub fn decorate(
     text: &str,
     mentions: &[Mention],
     clip: egui::Rect,
+    behind: egui::layers::ShapeIdx,
 ) {
     let labels: Vec<&str> = mentions.iter().map(|m| m.label.as_str()).collect();
     let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| clip.contains(*p));
-    for (range, index) in find(text, &labels) {
-        let mention = &mentions[index];
-        let char_start = text[..range.start].chars().count();
-        let char_end = char_start + text[range.clone()].chars().count();
-        // Just after the `@` is always on the chip's row; just before it is
-        // the end of the row above when the chip starts a row.
-        let after_at = galley.pos_from_cursor(egui::text::CCursor::new(char_start + 1));
-        let before = galley.pos_from_cursor(egui::text::CCursor::new(char_start));
-        let left = if before.min.y == after_at.min.y {
-            before.min.x
-        } else {
-            galley
-                .rows
-                .iter()
-                .find(|row| row.rect().y_range().contains(after_at.center().y))
-                .map_or(0.0, |row| row.rect().min.x)
-        };
-        let first = egui::Rect::from_min_max(egui::pos2(left, after_at.min.y), after_at.max);
-        let last = galley.pos_from_cursor(egui::text::CCursor::new(char_end));
-        let icon_room = egui::Rect::from_min_max(first.min, egui::pos2(after_at.min.x, first.max.y))
-            .translate(at.to_vec2());
-        let side = (icon_room.height() * 0.8).min(icon_room.width() + 4.0).max(8.0);
-        let min = icon_room.center() - egui::vec2(side, side) / 2.0;
-        if clip.intersects(icon_room) {
+    let fill = ui.visuals().widgets.inactive.weak_bg_fill;
+    let radius = egui::CornerRadius::same(4);
+    let mut chips = Vec::new();
+    for place in placed(galley, text, &labels) {
+        let mention = &mentions[place.index];
+        let rects: Vec<egui::Rect> = place.chips.iter().map(|r| r.translate(at.to_vec2())).collect();
+        for rect in &rects {
+            chips.push(egui::Shape::rect_filled(*rect, radius, fill));
+        }
+        if let Some(icon_room) = place.icon.map(|r| r.translate(at.to_vec2()))
+            && clip.intersects(icon_room)
+        {
             let text_ink = ui.visuals().text_color();
             let (icon, ink) = match mention.kind {
                 MentionKind::File => {
@@ -173,17 +236,13 @@ pub fn decorate(
                 MentionKind::Folder => (bedtime_ui::BuiltinIcon::Folder, text_ink),
                 MentionKind::Image => (bedtime_ui::BuiltinIcon::ViewerImage, text_ink),
             };
-            context.frame(ui).icon_tinted(icon, min.into(), side, ink);
+            context
+                .frame(ui)
+                .icon_tinted(icon, icon_room.min.into(), icon_room.width(), ink);
         }
-        // Hovered (on its first row; a chip that wraps is rare): what it is.
-        let chip = if first.min.y == last.min.y {
-            egui::Rect::from_min_max(first.min, last.max)
-        } else {
-            egui::Rect::from_min_max(first.min, egui::pos2(galley.rect.right(), first.max.y))
-        }
-        .translate(at.to_vec2());
-        if pointer.is_some_and(|p| chip.contains(p)) {
-            let id = ui.id().with(("mention", range.start));
+        // Hovered: what it is.
+        if pointer.is_some_and(|p| rects.iter().any(|r| r.contains(p))) {
+            let id = ui.id().with(("mention", place.start));
             egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id, egui::PopupAnchor::Pointer).show(|ui| {
                 match (&mention.texture, mention.kind) {
                     (Some(texture), MentionKind::Image) => {
@@ -201,6 +260,7 @@ pub fn decorate(
             });
         }
     }
+    ui.painter().set(behind, egui::Shape::Vec(chips));
 }
 
 /// `@label ` put in `text` at the caret of the text field `id` (at its end

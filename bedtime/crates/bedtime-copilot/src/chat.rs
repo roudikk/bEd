@@ -799,6 +799,7 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                             inner,
                         );
                         let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+                        let behind = ui.painter().add(egui::Shape::Noop);
                         ui.painter().galley(rect.min, galley.clone(), ink);
                         let clip = ui.clip_rect();
                         crate::mentions::decorate(
@@ -809,6 +810,7 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                             &turn.question,
                             &turn.mentions,
                             clip,
+                            behind,
                         );
                     },
                 );
