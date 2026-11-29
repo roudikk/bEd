@@ -848,7 +848,7 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
                     ui.horizontal_wrapped(|ui| {
                         match step.status.as_str() {
                             "running" | "pending" => {
-                                ui.spinner();
+                                ui.add(egui::Spinner::new().size(ui.text_style_height(&egui::TextStyle::Body) * 0.8));
                             }
                             "completed" | "success" => {
                                 ui.colored_label(egui::Color32::from_rgb(0x4c, 0xaf, 0x50), "✓");
@@ -885,7 +885,7 @@ fn draw_turn(ui: &mut egui::Ui, context: &UiContext<'_>, turn: &Turn, intents: &
             }
             if !turn.done && turn.reply.is_empty() && turn.steps.iter().all(|s| s.status != "running") {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(egui::Spinner::new().size(ui.text_style_height(&egui::TextStyle::Body) * 0.8));
                     ui.weak("Thinking…");
                 });
             }

@@ -627,7 +627,7 @@ pub fn draw_picker(ui: &mut egui::Ui, picker: &mut ContextPicker, at: egui::Rect
                 }
                 let Some(files) = &picker.files else {
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        ui.add(egui::Spinner::new().size(ui.text_style_height(&egui::TextStyle::Body) * 0.8));
                         ui.weak("Finding the project's files…");
                     });
                     return;
