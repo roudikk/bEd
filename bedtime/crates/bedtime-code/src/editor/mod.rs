@@ -1125,6 +1125,8 @@ impl EditorView {
         let mut mark_clicked = None;
         let mut breakpoint_clicked = None;
         let mut change_clicked = None;
+        // A folded line's " …" clicked: its line, to unfold.
+        let mut fold_marker_clicked: Option<usize> = None;
         let mut change_anchor = None;
         // Unnecessary (unused) code, at this revision, drawn faded; and
         // deprecated code, struck through.
@@ -2366,18 +2368,29 @@ impl EditorView {
                                 );
                                 // IntelliJ's folded text sits on a box: behind
                                 // the marker's glyphs (not its leading space).
+                                let glyphs = layout::FOLD_MARKER.trim_start().chars().count() as f32;
+                                let right = at.x
+                                    + layout::FOLD_MARKER.chars().count() as f32 * metrics.cell;
+                                let marker = egui::Rect::from_min_max(
+                                    egui::pos2(right - glyphs * metrics.cell - 2.0, y + 1.0),
+                                    egui::pos2(right + 2.0, y + metrics.height - 1.0),
+                                );
                                 if let Some(fill) = self.syntax_palette.folded_background {
-                                    let glyphs = layout::FOLD_MARKER.trim_start().chars().count() as f32;
-                                    let right = at.x
-                                        + layout::FOLD_MARKER.chars().count() as f32 * metrics.cell;
-                                    painter.rect_filled(
-                                        egui::Rect::from_min_max(
-                                            egui::pos2(right - glyphs * metrics.cell - 2.0, y + 1.0),
-                                            egui::pos2(right + 2.0, y + metrics.height - 1.0),
-                                        ),
-                                        3.0,
-                                        fill,
-                                    );
+                                    painter.rect_filled(marker, 3.0, fill);
+                                }
+                                // Clicked, it unfolds (IntelliJ's); a hand
+                                // over it says so.
+                                let (hovered, clicked) = ui.input(|i| {
+                                    let over = |p: Option<egui::Pos2>| {
+                                        p.is_some_and(|p| marker.contains(p) && painter.clip_rect().contains(p))
+                                    };
+                                    (over(i.pointer.hover_pos()), i.pointer.primary_clicked() && over(i.pointer.interact_pos()))
+                                });
+                                if hovered {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                if clicked {
+                                    fold_marker_clicked = Some(segment.line);
                                 }
                                 painter.text(
                                     at,
@@ -3094,6 +3107,12 @@ impl EditorView {
             })
             .inner;
         let _after_scope = bedtime_ui::perf::scope("editor: gutter, minimap, popups");
+        if let Some(line) = fold_marker_clicked {
+            if let Err(error) = self.toggle_fold(&snapshot, line) {
+                failure = Some(error);
+            }
+            ui.ctx().request_repaint();
+        }
         if self.request_focus {
             // Request only after the canvas has registered its current rect.
             // Removing the find bar changes the scroll layout in this pass.
