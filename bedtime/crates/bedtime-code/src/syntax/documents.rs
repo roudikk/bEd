@@ -22,9 +22,6 @@ pub struct DocumentSyntax {
     /// The revision and title last handed to the session: until either
     /// changes there is nothing to ask, only answers to take.
     seen: Option<(u64, String)>,
-    /// Its first analysis was waited for (`analyse_first`), done or not: it
-    /// isn't again.
-    waited: bool,
 }
 
 impl DocumentSyntax {
@@ -53,41 +50,16 @@ pub(crate) fn update_syntax(world: &mut World) {
         world.entity_mut(document).remove::<DocumentSyntax>();
     }
     for document in shown {
-        analyse(world, document);
-    }
-}
-
-/// The first analysis of `document`, shown in an editor, if it has none yet:
-/// asked for now and waited for up to `wait`, so its first frame is drawn
-/// coloured. (Asked for in `Update`, after the UI drew, a file opened showed
-/// its code uncoloured for a few frames.) Later revisions aren't waited for.
-pub fn analyse_first(world: &mut World, document: Entity, wait: std::time::Duration) {
-    if world.get::<DocumentSyntax>(document).is_some_and(|syntax| syntax.waited) {
-        return;
-    }
-    analyse(world, document);
-    if let Some(mut syntax) = world.get_mut::<DocumentSyntax>(document) {
-        syntax.waited = true;
-        if syntax.session.observation().is_none() && syntax.session.status() == &AnalysisStatus::Pending {
-            syntax.session.wait(wait);
-        }
-    }
-}
-
-/// Start `document`'s analysis, or ask it about a new revision, or take
-/// its answer.
-fn analyse(world: &mut World, document: Entity) {
-    {
         let id = bedtime_workbench::DocumentId(document);
         let workbench = world.bedtime();
         let (Ok(handle), Ok(info)) = (
             workbench.cast_document::<TextBuffer>(id),
             workbench.inspect_document(id),
         ) else {
-            return;
+            continue;
         };
         if info.status != DocumentStatus::Ready {
-            return;
+            continue;
         }
         if let Some(mut syntax) = world.get_mut::<DocumentSyntax>(document)
             && syntax
@@ -96,10 +68,10 @@ fn analyse(world: &mut World, document: Entity) {
                 .is_some_and(|(revision, title)| *revision == info.revision && *title == info.title)
         {
             syntax.session.poll();
-            return;
+            continue;
         }
         let Some(language) = document_language(world, id, &info.title) else {
-            return;
+            continue;
         };
         if world.get::<DocumentSyntax>(document).is_none() {
             let (session, worker) = AnalysisSession::with_worker();
@@ -109,11 +81,11 @@ fn analyse(world: &mut World, document: Entity) {
                 move |cancel| worker.run(|| cancel.is_cancelled()),
             );
             if task.is_err() {
-                return;
+                continue;
             }
             world
                 .entity_mut(document)
-                .insert(DocumentSyntax { session, seen: None, waited: false });
+                .insert(DocumentSyntax { session, seen: None });
         }
         let workbench = world.bedtime();
         let text = workbench.read_document(handle).unwrap().clone();

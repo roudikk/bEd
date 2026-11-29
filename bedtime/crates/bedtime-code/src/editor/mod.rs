@@ -1917,10 +1917,6 @@ impl EditorView {
                         ));
                         let clip = ui.clip_rect();
                         let painter = ui.painter().with_clip_rect(clip);
-                        // A frame of code drawn before its colours came (tools/perf.py counts them).
-                        if self.language.is_some() && self.syntax_highlights.is_none() {
-                            drop(bedtime_ui::perf::scope("editor: drawn uncoloured"));
-                        }
                         let mut paint_part = bedtime_ui::perf::scope("paint: margin, carets, guides");
                         // The right margin's guide (not while wrapping, where
                         // lines end at the editor's width).

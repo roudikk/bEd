@@ -26,8 +26,6 @@ struct Mailbox {
 struct Shared {
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
-    /// Signalled when a result is put in the mailbox (`wait`).
-    done: Condvar,
     token: AtomicU64,
 }
 
@@ -62,7 +60,6 @@ impl AnalysisSession {
         let shared = Arc::new(Shared {
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
-            done: Condvar::new(),
             token: AtomicU64::new(0),
         });
         (
@@ -137,30 +134,6 @@ impl AnalysisSession {
         };
         self.shared.wake.notify_one();
     }
-    /// Wait up to `timeout` for the request's result, then take it as
-    /// `poll` does. For a document's first analysis, so its first frame is
-    /// drawn coloured; returns whether a result came.
-    pub fn wait(&mut self, timeout: Duration) -> bool {
-        let Some(requested) = self.requested else {
-            return false;
-        };
-        let deadline = std::time::Instant::now() + timeout;
-        {
-            let mut mailbox = self.shared.mailbox.lock().unwrap();
-            loop {
-                if mailbox.completed.as_ref().is_some_and(|(key, _)| *key == requested) {
-                    break;
-                }
-                let now = std::time::Instant::now();
-                if now >= deadline || mailbox.stopped {
-                    return false;
-                }
-                mailbox = self.shared.done.wait_timeout(mailbox, deadline - now).unwrap().0;
-            }
-        }
-        self.poll();
-        true
-    }
     pub fn poll(&mut self) {
         if let Some((key, result)) = self.shared.mailbox.lock().unwrap().completed.take()
             && Some(key) == self.requested
@@ -224,7 +197,6 @@ impl AnalysisWorker {
                 let mut mailbox = self.shared.mailbox.lock().unwrap();
                 if !mailbox.stopped {
                     mailbox.completed = Some((request.key, result.map(Arc::new)));
-                    self.shared.done.notify_all();
                 }
             }
         }
