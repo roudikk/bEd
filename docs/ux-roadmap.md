@@ -354,24 +354,29 @@ These came from you during the work; they're done when ticked.
     the sections' menu (its title overlapped the menu), and a row too narrow
     for its name beside its control puts the control under it (its start
     was cut off), the control's parts wrapping if need be.
-85d. [ ] **Paths shown without `\\?\`**: Windows' verbatim prefix shows on
+85d. [x] **Paths shown without `\\?\`**: Windows' verbatim prefix shows on
     paths in menus (recent workspaces) and elsewhere.
-85e. [ ] **Enter after a getter's line** (`get() = …`) indents to the
+85e. [x] **Enter after a getter's line** (`get() = …`) indents to the
     property's level, not the getter's.
-85f. [ ] **Completing `init`** puts the caret on the block's first line.
-85g. [ ] **Escape dismisses AI inline suggestions.**
-85h. [ ] **Qualified names highlighted to their end**
+85f. [x] **Completing `init`** puts the caret on the block's first line.
+85g. [x] **Escape dismisses AI inline suggestions.**
+85h. [x] **Qualified names highlighted to their end**
     (`NavigationKey.Presentation.Screen`, not called).
-85i. [ ] **Cmd/Ctrl-click a reference in a rendered doc comment** goes to
+85i. [x] **Cmd/Ctrl-click a reference in a rendered doc comment** goes to
     it, as in its source.
-85j. [ ] **Compact folders don't flicker as they open** (`src/main` grey,
+85j. [x] **Compact folders don't flicker as they open** (`src/main` grey,
     then `src/main/kotlin` blue).
-85k. [ ] **A scrollbar's track shows under the pointer**, so it's clear
+85k. [x] **A scrollbar's track shows under the pointer**, so it's clear
     it's there.
-85l. [ ] **Spinners at the display's rate** while Copilot thinks (frames
-    drop until the pointer moves).
+85l. [x] **Spinners at 30 frames a second, on time**: they asked every 80 ms
+    and the wake timer's wait ended on Windows' 15.6 ms tick (93 ms, ~11 fps
+    shown); now 33 ms, woken precisely (~35 ms).
 85m. [ ] **No dimming flicker** across the panels while typing in Copilot
-    chat.
+    chat. Not in bEd's rendered frames (with the dots backdrop at 0.95
+    opacity, every frame of a keystroke the same), so it's after them:
+    presenting, or Windows (each keystroke also moves the IME's caret area,
+    `set_ime_cursor_area`). Likely the window flicker seen with screen
+    effects on.
 
 ## Performance
 
