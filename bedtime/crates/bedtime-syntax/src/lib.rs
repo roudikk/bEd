@@ -9,6 +9,7 @@ mod outline;
 mod session;
 pub use languages::{CommentTokens, LANGUAGES, comment_tokens, language_name};
 pub use session::{AnalysisSession, AnalysisWorker};
+pub use analysis::{file_outline, has_outline};
 use std::{ops::Range, sync::Arc};
 pub use tree_sitter;
 

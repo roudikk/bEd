@@ -719,6 +719,7 @@ dependencies = [
  "bedtime-document",
  "bedtime-filesystem",
  "bedtime-host",
+ "bedtime-syntax",
  "bedtime-ui",
  "bedtime-workbench",
  "bevy",

@@ -194,6 +194,12 @@ pub(crate) enum Intent {
         preview: bool,
         viewer: Option<ViewerId>,
     },
+    /// A member's place in its file (`ShowMembers`).
+    OpenAt {
+        path: PathBuf,
+        line: u32,
+        column: u32,
+    },
     Refresh,
     ToggleHidden,
     ToggleIgnored,
@@ -581,7 +587,7 @@ fn draw_tree(
             item_rects.push((index, item));
             // Drag onto a folder in the tree to move it there; onto the layout
             // to open a file there (an area, beside a tab, a new split).
-            if response.drag_started() && row.depth > 0 {
+            if response.drag_started() && row.depth > 0 && row.member.is_none() {
                 let opens = row.kind != EntryKind::Directory
                     && !world.bedtime().viewers_for(&row.path).is_empty();
                 let factory = if opens {
@@ -620,11 +626,7 @@ fn draw_tree(
             // triple click.
             if response.double_clicked() || response.triple_clicked() {
                 if row.kind != EntryKind::Directory {
-                    intents.push(Intent::Open {
-                        path: row.path.clone(),
-                        preview: false,
-                        viewer: None,
-                    });
+                    intents.push(open_intent(row, false));
                 }
             } else if response.clicked()
                 && row.nests
@@ -641,14 +643,10 @@ fn draw_tree(
                 intents.push(if row.kind == EntryKind::Directory {
                     Intent::Toggle(row.path.clone())
                 } else {
-                    Intent::Open {
-                        path: row.path.clone(),
-                        preview: true,
-                        viewer: None,
-                    }
+                    open_intent(row, true)
                 });
             }
-            if response.secondary_clicked() {
+            if response.secondary_clicked() && row.member.is_none() {
                 view.selected = Some(row.path.clone());
                 let viewers = if row.kind == EntryKind::Directory {
                     Vec::new()
@@ -658,7 +656,7 @@ fn draw_tree(
                 view.menu = Some((row.path.clone(), viewers));
                 view.menu_actions = bedtime_workbench::PathActions::offered(world, &row.path);
             }
-            response.context_menu(|ui| {
+            if row.member.is_none() { response.context_menu(|ui| {
                 let viewers = view
                     .menu
                     .as_ref()
@@ -668,7 +666,7 @@ fn draw_tree(
                 let actions = view.menu_actions.clone();
                 menu(ui, row, root, &viewers, &actions, &mut view.naming, intents);
                 filter_menu(ui, filter, mode, intents);
-            });
+            }); }
         }
     });
     if view.motions.settle(now, context.motion) {
@@ -727,10 +725,41 @@ fn below(ui: &mut egui::Ui, floor: Option<f32>, draw: impl FnOnce(&mut egui::Ui)
     draw(&mut child);
 }
 
+/// A member's icon, by its outline kind, as Structure shows it.
+fn member_icon(kind: &str) -> BuiltinIcon {
+    match kind {
+        "function" | "method" => BuiltinIcon::SymbolFunction,
+        "type" | "class" | "table" => BuiltinIcon::Box,
+        "interface" | "trait" | "impl" => BuiltinIcon::SymbolInterface,
+        "field" | "variable" | "key" | "constant" => BuiltinIcon::SymbolVariable,
+        "variant" => BuiltinIcon::SymbolVariant,
+        "module" | "namespace" => BuiltinIcon::SymbolModule,
+        "macro" => BuiltinIcon::SymbolMacro,
+        _ => BuiltinIcon::SymbolRule,
+    }
+}
+
+/// What opening `row` does: a file opens; a member goes to its place.
+fn open_intent(row: &Row, preview: bool) -> Intent {
+    match &row.member {
+        Some(member) => Intent::OpenAt {
+            path: member.file.clone(),
+            line: member.line,
+            column: member.column,
+        },
+        None => Intent::Open {
+            path: row.path.clone(),
+            preview,
+            viewer: None,
+        },
+    }
+}
+
 /// How `row` looks in the tree.
 fn tree_row<'a>(context: &UiContext<'_>, row: &'a Row, view: &ExplorerView) -> tree::Row<'a> {
     let palette = &context.theme.palette;
     let icon = match row.kind {
+        _ if row.member.is_some() => member_icon(&row.member.as_ref().unwrap().kind),
         EntryKind::Directory if row.role == FolderRole::Module => module_icon(&row.path),
         EntryKind::Directory if row.role == FolderRole::Package => BuiltinIcon::Package,
         EntryKind::Directory if row.expanded => BuiltinIcon::FolderOpen,
@@ -1713,11 +1742,7 @@ fn keyboard(ui: &mut egui::Ui, view: &mut ExplorerView, height: f32, intents: &m
             intents.push(if row.kind == EntryKind::Directory {
                 Intent::Toggle(row.path.clone())
             } else {
-                Intent::Open {
-                    path: row.path.clone(),
-                    preview: false,
-                    viewer: None,
-                }
+                open_intent(row, false)
             });
             view.typed.clear();
             return;
@@ -1765,11 +1790,7 @@ fn keyboard(ui: &mut egui::Ui, view: &mut ExplorerView, height: f32, intents: &m
             intents.push(if directory {
                 Intent::Toggle(row.path.clone())
             } else {
-                Intent::Open {
-                    path: row.path.clone(),
-                    preview: false,
-                    viewer: None,
-                }
+                open_intent(row, false)
             });
         }
         type_to_select(ui, view, &rows, at)
@@ -1881,6 +1902,19 @@ pub(crate) fn apply(world: &mut World, panel: Entity, root: &Path, intent: Inten
                 }
             }
         }
+        Intent::OpenAt { path, line, column } => {
+            let options = PathOptions {
+                line: Some((line, column)),
+                place: Some(bedtime_workbench::Placement::From(panel)),
+                ..default()
+            };
+            if let Err(error) = world.bedtime_mut().open_path(&path, options) {
+                let name = path.file_name().unwrap_or(path.as_os_str()).display();
+                world.bedtime_mut().notify(Notification::error(format!(
+                    "Couldn't open {name}: {error}"
+                )));
+            }
+        }
         Intent::Refresh => world.resource_mut::<Folders>().refresh(),
         Intent::ToggleHidden | Intent::ToggleIgnored => {
             let defaults = world
@@ -1988,6 +2022,7 @@ mod tests {
             error: None,
             role: FolderRole::Plain,
             nests: false,
+            member: None,
         }
     }
 

@@ -188,8 +188,9 @@ These came from you during the work; they're done when ticked.
     Markdown, with the package filled in.
 45. [x] **Copy Path/Reference** submenu: absolute, relative, file name,
     `path:line`.
-46. [ ] **Compact middle packages** exists: add **Flatten packages** and
-    **Show members** (classes' structure in the tree) options.
+46. [x] **Compact middle packages** exists: add **Flatten packages** and
+    **Show members** (classes' structure in the tree) options. Both settings,
+    off by default; a member row goes to its place.
 47. [x] **Open README by default** when a folder opens (S, off) (Zed 1.27).
 48. [x] **Scratch files**: New Scratch File (Ctrl+Alt+Shift+Insert) by language, kept
     in bEd's data folder; Scratches… reopens them.

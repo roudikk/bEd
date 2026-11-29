@@ -51,6 +51,40 @@ impl Queries {
         })
     }
 }
+thread_local! {
+    /// Queries compiled for `file_outline`, by language.
+    static OUTLINE_QUERIES: std::cell::RefCell<HashMap<&'static str, Arc<Queries>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// Whether `path`'s language has an outline (classes, functions…).
+pub fn has_outline(path: &str) -> bool {
+    languages::language_name(path).is_some_and(|language| outline::query_source(language).is_some())
+}
+
+/// The outline of `text`, a file at `path` (its language by its name):
+/// what Structure lists, without an editor open on it. `None` for a
+/// language without one, or text too large to parse here (over 1 MB).
+pub fn file_outline(path: &str, text: &str) -> Option<Vec<OutlineNode>> {
+    let language = languages::language_name(path)?;
+    outline::query_source(language)?;
+    if text.len() > 1 << 20 {
+        return None;
+    }
+    let queries = OUTLINE_QUERIES.with(|cache| {
+        if let Some(queries) = cache.borrow().get(language) {
+            return Some(queries.clone());
+        }
+        let queries = Arc::new(Queries::new(language).ok()?);
+        cache.borrow_mut().insert(language, queries.clone());
+        Some(queries)
+    })?;
+    let mut parser = Parser::new();
+    parser.set_language(&queries.language).ok()?;
+    let tree = parser.parse(text, None)?;
+    outline::extract(&tree, queries.outline.as_ref(), language, text, || false).ok()
+}
+
 struct Previous {
     key: ObservationKey,
     tree: Tree,

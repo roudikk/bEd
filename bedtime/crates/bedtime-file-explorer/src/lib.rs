@@ -69,7 +69,9 @@ impl Plugin for FileExplorerPlugin {
             app.register_setting::<ShowHiddenFiles>()
                 .register_setting::<ShowIgnoredFiles>()
                 .register_setting::<AlwaysSelectOpened>()
-                .register_setting::<NestFiles>();
+                .register_setting::<NestFiles>()
+                .register_setting::<FlattenPackages>()
+                .register_setting::<ShowMembers>();
         }
         bedtime_workbench::PanelsAppExt::add_panel::<FileExplorer>(app);
         workbench::install_actions(app);
@@ -105,6 +107,24 @@ bedtime_workbench::settings! {
             description: "Companion files under the file they go with: Cargo.lock under Cargo.toml, .d.ts and .map files under their source, Gradle's files under build.gradle.kts",
             apply: |world, on| world.resource_mut::<FileExplorerDefaults>().nest = *on,
         }
+        /// IntelliJ's Flatten Packages: a source folder's packages as one
+        /// list of full names, rather than folders in folders.
+        pub FlattenPackages: bool {
+            default: false,
+            key: "files.flatten_packages",
+            label: "Flatten packages",
+            description: "In a Kotlin or Java source folder, every package as one row with its full name (com.example.app.ui), rather than folders in folders",
+            apply: |world, on| world.resource_mut::<FileExplorerDefaults>().flatten = *on,
+        }
+        /// IntelliJ's Show Members: a file opens in the tree to its classes,
+        /// functions and fields.
+        pub ShowMembers: bool {
+            default: false,
+            key: "files.show_members",
+            label: "Show members",
+            description: "Files open in the tree to what they declare (classes, functions, fields), as Structure lists them; clicking one goes to it",
+            apply: |world, on| world.resource_mut::<FileExplorerDefaults>().members = *on,
+        }
         /// IntelliJ's Always Select Opened File.
         pub AlwaysSelectOpened: bool {
             default: false,
@@ -128,6 +148,10 @@ pub struct FileExplorerDefaults {
     pub always_select_opened: bool,
     /// Companion files nested under their source (`nest_under`).
     pub nest: bool,
+    /// A JVM source folder's packages listed flat (`FlattenPackages`).
+    pub flatten: bool,
+    /// Files open to their members (`ShowMembers`).
+    pub members: bool,
 }
 
 impl Default for FileExplorerDefaults {
@@ -137,6 +161,8 @@ impl Default for FileExplorerDefaults {
             show_ignored: true,
             always_select_opened: false,
             nest: true,
+            flatten: false,
+            members: false,
         }
     }
 }
@@ -224,6 +250,8 @@ impl FileExplorer {
             hidden: self.show_hidden.unwrap_or(defaults.show_hidden),
             ignored: self.show_ignored.unwrap_or(defaults.show_ignored),
             nest: defaults.nest,
+            flatten: defaults.flatten,
+            members: defaults.members,
         }
     }
 
@@ -279,6 +307,10 @@ pub struct TreeFilter {
     pub ignored: bool,
     /// Companion files under their source file (`nest_under`).
     pub nest: bool,
+    /// A JVM source folder's packages as one flat list.
+    pub flatten: bool,
+    /// Files open to their members.
+    pub members: bool,
 }
 
 impl TreeFilter {
@@ -286,7 +318,85 @@ impl TreeFilter {
         hidden: true,
         ignored: true,
         nest: false,
+        flatten: false,
+        members: false,
     };
+}
+
+/// A class, function or field in a file, as a row of the tree (`ShowMembers`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Member {
+    /// The file it's in.
+    pub file: PathBuf,
+    /// The outline's kind: `function`, `class`, `field`…
+    pub kind: String,
+    /// Where its name is, from 0.
+    pub line: u32,
+    pub column: u32,
+}
+
+thread_local! {
+    /// Files' members by their time, so the rows don't parse them again.
+    static MEMBERS: std::cell::RefCell<std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Vec<(String, String, usize, u32, u32)>)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// `file`'s members: label, kind, depth, line and column.
+fn members_of(file: &Path) -> Vec<(String, String, usize, u32, u32)> {
+    let time = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    if let Some(found) = MEMBERS.with(|cache| {
+        cache
+            .borrow()
+            .get(file)
+            .filter(|(at, _)| *at == time)
+            .map(|(_, members)| members.clone())
+    }) {
+        return found;
+    }
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let members: Vec<(String, String, usize, u32, u32)> =
+        bedtime_syntax::file_outline(&file.to_string_lossy(), &text)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|node| {
+                let before = &text[..node.name_range.start.min(text.len())];
+                let line = before.matches('\n').count() as u32;
+                let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) as u32;
+                (node.label, node.kind, node.depth, line, column)
+            })
+            .collect();
+    MEMBERS.with(|cache| cache.borrow_mut().insert(file.to_owned(), (time, members.clone())));
+    members
+}
+
+/// Whether `folder` is a JVM source folder (`src/main/kotlin`), whose
+/// folders are packages.
+fn package_root(folders: &Folders, folder: &Path) -> bool {
+    matches!(
+        folder_role(folders, folder, EntryKind::Directory),
+        FolderRole::Sources | FolderRole::Tests
+    ) && matches!(
+        folder.file_name().and_then(|name| name.to_str()),
+        Some("kotlin" | "java" | "scala" | "groovy")
+    )
+}
+
+/// The folders under `folder`, as far as they're read, shallow first.
+fn descendants(folders: &Folders, folder: &Path, filter: TreeFilter) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut queue = std::collections::VecDeque::from([folder.to_owned()]);
+    while let Some(at) = queue.pop_front() {
+        if found.len() >= MAX_FOLDERS {
+            break;
+        }
+        for entry in visible(folders, &at, filter) {
+            if entry.kind == EntryKind::Directory {
+                found.push(entry.path.clone());
+                queue.push_back(entry.path.clone());
+            }
+        }
+    }
+    found
 }
 
 /// The file `name` nests under, of those beside it (`siblings`): a lock file
@@ -406,9 +516,11 @@ pub struct Row {
     /// What a folder is to its build (a module, a source root, a package);
     /// `Plain` for files.
     pub role: FolderRole,
-    /// A file with companion files nested under it: it opens and closes as
-    /// a folder does (`expanded`).
+    /// A file with companion files nested under it, or members: it opens
+    /// and closes as a folder does (`expanded`).
     pub nests: bool,
+    /// A class, function or field of a file (`ShowMembers`), not a file.
+    pub member: Option<Member>,
 }
 
 /// What a folder is to the build it's in, as IntelliJ tells them apart: by
@@ -923,6 +1035,7 @@ pub fn scratch_rows(rows: &mut Vec<Row>, folder: &Path, open: bool) {
         error: None,
         role: FolderRole::Plain,
         nests: false,
+        member: None,
     };
     rows.push(row(folder.to_owned(), "Scratches".into(), 0, EntryKind::Directory, open));
     if open {
@@ -956,6 +1069,18 @@ fn compacted(mut open: Vec<PathBuf>, folders: &Folders, filter: TreeFilter) -> V
             chains.push_back(only.path.clone());
         }
         wanted.push(folder);
+    }
+    // Flattened, an open source folder's packages are all read, to list
+    // them (and their files, those open).
+    if filter.flatten {
+        let roots: Vec<PathBuf> = wanted
+            .iter()
+            .filter(|folder| package_root(folders, folder))
+            .cloned()
+            .collect();
+        for root in roots {
+            wanted.extend(descendants(folders, &root, filter));
+        }
     }
     wanted
 }
@@ -1041,7 +1166,11 @@ fn push(
         .strip_prefix(root)
         .is_ok_and(|relative| tree.is_expanded(relative));
     let open = kind == EntryKind::Directory && opened;
-    let nest_open = !nested.is_empty() && opened;
+    // A file opens to its members too, when the tree shows them.
+    let has_members = filter.members
+        && kind == EntryKind::File
+        && bedtime_syntax::has_outline(&path.to_string_lossy());
+    let nest_open = (!nested.is_empty() || has_members) && opened;
     let entries = open.then(|| folders.entries(path)).flatten();
     rows.push(Row {
         path: path.to_owned(),
@@ -1059,8 +1188,38 @@ fn push(
             FolderRole::Plain if depth > 0 => folder_role(folders, path, kind),
             role => role,
         },
-        nests: !nested.is_empty(),
+        nests: !nested.is_empty() || has_members,
+        member: None,
     });
+    if has_members && opened {
+        for (index, (label, kind, member_depth, line, column)) in members_of(path).into_iter().enumerate() {
+            rows.push(Row {
+                path: PathBuf::from(format!("{}#{index}", path.display())),
+                name: label,
+                depth: depth + 1 + member_depth,
+                kind: EntryKind::Other,
+                hidden,
+                ignored,
+                expanded: false,
+                loading: false,
+                error: None,
+                role: FolderRole::Plain,
+                nests: false,
+                member: Some(Member {
+                    file: path.to_owned(),
+                    kind,
+                    line,
+                    column,
+                }),
+            });
+        }
+    }
+    // A source folder's packages, flattened: those with files, by their
+    // full names, each opening to its files.
+    if open && filter.flatten && package_root(folders, path) {
+        flat_packages(rows, root, path, depth, (hidden, ignored), tree, folders, filter);
+        return;
+    }
     // A file's companions, under it while it's open.
     if nest_open {
         for entry in nested {
@@ -1124,6 +1283,93 @@ fn push(
     }
 }
 
+/// A source folder's rows flattened (`FlattenPackages`): its own files,
+/// then each package holding files as one row, `com.example.app`.
+#[allow(clippy::too_many_arguments)]
+fn flat_packages(
+    rows: &mut Vec<Row>,
+    root: &Path,
+    source: &Path,
+    depth: usize,
+    (hidden, ignored): (bool, bool),
+    tree: &FileExplorer,
+    folders: &Folders,
+    filter: TreeFilter,
+) {
+    let files = |folder: &Path| -> Vec<Entry> {
+        visible(folders, folder, filter)
+            .filter(|entry| entry.kind != EntryKind::Directory)
+            .cloned()
+            .collect()
+    };
+    let mut packages: Vec<(String, PathBuf)> = descendants(folders, source, filter)
+        .into_iter()
+        .filter(|folder| !files(folder).is_empty() || visible(folders, folder, filter).next().is_none())
+        .filter_map(|folder| {
+            let name = folder
+                .strip_prefix(source)
+                .ok()?
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(".");
+            Some((name, folder))
+        })
+        .collect();
+    packages.sort();
+    for (name, folder) in packages {
+        let opened = folder
+            .strip_prefix(root)
+            .is_ok_and(|relative| tree.is_expanded(relative));
+        rows.push(Row {
+            path: folder.clone(),
+            name,
+            depth: depth + 1,
+            kind: EntryKind::Directory,
+            hidden,
+            ignored,
+            expanded: opened,
+            loading: opened && folders.entries(&folder).is_none(),
+            error: None,
+            role: FolderRole::Package,
+            nests: false,
+            member: None,
+        });
+        if opened {
+            for entry in files(&folder) {
+                push(
+                    rows,
+                    root,
+                    &entry.path,
+                    entry.name.clone(),
+                    depth + 2,
+                    entry.kind,
+                    (hidden || entry.hidden, ignored || entry.ignored),
+                    tree,
+                    folders,
+                    filter,
+                    &[],
+                );
+            }
+        }
+    }
+    for entry in files(source) {
+        push(
+            rows,
+            root,
+            &entry.path,
+            entry.name.clone(),
+            depth + 1,
+            entry.kind,
+            (hidden || entry.hidden, ignored || entry.ignored),
+            tree,
+            folders,
+            filter,
+            &[],
+        );
+    }
+}
+
 /// The folders the column view shows for `selected`: the root, each folder
 /// down to it, and it if it's a folder. A path not (yet) listed as a folder
 /// ends the columns.
@@ -1181,6 +1427,7 @@ pub fn columns(
                     error: None,
                     role: folder_role(folders, &entry.path, entry.kind),
                     nests: false,
+                    member: None,
                 })
             })
             .collect();
