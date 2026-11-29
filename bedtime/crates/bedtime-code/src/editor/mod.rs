@@ -2625,15 +2625,7 @@ impl EditorView {
                             && self.composition.is_none()
                         {
                             // From the text: current at every keystroke.
-                            if matches!(self.language, Some("kotlin" | "java" | "rust" | "swift" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "dart" | "scala" | "go"))
-                                && self
-                                    .doc_blocks
-                                    .as_ref()
-                                    .is_none_or(|(at, _)| *at != snapshot.revision)
-                            {
-                                let found = docs::blocks_in(&snapshot.text.to_string());
-                                self.doc_blocks = Some((snapshot.revision, found));
-                            }
+                            refresh_doc_blocks(&mut self.doc_blocks, self.language, &snapshot);
                             let blocks = self
                                 .doc_blocks
                                 .as_ref()
@@ -4369,6 +4361,11 @@ impl EditorView {
         if !self.settings.render_docs || self.composition.is_some() || self.diff_active() {
             return Vec::new();
         }
+        // The blocks of this revision, before they're measured: text changed
+        // outside (a formatter, detekt's autocorrect) arrives before a frame,
+        // and with last revision's blocks every doc comment was shown at its
+        // source's height for that frame, then rendered again: a flicker.
+        refresh_doc_blocks(&mut self.doc_blocks, self.language, snapshot);
         let Some((revision, blocks)) = self.doc_blocks.as_ref() else {
             return Vec::new();
         };
@@ -4577,4 +4574,18 @@ fn wave(left: f32, right: f32, baseline: f32) -> Vec<egui::Pos2> {
     }
     points.push(egui::pos2(right, if up { baseline - 1.0 } else { baseline + 1.0 }));
     points
+}
+
+/// The doc comments' blocks of `snapshot`'s revision in `blocks`, found
+/// again if they're of another.
+fn refresh_doc_blocks(
+    blocks: &mut Option<(u64, Vec<std::ops::Range<usize>>)>,
+    language: Option<&'static str>,
+    snapshot: &TextSnapshot,
+) {
+    if matches!(language, Some("kotlin" | "java" | "rust" | "swift" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "dart" | "scala" | "go"))
+        && blocks.as_ref().is_none_or(|(at, _)| *at != snapshot.revision)
+    {
+        *blocks = Some((snapshot.revision, docs::blocks_in(&snapshot.text.to_string())));
+    }
 }
