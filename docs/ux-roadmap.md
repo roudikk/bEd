@@ -310,3 +310,46 @@ These came from you during the work; they're done when ticked.
 83. [x] **TODO panel** exists, with tag filters: add custom patterns (S).
 84. [x] **Power save mode** (no background analysis) toggle.
 85. [x] **Tip of the day / What's new** page after updates (S, on).
+
+## Performance
+
+Measured with `tools/perf.py` on omorfia-copy (debug build). Each fix's
+numbers are in its commit and in `docs/performance/benchmarks.md`. The
+research behind them is in `docs/performance/`.
+
+86. [x] **Idle is idle**: a focused editor drew back to back (a whole core)
+    because the repaint delay was written into the window's update mode
+    each frame; a timer wakes it instead. 100% → 0–3% of a core.
+87. [x] **Measuring built in**: `bedtime.frames` (each frame's update and UI
+    pass), timing scopes in the UI pass, and `tools/perf.py` with startup,
+    open, idle, typing, lines, zoom, scroll, tree, search, git and cpu
+    scenarios.
+88. [x] **Editor, every frame**: a file without tests was searched for them
+    (0.73 ms); the whole text was copied for import folding; whitespace
+    was looked for in every row (0.79 ms).
+89. [x] **Editor, every edit**: doc comments measured again only where they
+    changed (0.58 ms); the minimap and the gutter's runnables follow typing
+    10 and 3 times a second rather than every keystroke.
+90. [x] **Minimap** painted once into meshes, not run by run every frame
+    (0.66 → 0.18 ms).
+91. [x] **Menus**: a closed menu bar no longer resolves every item every
+    frame (0.29 → 0.004 ms).
+92. [x] **Rounded panel clipping**: shapes clear of the corners skip the
+    exact test (0.73 → 0.06 ms).
+93. [x] **Font atlas updates** copy rows instead of converting each texel
+    (bevy_egui vendored).
+94. [x] **Opening a file** measures the doc comments below the view over the
+    next frames: worst frame 33–40 → 19–20 ms.
+95. [ ] **Document facts** computed once per revision off the UI thread
+    (doc blocks, brackets, conflicts, runnables, imports), instead of each
+    feature scanning the text on each keystroke.
+96. [ ] **Visible lines kept by content**, so a keystroke lays out only the
+    row it changed.
+97. [ ] **Vendored epaint**: galleys kept two frames, a taller starting atlas,
+    an atlas generation; then a **retained glyph renderer** (instanced
+    quads through bevy_egui's paint callback) for the terminal, then the
+    editor.
+98. [ ] **Doc comments while a long line scrolls sideways** are measured
+    again each frame (~1.3 ms); wrap them at the view's width.
+99. [ ] **Present mode / frame latency** A/B (`desired_maximum_frame_latency
+    = 1`) with a latency measurement.
