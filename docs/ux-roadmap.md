@@ -115,9 +115,15 @@ These came from you during the work; they're done when ticked.
   it), and the gutter menu's items highlighted under the pointer.
 - [x] **Rendered doc comments don't flicker** to their source and back when
   detekt (or another tool) rewrites the file.
-- [ ] **Optimize Imports without wildcard imports** (`import a.b.*`), with a
+- [x] **Optimize Imports without wildcard imports** (`import a.b.*`), with a
   setting for it (S, off).
 - [ ] **Alt+Enter offers detekt's fixes** for the finding at the caret.
+- [ ] **Scrolling in a Run panel's output.**
+- [ ] **Running a Rust test** in a package without a library (a binary's
+  tests) fails: "no library targets found in package".
+- [ ] **The window flickers** a shade lighter and back when clicking around.
+- [ ] **WGSL and WESL**: highlighting, and a language server (completion,
+  diagnostics) where one is installed.
 
 ## Editor
 

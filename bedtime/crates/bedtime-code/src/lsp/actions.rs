@@ -399,6 +399,11 @@ pub fn optimize_imports(world: &mut World, panel: Entity) -> Result<(), String> 
         Some("java") => true,
         _ => return ask(world, panel, Ask::OrganizeImports),
     };
+    // Wildcards allowed: the server's own, which folds a package's imports
+    // into `.*` as IntelliJ's style does.
+    if wildcard_imports(world) {
+        return ask(world, panel, Ask::OrganizeImports);
+    }
     let workbench = world.bedtime();
     let handle = workbench
         .cast_document::<TextBuffer>(document)
@@ -744,7 +749,39 @@ fn respond(
 
 /// Do a chosen code action: resolve it first if the server sent it bare,
 /// then apply its edit and run its command.
+/// Whether Optimize Imports may fold imports into `.*`.
+fn wildcard_imports(world: &World) -> bool {
+    world
+        .get_resource::<crate::EditorDefaults>()
+        .is_some_and(|defaults| defaults.wildcard_imports)
+}
+
+/// The server's organize-imports, for a Kotlin or Java file while wildcard
+/// imports are off: kotlin-lsp's folds five imports of a package into one
+/// `.*` (IntelliJ's default style), which detekt's WildcardImport rejects.
+fn replaced_by_ours(world: &World, panel: Entity, action: &CodeAction) -> bool {
+    let title = action.title.to_lowercase();
+    let organizes = action
+        .kind
+        .as_deref()
+        .is_some_and(|kind| kind.starts_with("source.organizeImports"))
+        || title == "optimize imports"
+        || title == "organize imports";
+    let jvm = world
+        .get::<DocumentReference>(panel)
+        .and_then(|reference| world.bedtime().document_file(reference.document()))
+        .and_then(|file| file.extension().map(|e| e.to_string_lossy().into_owned()))
+        .is_some_and(|extension| matches!(extension.as_str(), "kt" | "kts" | "java"));
+    organizes && jvm && !wildcard_imports(world)
+}
+
 fn perform(world: &mut World, panel: Entity, action: CodeAction) {
+    if replaced_by_ours(world, panel, &action) {
+        if let Err(error) = optimize_imports(world, panel) {
+            tell(world, Notification::warning(format!("{}: {error}", action.title)));
+        }
+        return;
+    }
     if let Some(reason) = &action.disabled {
         tell(
             world,

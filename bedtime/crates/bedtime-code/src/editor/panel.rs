@@ -41,6 +41,13 @@ bedtime_workbench::settings! {
             description: "Highlight the other occurrences of the name at the caret, or of the selected text",
             apply: |world, on| world.resource_mut::<EditorDefaults>().highlight_occurrences = *on,
         }
+        pub WildcardImports: bool {
+            default: false,
+            key: "editor.wildcard_imports",
+            label: "Wildcard imports",
+            description: "Optimize Imports may fold a package's imports into one `.*` import, as the language server does (IntelliJ's style). Off, Kotlin's and Java's imports stay one a line",
+            apply: |world, on| world.resource_mut::<EditorDefaults>().wildcard_imports = *on,
+        }
         pub FormatOnSave: bool {
             default: false,
             key: "editor.format_on_save",
@@ -183,6 +190,8 @@ pub struct EditorDefaults {
     pub highlight_occurrences: bool,
     /// Saves (asked for, not autosaves) format the text first.
     pub format_on_save: bool,
+    /// Optimize Imports may fold imports into `.*` (the server's own).
+    pub wildcard_imports: bool,
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
     /// A strip above the text naming the entries around the caret.
@@ -215,6 +224,7 @@ impl Default for EditorDefaults {
             auto_close: true,
             highlight_occurrences: true,
             format_on_save: false,
+            wildcard_imports: false,
             trim_trailing_whitespace: false,
             insert_final_newline: false,
             breadcrumbs: true,
