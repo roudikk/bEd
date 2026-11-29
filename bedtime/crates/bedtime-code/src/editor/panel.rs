@@ -809,6 +809,10 @@ pub struct EditorPanel {
     /// language it was found at (`None`: not looked for yet).
     #[reflect(ignore)]
     runnables: (Option<(u64, &'static str)>, Vec<crate::runnables::Runnable>),
+    /// When the runnables were last looked for (egui's time), and the
+    /// text's line count then.
+    #[reflect(ignore)]
+    runnables_at: (f64, usize),
     /// What can be implemented in the text (and its revision), for the
     /// gutter's "Is implemented by" marks.
     #[reflect(ignore)]
@@ -846,7 +850,18 @@ pub struct SymbolClicked {
 
 /// The gutter's marks: what can run (found again when the text changes),
 /// each as its tests last went, if they've run.
-fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, revision: u64, server: bool) {
+/// How often the runnables follow the text while it's typed in, at most,
+/// while its lines stay the lines they were (their marks stay on them).
+const RUNNABLES_FOLLOW: f64 = 0.3;
+
+fn gutter_marks(
+    ctx: &egui::Context,
+    world: &World,
+    editor: &mut EditorPanel,
+    document: DocumentId,
+    revision: u64,
+    server: bool,
+) {
     use crate::{
         editor::{GutterMark, GutterMarkKind},
         runnables::{self, TestOutcome},
@@ -856,16 +871,28 @@ fn gutter_marks(world: &World, editor: &mut EditorPanel, document: DocumentId, r
         editor.view.marks.clear();
         return;
     };
-    // Once per revision: it reads the whole text. (A file without any was
-    // read again every frame while its revision was 0.)
+    // Once per revision, at most: it reads the whole text. (A file without
+    // any was read again every frame while its revision was 0.) While
+    // typing on the same lines, every `RUNNABLES_FOLLOW`.
     if editor.runnables.0 != Some((revision, language)) {
         let workbench = world.bedtime();
         let text = workbench
             .cast_document::<TextBuffer>(document)
-            .and_then(|handle| workbench.read_document(handle).map(|text| text.to_string()))
-            .unwrap_or_default();
-        editor.runnables = (Some((revision, language)), runnables::find(language, &text));
-        editor.implementables = (revision, crate::hierarchy::find(language, &text));
+            .and_then(|handle| workbench.read_document(handle).cloned())
+            .ok();
+        let lines = text.as_ref().map_or(0, |text| text.line_count());
+        let now = ctx.input(|i| i.time);
+        let (at, lines_then) = editor.runnables_at;
+        let wait = at + RUNNABLES_FOLLOW - now;
+        let same_language = editor.runnables.0.is_some_and(|(_, then)| then == language);
+        if same_language && lines == lines_then && wait > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        } else {
+            let text = text.map(|text| text.to_string()).unwrap_or_default();
+            editor.runnables = (Some((revision, language)), runnables::find(language, &text));
+            editor.implementables = (revision, crate::hierarchy::find(language, &text));
+            editor.runnables_at = (now, lines);
+        }
     }
     let results = world.get_resource::<runnables::TestResults>();
     let all = &editor.runnables.1;
@@ -1337,7 +1364,7 @@ fn draw(
         .map(|(file, bookmarks)| bookmarks.lines(&file))
         .unwrap_or_default();
     let s = bedtime_ui::perf::scope("gather: gutter marks");
-    gutter_marks(world, &mut editor, document, info.revision, server);
+    gutter_marks(ui.ctx(), world, &mut editor, document, info.revision, server);
     drop(s);
     let file = world.bedtime().document_file(document);
     editor.view.debug = crate::debugging::line_state(world, file.as_deref());
