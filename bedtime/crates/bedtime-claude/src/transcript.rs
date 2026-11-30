@@ -62,6 +62,9 @@ impl Tool {
 #[derive(Default)]
 pub struct Transcript {
     pub items: Vec<Item>,
+    /// What your messages mentioned (files, folders, images), by item: drawn
+    /// as chips in them, as in the box.
+    pub mentions: HashMap<usize, Vec<bedtime_copilot::mentions::Mention>>,
     /// The message streaming in: its id, and each content block's item.
     streaming: Option<(String, HashMap<u64, usize>)>,
     /// Messages already shown from their stream (their `assistant`
@@ -71,6 +74,14 @@ pub struct Transcript {
 
 impl Transcript {
     pub fn said(&mut self, text: String) {
+        self.items.push(Item::User(text));
+    }
+
+    /// What you said, with what it mentions.
+    pub fn said_with(&mut self, text: String, mentions: Vec<bedtime_copilot::mentions::Mention>) {
+        if !mentions.is_empty() {
+            self.mentions.insert(self.items.len(), mentions);
+        }
         self.items.push(Item::User(text));
     }
 

@@ -360,14 +360,35 @@ pub fn send(world: &mut World) {
     let Some(cli) = &claude.cli else { return };
     cli.say(content);
     claude.input.clear();
+    // Its mentions, to draw as chips in it (an image's thumbnail kept).
+    let mentions = mentions(&claude.attachments);
     claude.attachments.clear();
-    // What you wrote, mentions as written (`@main.rs`, `@Image 1`).
     let shown = text.replace('\u{a0}', " ");
     if claude.title.is_none() && !shown.starts_with('/') {
         claude.title = Some(shown.lines().next().unwrap_or_default().chars().take(60).collect());
     }
-    claude.transcript.said(shown);
+    claude.transcript.said_with(text, mentions);
     claude.busy = true;
+}
+
+/// `attachments` as mentions, for drawing (an image's thumbnail as it was
+/// uploaded for the box).
+fn mentions(attachments: &[bedtime_copilot::composer::Attachment]) -> Vec<bedtime_copilot::mentions::Mention> {
+    use bedtime_copilot::composer::Attachment;
+    use bedtime_copilot::mentions::{Mention, MentionKind};
+    bedtime_copilot::composer::labels(attachments)
+        .into_iter()
+        .zip(attachments)
+        .map(|(label, attachment)| match attachment {
+            Attachment::File(path) => Mention { label, kind: MentionKind::File, detail: path.display().to_string(), texture: None },
+            Attachment::Folder(path) => {
+                Mention { label, kind: MentionKind::Folder, detail: path.display().to_string(), texture: None }
+            }
+            Attachment::Image(image) => {
+                Mention { label, kind: MentionKind::Image, detail: image.source.clone(), texture: image.texture.clone() }
+            }
+        })
+        .collect()
 }
 
 /// Stop what Claude's doing in the shown conversation.

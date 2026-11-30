@@ -42,7 +42,7 @@ pub(crate) fn install(app: &mut App) {
 /// Markdown parsed once per text, not each frame: by item, with the text
 /// it was parsed from.
 #[derive(Resource, Default)]
-struct Views(HashMap<usize, (u64, MarkdownView)>, Past);
+struct Views(HashMap<usize, Shown>, Past);
 
 /// The folder's saved conversations, read again at most every few seconds
 /// while the list is open.
@@ -540,14 +540,39 @@ fn open_picker(world: &mut World) {
     claude.picker.root = root;
 }
 
-fn markdown(ui: &mut egui::Ui, context: &UiContext<'_>, key: usize, text: &str, views: &mut HashMap<usize, (u64, MarkdownView)>) -> Option<String> {
+/// A reply's Markdown, parsed once per text: the view drawn, and the next
+/// one being coloured (its code blocks), drawn once it is.
+#[derive(Default)]
+struct Shown {
+    shown: Option<(u64, MarkdownView)>,
+    next: Option<(u64, MarkdownView)>,
+}
+
+fn markdown(ui: &mut egui::Ui, context: &UiContext<'_>, key: usize, text: &str, views: &mut HashMap<usize, Shown>) -> Option<String> {
     let wanted = hash(text);
-    let entry = views.entry(key).or_insert_with(|| (0, MarkdownView::new("")));
-    if entry.0 != wanted {
-        // Code blocks coloured as their fence says (plain text without one).
-        *entry = (wanted, MarkdownView::new(text).style(MarkdownStyle::Compact).code_language("text"));
+    let entry = views.entry(key).or_default();
+    let view = |text: &str| MarkdownView::new(text).style(MarkdownStyle::Compact).code_language("text");
+    if entry.shown.as_ref().is_none_or(|(at, _)| *at != wanted) {
+        // As text streams in, the code blocks would be plain until coloured
+        // again, each time: the last coloured view stays until the next is.
+        // One being coloured finishes rather than starting over with each
+        // piece of text (it'd never finish while text streams).
+        if entry.next.is_none() {
+            entry.next = Some((wanted, view(text)));
+        }
+        if let Some((_, next)) = &mut entry.next {
+            next.poll(ui.ctx());
+            if !next.colouring() || entry.shown.is_none() {
+                entry.shown = entry.next.take();
+            }
+        }
+        // Still behind: colour what's there now, next.
+        if entry.next.is_none() && entry.shown.as_ref().is_some_and(|(at, _)| *at != wanted) {
+            entry.next = Some((wanted, view(text)));
+            ui.ctx().request_repaint();
+        }
     }
-    entry.1.show(ui, context)
+    entry.shown.as_mut().and_then(|(_, view)| view.show(ui, context))
 }
 
 /// Steps: what Claude does on the way (thinking, tools), drawn small and
@@ -563,14 +588,15 @@ fn draw_items(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     claude: &Claude,
-    views: &mut HashMap<usize, (u64, MarkdownView)>,
+    views: &mut HashMap<usize, Shown>,
     intents: &mut Vec<Intent>,
 ) {
     let items = &claude.transcript.items;
     let mut index = 0;
     while index < items.len() {
         if !is_step(&items[index]) {
-            ui.push_id(index, |ui| draw_item(ui, context, &items[index], index, views, intents));
+            let mentions = &claude.transcript.mentions;
+            ui.push_id(index, |ui| draw_item(ui, context, &items[index], index, mentions, views, intents));
             index += 1;
             continue;
         }
@@ -730,12 +756,14 @@ fn draw_step(ui: &mut egui::Ui, item: &Item, index: usize, last: bool) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_item(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     item: &Item,
     index: usize,
-    views: &mut HashMap<usize, (u64, MarkdownView)>,
+    mentions: &HashMap<usize, Vec<bedtime_copilot::mentions::Mention>>,
+    views: &mut HashMap<usize, Shown>,
     intents: &mut Vec<Intent>,
 ) {
     let visuals = ui.visuals().clone();
@@ -754,18 +782,31 @@ fn draw_item(
                         // (a right-to-left layout), its lines aren't. Laid
                         // out first for its width, since a left-to-right
                         // layout in here would take all the room there is.
+                        // What it mentions, chips as in the box.
                         let most = ui.available_width() * 0.85;
                         let font = egui::TextStyle::Body.resolve(ui.style());
-                        let width = ui
-                            .painter()
-                            .layout(text.clone(), font, egui::Color32::WHITE, most)
-                            .size()
-                            .x
-                            .ceil();
-                        ui.set_width(width);
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.add(egui::Label::new(text).wrap().selectable(true));
-                        });
+                        let ink = ui.visuals().text_color();
+                        let mentions = mentions.get(&index).map(Vec::as_slice).unwrap_or_default();
+                        if mentions.is_empty() {
+                            let width = ui
+                                .painter()
+                                .layout(text.clone(), font, ink, most)
+                                .size()
+                                .x
+                                .ceil();
+                            ui.set_width(width);
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.add(egui::Label::new(text).wrap().selectable(true));
+                            });
+                        } else {
+                            let galley = bedtime_copilot::mentions::layout(ui, text, mentions, font, ink, most);
+                            ui.set_width(galley.size().x.ceil());
+                            let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+                            let behind = ui.painter().add(egui::Shape::Noop);
+                            ui.painter().galley(rect.min, galley.clone(), ink);
+                            let clip = ui.clip_rect();
+                            bedtime_copilot::mentions::decorate(ui, context, &galley, rect.min, text, mentions, clip, behind);
+                        }
                     });
             });
             ui.add_space(8.0);
@@ -892,7 +933,7 @@ fn draw_permission(
     context: &UiContext<'_>,
     permission: &Permission,
     index: usize,
-    views: &mut HashMap<usize, (u64, MarkdownView)>,
+    views: &mut HashMap<usize, Shown>,
     intents: &mut Vec<Intent>,
 ) {
     let visuals = ui.visuals().clone();

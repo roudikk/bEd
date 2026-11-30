@@ -205,7 +205,9 @@ impl MarkdownView {
     }
 
     /// Take code colours that arrived.
-    fn poll(&mut self, ctx: &egui::Context) {
+    /// Take what colouring has found so far (`show` does this itself): for
+    /// a caller that keeps a view drawn while another's being coloured.
+    pub fn poll(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "syntax")]
         if let Some(analysis) = &mut self.analysis {
             analysis.session.poll();
