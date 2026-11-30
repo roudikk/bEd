@@ -396,6 +396,11 @@ These came from you during the work; they're done when ticked.
 85u. [x] **Alt+Enter and Shift+Enter are new lines** in Claude Code's and
     Copilot Chat's boxes; only Enter sends.
 85v. [x] **Inlay hints after a folded line's ` …`**, not over it.
+85w. [x] **Android Logcat** as Android Studio's: device, Logcat's filter
+    query (package:mine, tag:, level:, -), coloured levels and tags, apps
+    named, Pause, Clear, copy and filter from a line.
+85x. [x] **Running every test in a source set's root** (KMP commonTest):
+    no `--tests *`, which Java's launcher expanded to the folder's files.
 85s. [x] **Claude Code sessions as its app has them**: several open at
     once (each its own `claude`), listed with Working / Needs you / unread,
     closed with ×, the folder's earlier ones continued.
