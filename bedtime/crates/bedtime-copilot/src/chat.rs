@@ -309,7 +309,11 @@ pub(crate) fn confirm(world: &mut World, id: Value, params: &Value) {
     let confirmation = Confirmation {
         id,
         title: if title.is_empty() { text("name") } else { title },
-        message: text("message"),
+        // A command: the command itself, to Allow or not.
+        message: params
+            .get("input")
+            .and_then(crate::commands::described)
+            .unwrap_or_else(|| text("message")),
     };
     world.resource_mut::<Chat>().confirmations.push(confirmation);
 }

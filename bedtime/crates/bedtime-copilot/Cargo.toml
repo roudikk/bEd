@@ -8,6 +8,7 @@ description = "GitHub Copilot: suggestions as ghost text in the editor, sign-in,
 
 [dependencies]
 bedtime-code.workspace = true
+bedtime-host.workspace = true
 bedtime-terminal.workspace = true
 bedtime-ui = { workspace = true, features = ["markdown"] }
 bedtime-workbench = { workspace = true, features = ["persistence"] }

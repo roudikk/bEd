@@ -651,6 +651,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bedtime-code",
+ "bedtime-host",
  "bedtime-terminal",
  "bedtime-ui",
  "bedtime-workbench",

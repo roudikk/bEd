@@ -21,6 +21,7 @@
 //! Settings (Copilot section): on or off, the server's path, and languages
 //! it's off for.
 pub mod chat;
+mod commands;
 pub mod composer;
 mod mentions;
 pub mod tools;
@@ -186,6 +187,8 @@ pub struct Copilot {
     /// server path setting. Something else restarts it.
     pub(crate) started_for: Option<session::StartedFor>,
     pub(crate) located: Option<server::Located>,
+    /// Commands Agent mode is running (`run_in_terminal`).
+    pub(crate) commands: Vec<commands::Running>,
 }
 
 impl Copilot {
@@ -264,6 +267,7 @@ impl Plugin for CopilotPlugin {
 fn update(world: &mut World) {
     session::run(world);
     session::receive(world);
+    commands::finish(world);
     documents::sync(world);
     inline::follow_editors(world);
     inline::suggest(world);

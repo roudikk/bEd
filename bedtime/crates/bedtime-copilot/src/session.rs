@@ -169,8 +169,15 @@ pub fn receive(world: &mut World) {
             Incoming::Request { id, method, params } if method == "conversation/invokeClientTool" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
                 let input = params.get("input").cloned().unwrap_or(Value::Null);
-                let answer = crate::tools::invoke(world, &name, &input);
-                if let Some(connection) = &mut world.resource_mut::<Copilot>().connection {
+                // A command answers when it's done (`commands::finish`).
+                let answer = if name == "run_in_terminal" {
+                    crate::commands::start(world, id.clone(), &input)
+                } else {
+                    Some(crate::tools::invoke(world, &name, &input))
+                };
+                if let Some(answer) = answer
+                    && let Some(connection) = &mut world.resource_mut::<Copilot>().connection
+                {
                     connection.respond(id, answer);
                 }
             }

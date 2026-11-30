@@ -1,7 +1,8 @@
 //! What Copilot can do to the files in Agent mode, done by bEd: the
 //! server's own tools only read; editing tools are the editor's
 //! (`conversation/registerTools`), called with
-//! `conversation/invokeClientTool`. Each asks first (Allow or Deny, in the
+//! `conversation/invokeClientTool`, and so is running a command
+//! (`run_in_terminal`, in `commands`). Each asks first (Allow or Deny, in the
 //! chat panel). An open file is edited through its document (its history,
 //! its editors); another is written on disk.
 use bedtime_code::editor::TextBuffer;
@@ -62,14 +63,19 @@ pub fn definitions() -> Value {
                 "required": ["filePath", "oldString", "newString"]
             },
             "confirmationMessages": { "title": "Edit a file?", "message": "Copilot wants to change a file." }
-        }
+        },
+        crate::commands::definition()
     ] })
 }
 
 /// Run tool `name` with `input`; the answer for the server, as it wants it
 /// (`[result, error]`).
 pub fn invoke(world: &mut World, name: &str, input: &Value) -> Value {
-    let result = run(world, name, input);
+    answer(run(world, name, input))
+}
+
+/// A tool's outcome as the server wants it (`[result, error]`).
+pub(crate) fn answer(result: Result<String, String>) -> Value {
     let (text, status) = match result {
         Ok(text) => (text, "success"),
         Err(error) => (error, "error"),
