@@ -88,6 +88,12 @@ pub struct ClaudeReport {
     pub permissions: Vec<String>,
     pub busy: bool,
     pub remote_url: Option<String>,
+    /// Each open session: its title and state (`Working`, `NeedsYou`…),
+    /// and which is shown.
+    pub sessions: Vec<String>,
+    pub active: usize,
+    pub listing: bool,
+    pub commands: usize,
 }
 
 fn report(claude: Res<Claude>, mut report: ResMut<ClaudeReport>) {
@@ -115,6 +121,14 @@ fn report(claude: Res<Claude>, mut report: ResMut<ClaudeReport>) {
     report.permissions = claude.permissions.iter().map(|permission| permission.tool.clone()).collect();
     report.busy = claude.busy;
     report.remote_url = claude.remote.url.clone();
+    report.sessions = claude
+        .sessions
+        .iter()
+        .map(|session| format!("{}: {:?}", session.title(), session.state()))
+        .collect();
+    report.active = claude.active;
+    report.listing = claude.listing;
+    report.commands = claude.commands.len();
 }
 
 /// The usage kept in bEd's config directory (none without one: in memory).

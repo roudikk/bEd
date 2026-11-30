@@ -137,6 +137,37 @@ with tempfile.TemporaryDirectory() as folder:
         denied = [m for m in sent(log) if m.get("type") == "control_response"][-1]["response"]["response"]
         assert denied["behavior"] == "deny", denied
 
+        # `/` lists the commands (not Claude Code's plumbing); Enter runs
+        # one that takes nothing after it.
+        box = [w for w in bed.widgets() if "Text" in (w["role"] or "") and "Input" in (w["role"] or "")][-1]
+        bed.click(box)
+        bed.type("/co")
+        until(bed, lambda: bed.exists("/compact") and bed.exists("/context"), "the commands starting /co")
+        assert not bed.exists("/clear") and not bed.exists("/__remote-workflow"), labels(bed)
+        bed.screenshot("claude-commands")
+        bed.type("nt")
+        until(bed, lambda: not bed.exists("/compact"), "only /context left")
+        bed.key("Enter")
+        until(bed, lambda: said(bed, "claude: ## Context Usage"), "/context's answer")
+
+        # /clear: the conversation starts afresh.
+        bed.type("/clear")
+        until(bed, lambda: bed.exists("/clear"), "/clear offered")
+        bed.key("Enter")
+        until(bed, lambda: report(bed)["items"] == ["note: Conversation cleared"], "cleared")
+
+        # Sessions: a second one, asking something, while the first is shown.
+        bed.click("plus")
+        until(bed, lambda: len(report(bed)["sessions"]) == 2 and report(bed)["active"] == 1, "a second session")
+        write(bed, "Second session here")
+        until(bed, lambda: report(bed)["permissions"] == ["Bash"], "the second session asks")
+        bed.click("history")
+        until(bed, lambda: report(bed)["listing"], "the sessions list")
+        bed.screenshot("claude-sessions")
+        bed.click("New session")
+        until(bed, lambda: report(bed)["active"] == 0 and not report(bed)["listing"], "back in the first")
+        assert report(bed)["sessions"][1] == "Second session here: NeedsYou", report(bed)["sessions"]
+
         # Settings: the account, and the usage reported.
         bed.key("Primary+Comma")
         until(bed, lambda: bed.exists("Claude Code "), "settings open, with a Claude Code section")

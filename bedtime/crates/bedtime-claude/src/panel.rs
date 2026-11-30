@@ -9,7 +9,7 @@
 //!   takes them.
 //! - The header: the conversation's title, Remote Control, past
 //!   conversations, and New.
-use crate::session::{self, Answer, Claude, Permission};
+use crate::session::{self, Answer, Claude, Permission, SessionState};
 use crate::transcript::Item;
 use bedtime_ui::{
     BuiltinIcon, LinksWorldExt as _, UiContext, egui,
@@ -42,7 +42,25 @@ pub(crate) fn install(app: &mut App) {
 /// Markdown parsed once per text, not each frame: by item, with the text
 /// it was parsed from.
 #[derive(Resource, Default)]
-struct Views(HashMap<usize, (u64, MarkdownView)>);
+struct Views(HashMap<usize, (u64, MarkdownView)>, Past);
+
+/// The folder's saved conversations, read again at most every few seconds
+/// while the list is open.
+#[derive(Default)]
+struct Past {
+    read: Option<std::time::Instant>,
+    list: Vec<crate::history::Past>,
+}
+
+impl Past {
+    fn get(&mut self, root: Option<&std::path::Path>) -> &[crate::history::Past] {
+        if self.read.is_none_or(|read| read.elapsed() > std::time::Duration::from_secs(3)) {
+            self.list = root.map(|root| crate::history::list(root, 40)).unwrap_or_default();
+            self.read = Some(std::time::Instant::now());
+        }
+        &self.list
+    }
+}
 
 fn hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -68,6 +86,12 @@ enum Intent {
     Browse(String),
     LogIn,
     Dropped(Vec<PathBuf>),
+    /// Open or close the sessions list.
+    Sessions,
+    Switch(usize),
+    Close(usize),
+    /// A command picked from the `/` list: its name, in the box.
+    Complete(String),
 }
 
 /// Claude Code's permission modes, as its desktop app names them.
@@ -96,12 +120,13 @@ impl Panel for ClaudePanel {
             }
         }
         let mut views = std::mem::take(&mut world.resource_mut::<Views>().0);
+        let mut past = std::mem::take(&mut world.resource_mut::<Views>().1);
         let margin = context.metrics.spacing[0] * 2.0;
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             let mut claude = world.resource_mut::<Claude>();
             let width = ui.available_width();
             ui.set_max_width(width);
-            header(ui, context, &claude, root.as_deref(), &mut intents);
+            header(ui, context, &claude, &mut intents);
             let composer_id = egui::Id::new("claude-composer-height");
             let composer_height = ui
                 .ctx()
@@ -118,6 +143,10 @@ impl Panel for ClaudePanel {
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.set_max_width(ui.available_width().min(width));
+                    if claude.listing {
+                        sessions_list(ui, &claude, past.get(root.as_deref()), &mut intents);
+                        return;
+                    }
                     if claude.transcript.items.is_empty() {
                         empty(ui, &claude, &mut intents);
                     }
@@ -140,6 +169,7 @@ impl Panel for ClaudePanel {
         let count = world.resource::<Claude>().transcript.items.len();
         views.retain(|index, _| *index < count || *index >= 1_000_000);
         world.resource_mut::<Views>().0 = views;
+        world.resource_mut::<Views>().1 = past;
         for intent in intents {
             match intent {
                 Intent::Start => session::start(world),
@@ -164,6 +194,16 @@ impl Panel for ClaudePanel {
                     let _ = bedtime_ui::open_with_system(&url);
                 }
                 Intent::LogIn => session::log_in(world),
+                Intent::Sessions => {
+                    let mut claude = world.resource_mut::<Claude>();
+                    claude.listing = !claude.listing;
+                }
+                Intent::Switch(index) => session::switch(world, index),
+                Intent::Close(index) => session::close(world, index),
+                Intent::Complete(name) => {
+                    world.resource_mut::<Claude>().input = format!("/{name} ");
+                    complete_at_end(ui.ctx());
+                }
                 Intent::Dropped(paths) => {
                     let mentions: Vec<String> = paths
                         .iter()
@@ -198,7 +238,6 @@ fn header(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     claude: &Claude,
-    root: Option<&std::path::Path>,
     intents: &mut Vec<Intent>,
 ) {
     let title = claude.title.clone().unwrap_or_else(|| "New conversation".into());
@@ -218,24 +257,33 @@ fn header(
             {
                 intents.push(Intent::New);
             }
-            let history = context
+            let listing = claude.listing;
+            let waiting = claude
+                .sessions
+                .iter()
+                .enumerate()
+                .any(|(index, session)| index != claude.active && session.state() != SessionState::Idle);
+            let sessions = context
                 .frame(ui)
                 .icon_button_sized(BuiltinIcon::History, side)
-                .on_hover_text("Past conversations in this folder");
-            egui::Popup::menu(&history).show(|ui| {
-                ui.set_min_width(260.0);
-                let past = root.map(|root| crate::history::list(root, 30)).unwrap_or_default();
-                if past.is_empty() {
-                    ui.weak("No past conversations here");
-                }
-                for conversation in past {
-                    let label = format!("{}  ·  {}", conversation.title, crate::history::ago(conversation.modified));
-                    let current = claude.session.as_deref() == Some(conversation.id.as_str());
-                    if ui.selectable_label(current, label).clicked() && !current {
-                        intents.push(Intent::Resume(conversation.id, conversation.title));
-                    }
-                }
-            });
+                .on_hover_text(if listing { "Back to the conversation" } else { "Sessions" });
+            // Lit while the list is open.
+            if listing {
+                ui.painter().rect_stroke(
+                    sessions.rect,
+                    context.metrics.rounding.max(4.0),
+                    egui::Stroke::new(1.5, ui.visuals().selection.stroke.color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            // Another session wants you or is working: a dot on the button.
+            if waiting {
+                let at = sessions.rect.right_top() + egui::vec2(-3.0, 3.0);
+                ui.painter().circle_filled(at, 3.0, ui.visuals().selection.stroke.color);
+            }
+            if sessions.clicked() {
+                intents.push(Intent::Sessions);
+            }
             // Remote Control: a chip, lit while it's on. Off, a click turns
             // it on; on, a click offers the link and turning it off.
             if claude.remote.available || claude.remote.on {
@@ -309,6 +357,137 @@ fn log_in_prompt(ui: &mut egui::Ui, intents: &mut Vec<Intent>) {
     if ui.button("Log In…").on_hover_text("Opens Claude's login page in your browser").clicked() {
         intents.push(Intent::LogIn);
     }
+}
+
+/// The sessions, as Claude Code's app lists them: the open ones (each its
+/// own `claude`), what each is doing, and the folder's earlier ones to
+/// continue. A click shows one; × stops and closes it.
+fn sessions_list(ui: &mut egui::Ui, claude: &Claude, past: &[crate::history::Past], intents: &mut Vec<Intent>) {
+    let visuals = ui.visuals().clone();
+    let accent = visuals.selection.stroke.color;
+    let small = egui::TextStyle::Body.resolve(ui.style()).size * 0.85;
+    let heading = |ui: &mut egui::Ui, text: &str| {
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(text).size(small).color(visuals.weak_text_color()));
+        ui.add_space(2.0);
+    };
+    heading(ui, "Open");
+    let width = ui.available_width();
+    for (index, session) in claude.sessions.iter().enumerate().rev() {
+        let current = index == claude.active;
+        let (state, dot) = match session.state() {
+            SessionState::NeedsYou => ("Needs you", true),
+            SessionState::Working => ("Working", false),
+            SessionState::Unread => ("", true),
+            SessionState::Idle => ("", false),
+        };
+        let row = ui.push_id(("session", index), |ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, ui.spacing().interact_size.y + 6.0), egui::Sense::click());
+            let title = session.title();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
+            let hovered = response.hovered();
+            if current || hovered {
+                let fill = if current { visuals.selection.bg_fill.gamma_multiply(0.5) } else { visuals.widgets.hovered.weak_bg_fill };
+                ui.painter().rect_filled(rect, 6.0, fill);
+            }
+            let inner = rect.shrink2(egui::vec2(10.0, 0.0));
+            // Its state at the right (or × on hover), the title in the rest.
+            let mut right = inner.right();
+            let close = egui::Rect::from_center_size(egui::pos2(inner.right() - 8.0, rect.center().y), egui::vec2(18.0, 18.0));
+            let close_hit = hovered && ui.rect_contains_pointer(close);
+            if hovered {
+                ui.painter().text(close.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(small * 1.2),
+                    if close_hit { visuals.text_color() } else { visuals.weak_text_color() });
+                right = close.left() - 6.0;
+            } else if dot {
+                ui.painter().circle_filled(egui::pos2(inner.right() - 4.0, rect.center().y), 3.5, accent);
+                right -= 14.0;
+            }
+            if !state.is_empty() && !hovered {
+                let galley = ui.painter().layout_no_wrap(state.into(), egui::FontId::proportional(small), visuals.weak_text_color());
+                right -= galley.size().x;
+                ui.painter().galley(egui::pos2(right, rect.center().y - galley.size().y / 2.0), galley, visuals.weak_text_color());
+                right -= 8.0;
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                session.title(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                if current { visuals.strong_text_color() } else { visuals.text_color() },
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width((right - inner.left()).max(10.0));
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(egui::pos2(inner.left(), rect.center().y - galley.size().y / 2.0), galley, visuals.text_color());
+            (response, close_hit)
+        });
+        let (response, close_hit) = row.inner;
+        if response.clicked() {
+            intents.push(if close_hit { Intent::Close(index) } else { Intent::Switch(index) });
+        }
+    }
+    let open: std::collections::HashSet<&str> = claude.sessions.iter().filter_map(|session| session.session.as_deref()).collect();
+    let earlier: Vec<_> = past.iter().filter(|conversation| !open.contains(conversation.id.as_str())).collect();
+    if !earlier.is_empty() {
+        heading(ui, "Earlier in this folder");
+        for conversation in earlier {
+            let response = ui.push_id(("past", &conversation.id), |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(width, ui.spacing().interact_size.y + 2.0), egui::Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &conversation.title));
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, 6.0, visuals.widgets.hovered.weak_bg_fill);
+                }
+                let inner = rect.shrink2(egui::vec2(10.0, 0.0));
+                let ago = ui.painter().layout_no_wrap(
+                    crate::history::ago(conversation.modified),
+                    egui::FontId::proportional(small),
+                    visuals.weak_text_color(),
+                );
+                let right = inner.right() - ago.size().x;
+                ui.painter().galley(egui::pos2(right, rect.center().y - ago.size().y / 2.0), ago, visuals.weak_text_color());
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    conversation.title.clone(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    visuals.weak_text_color(),
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width((right - 10.0 - inner.left()).max(10.0));
+                let galley = ui.painter().layout_job(job);
+                ui.painter().galley(egui::pos2(inner.left(), rect.center().y - galley.size().y / 2.0), galley, visuals.text_color());
+                response
+            });
+            if response.inner.clicked() {
+                intents.push(Intent::Resume(conversation.id.clone(), conversation.title.clone()));
+            }
+        }
+    }
+}
+
+/// The commands matching what's typed after `/` (none once a space ends
+/// the name): names starting with it first, then ones containing it.
+fn matching<'a>(commands: &'a [session::Command], input: &str) -> Vec<&'a session::Command> {
+    let Some(typed) = input.strip_prefix('/') else { return Vec::new() };
+    if typed.contains(char::is_whitespace) {
+        return Vec::new();
+    }
+    let typed = typed.to_lowercase();
+    let mut found: Vec<_> = commands.iter().filter(|command| command.name.to_lowercase().starts_with(&typed)).collect();
+    found.extend(
+        commands
+            .iter()
+            .filter(|command| !command.name.to_lowercase().starts_with(&typed) && command.name.to_lowercase().contains(&typed)),
+    );
+    found.truncate(30);
+    found
+}
+
+/// The caret to the end of the box, after a completion.
+fn complete_at_end(ctx: &egui::Context) {
+    if let Some(mut state) = egui::TextEdit::load_state(ctx, input_id()) {
+        let end = egui::text::CCursor::new(usize::MAX / 2);
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+        state.store(ctx, input_id());
+    }
+    ctx.memory_mut(|memory| memory.request_focus(input_id()));
 }
 
 fn markdown(ui: &mut egui::Ui, context: &UiContext<'_>, key: usize, text: &str, views: &mut HashMap<usize, (u64, MarkdownView)>) -> Option<String> {
@@ -754,14 +933,50 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
         log_in_prompt(ui, intents);
         ui.add_space(4.0);
     }
-    egui::Frame::NONE
+    // `/` lists Claude Code's commands and skills: Up and Down pick, Tab
+    // completes, Enter runs one that takes nothing after it (else
+    // completes it), Escape closes the list.
+    let focused = ui.memory(|memory| memory.has_focus(input_id()));
+    let dismissed_id = egui::Id::new("claude-commands-dismissed");
+    let choice_id = egui::Id::new("claude-commands-choice");
+    let dismissed = ui.data(|data| data.get_temp::<String>(dismissed_id)).is_some_and(|text| text == claude.input);
+    let found: Vec<session::Command> = if focused && !dismissed {
+        matching(&claude.commands, &claude.input).into_iter().cloned().collect()
+    } else {
+        Vec::new()
+    };
+    let mut choice = ui.data(|data| data.get_temp::<usize>(choice_id)).unwrap_or(0).min(found.len().saturating_sub(1));
+    let mut moved = false;
+    if !found.is_empty() {
+        ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                choice = (choice + 1) % found.len();
+                moved = true;
+            }
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                choice = (choice + found.len() - 1) % found.len();
+                moved = true;
+            }
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                intents.push(Intent::Complete(found[choice].name.clone()));
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                intents.push(Intent::Complete(found[choice].name.clone()));
+                if found[choice].hint.is_empty() {
+                    intents.push(Intent::Send);
+                }
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                ui.data_mut(|data| data.insert_temp(dismissed_id, claude.input.clone()));
+            }
+        });
+    }
+    ui.data_mut(|data| data.insert_temp(choice_id, choice));
+    let frame = egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, visuals.widgets.inactive.bg_stroke.color))
         .corner_radius(context.metrics.rounding.max(8.0))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             // Enter sends; Shift+Enter is a new line.
-            let focused = ui.memory(|memory| memory.has_focus(input_id()));
             let enter = focused
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             let busy = claude.busy;
@@ -860,6 +1075,87 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
                             }
                         });
                 }
+            });
+        });
+    if !found.is_empty() {
+        command_list(ui, &found, choice, moved, frame.response.rect, intents);
+    }
+}
+
+/// The `/` list, above the message box (`at`), as wide as it.
+fn command_list(
+    ui: &egui::Ui,
+    found: &[session::Command],
+    choice: usize,
+    moved: bool,
+    at: egui::Rect,
+    intents: &mut Vec<Intent>,
+) {
+    let visuals = ui.visuals().clone();
+    egui::Area::new(egui::Id::new("claude-commands"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(at.left_top() - egui::vec2(0.0, 4.0))
+        .show(ui.ctx(), |ui| {
+            // Opaque, whatever the theme's translucency: the conversation
+            // mustn't show through the names.
+            let frame = egui::Frame::popup(ui.style()).fill(ui.visuals().window_fill.to_opaque());
+            // As wide as the box, margins and border included.
+            let inset = frame.total_margin().sum().x;
+            frame.show(ui, |ui| {
+                ui.set_width((at.width() - inset).max(40.0));
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    let small = egui::TextStyle::Body.resolve(ui.style()).size * 0.85;
+                    for (index, command) in found.iter().enumerate() {
+                        let width = ui.available_width();
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(width, ui.spacing().interact_size.y + 4.0),
+                            egui::Sense::click(),
+                        );
+                        let name = format!("/{}", command.name);
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+                        if index == choice || response.hovered() {
+                            ui.painter().rect_filled(rect, 4.0, visuals.selection.bg_fill.gamma_multiply(0.6));
+                        }
+                        if index == choice && moved {
+                            response.scroll_to_me(None);
+                        }
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(
+                            &format!("/{}", command.name),
+                            0.0,
+                            egui::TextFormat {
+                                font_id: egui::TextStyle::Body.resolve(ui.style()),
+                                color: visuals.strong_text_color(),
+                                ..Default::default()
+                            },
+                        );
+                        let about = if command.hint.is_empty() {
+                            command.description.clone()
+                        } else {
+                            format!("{}  {}", command.hint, command.description)
+                        };
+                        job.append(
+                            &about,
+                            10.0,
+                            egui::TextFormat {
+                                font_id: egui::FontId::proportional(small),
+                                color: visuals.weak_text_color(),
+                                ..Default::default()
+                            },
+                        );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 16.0);
+                        let galley = ui.painter().layout_job(job);
+                        ui.painter().galley(
+                            egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+                            galley,
+                            visuals.text_color(),
+                        );
+                        if response.clicked() {
+                            intents.push(Intent::Complete(command.name.clone()));
+                        }
+                    }
+                });
             });
         });
 }

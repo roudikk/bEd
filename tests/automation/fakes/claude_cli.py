@@ -84,6 +84,14 @@ def control_response(request_id, response):
           "response": {"subtype": "success", "request_id": request_id, "response": response}})
 
 
+def said(message):
+    """The text of a user message."""
+    content = message.get("message", {}).get("content")
+    if isinstance(content, str):
+        return content.strip()
+    return "".join(part.get("text", "") for part in content or [] if part.get("type") == "text").strip()
+
+
 def main():
     turn = 0
     waiting = None  # the tool use waiting for its permission
@@ -107,6 +115,12 @@ def main():
                     ],
                     "account": {"email": "someone@example.com", "subscriptionType": "max", "organization": ""},
                     "current_permission_mode": "default",
+                    "commands": [
+                        {"name": "clear", "description": "Clear the conversation", "argumentHint": ""},
+                        {"name": "compact", "description": "Compact the conversation", "argumentHint": "[instructions]"},
+                        {"name": "context", "description": "Show the context's use", "argumentHint": ""},
+                        {"name": "__remote-workflow", "description": "plumbing", "argumentHint": ""},
+                    ],
                     "remote_control_available": True,
                 })
                 send({"type": "system", "subtype": "init", "session_id": SESSION,
@@ -142,6 +156,14 @@ def main():
                 "unifiedWindows": {"seven_day": {"utilization": 0.12, "resetsAt": 4102444800}}}})
             send({"type": "result", "subtype": "success", "is_error": False, "result": "done",
                   "session_id": SESSION, "total_cost_usd": 0.01})
+        elif kind == "user" and said(message) == "/clear":
+            send({"type": "conversation_reset", "new_conversation_id": str(uuid.uuid4()), "trigger": "clear"})
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})
+        elif kind == "user" and said(message) == "/context":
+            send({"type": "assistant", "parent_tool_use_id": None, "session_id": SESSION, "message": {
+                "id": str(uuid.uuid4()), "role": "assistant", "model": "<synthetic>",
+                "content": [{"type": "text", "text": "## Context Usage\n\n**Tokens:** 31.4k / 200k (16%)"}]}})
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})
         elif kind == "user":
             turn += 1
             tool_id = f"toolu_{turn}"
