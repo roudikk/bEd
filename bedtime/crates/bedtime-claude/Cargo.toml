@@ -8,7 +8,7 @@ description = "Claude Code in a panel: the claude program run as the Agent SDK r
 
 [dependencies]
 bedtime-host.workspace = true
-bedtime-ui = { workspace = true, features = ["markdown"] }
+bedtime-ui = { workspace = true, features = ["markdown", "syntax"] }
 bedtime-workbench = { workspace = true, features = ["persistence"] }
 bevy = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["derive"] }

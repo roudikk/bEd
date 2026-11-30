@@ -60,6 +60,8 @@ enum Asked {
     RemoteControl(bool),
     LogIn,
     LoggedIn,
+    /// The mode before, to go back to if it's refused.
+    Mode(String),
     Other(&'static str),
 }
 
@@ -277,8 +279,8 @@ pub fn set_model(world: &mut World, model: Option<String>) {
 
 pub fn set_mode(world: &mut World, mode: String) {
     let mut claude = world.resource_mut::<Claude>();
-    claude.mode = mode.clone();
-    claude.request(json!({ "subtype": "set_permission_mode", "mode": mode }), Asked::Other("set_permission_mode"));
+    let before = std::mem::replace(&mut claude.mode, mode.clone());
+    claude.request(json!({ "subtype": "set_permission_mode", "mode": mode }), Asked::Mode(before));
 }
 
 pub fn set_effort(world: &mut World, effort: Option<String>) {
@@ -394,7 +396,7 @@ fn take(world: &mut World, message: Value) {
                     claude.logged_out = false;
                     claude.transcript.note("Logged in", false);
                 }
-                Some(Asked::Other(_)) | None => {}
+                Some(Asked::Mode(_) | Asked::Other(_)) | None => {}
             }
         }
         "control_request" => {
@@ -479,6 +481,10 @@ fn answered_error(world: &mut World, asked: Asked, error: String) {
         }
         Asked::LogIn | Asked::LoggedIn => claude.transcript.note(format!("Log in: {error}"), true),
         Asked::Initialize => claude.error = Some(error),
+        Asked::Mode(before) => {
+            claude.mode = before;
+            claude.transcript.note(format!("Couldn't change the permission mode: {error}"), true);
+        }
         Asked::Other(what) => claude.transcript.note(format!("{what}: {error}"), true),
     }
 }

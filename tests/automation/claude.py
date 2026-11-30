@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as folder:
         answer = answers[-1]["response"]
         assert answer["request_id"] == "perm1", answer
         assert answer["response"]["behavior"] == "allow", answer
-        assert answer["response"]["updatedInput"] == {"command": "git status"}, answer
+        assert answer["response"]["updatedInput"]["command"].startswith("git status;"), answer
         assert "updatedPermissions" not in answer["response"], "Allow isn't Always Allow"
 
         # The usage it reported, in the status bar.
@@ -110,6 +110,11 @@ with tempfile.TemporaryDirectory() as folder:
         assert (Path(bed.config) / "claude-usage.json").exists()
         assert not (Path(os.environ.get("LOCALAPPDATA", folder)) / "bed" / "claude-usage.json").exists()
         bed.screenshot("claude-reply")
+        # Nothing wider than the panel: the message box's right edge in it.
+        panel = bed.find("Claude Code")["rect"]
+        box = [w for w in bed.widgets() if "Text" in (w["role"] or "") and "Input" in (w["role"] or "")][-1]["rect"]
+        files = bed.find("Close Claude Code")["rect"]
+        assert box[2] <= files[2] + 40, (box, files)
 
         # Remote Control: on, with a link.
         bed.click("Remote Control")

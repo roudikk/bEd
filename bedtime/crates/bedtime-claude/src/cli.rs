@@ -58,6 +58,10 @@ impl Launch {
             // Tool permission prompts come to bEd as `can_use_tool`.
             "--permission-prompt-tool",
             "stdio",
+            // Bypass permissions can be picked mid-conversation (as in
+            // Claude Code's app); without this, set_permission_mode
+            // refuses it. It isn't on unless picked.
+            "--allow-dangerously-skip-permissions",
         ]
         .map(str::to_owned)
         .to_vec();

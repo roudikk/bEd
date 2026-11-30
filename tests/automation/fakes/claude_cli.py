@@ -19,6 +19,8 @@ import uuid
 
 LOG = os.environ.get("CLAUDE_FAKE_LOG")
 SESSION = str(uuid.uuid4())
+# Long, as real ones are: its row must stay inside the panel.
+COMMAND = "git status; git diff --stat; Get-ChildItem -Force .bed | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize"
 
 
 def log(message):
@@ -54,6 +56,27 @@ def stream_text(message_id, text, then_tool=None):
     send({"type": "assistant", "message": {"id": message_id, "role": "assistant", "content": content},
           "parent_tool_use_id": None, "session_id": SESSION})
     event({"type": "message_stop"})
+
+
+def think(message_id, text):
+    event({"type": "message_start", "message": {"id": message_id}})
+    event({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}})
+    event({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": text}})
+    event({"type": "content_block_stop", "index": 0})
+    event({"type": "message_stop"})
+
+
+def read_file(message_id, tool_id, path):
+    """A Read that needs no permission, with its result."""
+    event({"type": "message_start", "message": {"id": message_id}})
+    event({"type": "content_block_start", "index": 0,
+           "content_block": {"type": "tool_use", "id": tool_id, "name": "Read", "input": {}}})
+    event({"type": "content_block_delta", "index": 0,
+           "delta": {"type": "input_json_delta", "partial_json": json.dumps({"file_path": path})}})
+    event({"type": "content_block_stop", "index": 0})
+    event({"type": "message_stop"})
+    send({"type": "user", "parent_tool_use_id": None, "session_id": SESSION, "message": {
+        "role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "# hi"}]}})
 
 
 def control_response(request_id, response):
@@ -104,7 +127,10 @@ def main():
                     "role": "user",
                     "content": [{"type": "tool_result", "tool_use_id": tool_id,
                                  "content": "On branch master\nnothing to commit, working tree clean"}]}})
-                stream_text(f"m{turn}b", "All clean.")
+                think(f"m{turn}t", "Clean tree; the README is all there is. Show the entry point.")
+                read_file(f"m{turn}r", f"toolu_{turn}r", "README.md")
+                stream_text(f"m{turn}b", "All clean. The entry point would be:\n\n```rust\n"
+                            "fn main() {\n    println!(\"hello\"); // greet\n}\n```")
             else:
                 send({"type": "user", "parent_tool_use_id": None, "session_id": SESSION, "message": {
                     "role": "user",
@@ -119,11 +145,12 @@ def main():
         elif kind == "user":
             turn += 1
             tool_id = f"toolu_{turn}"
-            stream_text(f"m{turn}a", "Let me look.", (tool_id, "Bash", {"command": "git status"}))
+            think(f"m{turn}0", "They want the status: run git status.")
+            stream_text(f"m{turn}a", "Let me look.", (tool_id, "Bash", {"command": COMMAND}))
             waiting = tool_id
             send({"type": "control_request", "request_id": f"perm{turn}", "request": {
                 "subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash",
-                "input": {"command": "git status"}, "tool_use_id": tool_id,
+                "input": {"command": COMMAND}, "tool_use_id": tool_id,
                 "permission_suggestions": [{"type": "addRules", "behavior": "allow", "destination": "localSettings",
                                             "rules": [{"toolName": "Bash", "ruleContent": "git status:*"}]}]}})
 

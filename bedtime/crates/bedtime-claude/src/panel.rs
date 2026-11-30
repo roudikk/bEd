@@ -10,7 +10,7 @@
 //! - The header: the conversation's title, Remote Control, past
 //!   conversations, and New.
 use crate::session::{self, Answer, Claude, Permission};
-use crate::transcript::{Item, Tool};
+use crate::transcript::Item;
 use bedtime_ui::{
     BuiltinIcon, LinksWorldExt as _, UiContext, egui,
     markdown::{MarkdownStyle, MarkdownView},
@@ -108,19 +108,20 @@ impl Panel for ClaudePanel {
                 .data(|data| data.get_temp::<f32>(composer_id))
                 .unwrap_or(context.metrics.font_size * 7.0);
             let transcript_height = (ui.available_height() - composer_height - 12.0).max(60.0);
+            // At most the panel's width: a vertical scroll area otherwise
+            // keeps the width of anything once laid out wider.
             egui::ScrollArea::vertical()
                 .id_salt("claude-transcript")
+                .max_width(width)
                 .max_height(transcript_height)
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    ui.set_max_width(width);
+                    ui.set_max_width(ui.available_width().min(width));
                     if claude.transcript.items.is_empty() {
                         empty(ui, &claude, &mut intents);
                     }
-                    for (index, item) in claude.transcript.items.iter().enumerate() {
-                        ui.push_id(index, |ui| draw_item(ui, context, item, index, &mut views, &mut intents));
-                    }
+                    draw_items(ui, context, &claude, &mut views, &mut intents);
                     let permissions = claude.permissions.clone();
                     for (index, permission) in permissions.iter().enumerate() {
                         ui.push_id(("permission", index), |ui| {
@@ -130,6 +131,7 @@ impl Panel for ClaudePanel {
                 });
             ui.add_space(6.0);
             let before = ui.cursor().min;
+            ui.set_max_width(width);
             composer(ui, context, &mut claude, &mut intents);
             let height = ui.cursor().min.y - before.y;
             ui.ctx().data_mut(|data| data.insert_temp(composer_id, height));
@@ -313,9 +315,167 @@ fn markdown(ui: &mut egui::Ui, context: &UiContext<'_>, key: usize, text: &str, 
     let wanted = hash(text);
     let entry = views.entry(key).or_insert_with(|| (0, MarkdownView::new("")));
     if entry.0 != wanted {
-        *entry = (wanted, MarkdownView::new(text).style(MarkdownStyle::Compact));
+        // Code blocks coloured as their fence says (plain text without one).
+        *entry = (wanted, MarkdownView::new(text).style(MarkdownStyle::Compact).code_language("text"));
     }
     entry.1.show(ui, context)
+}
+
+/// Steps: what Claude does on the way (thinking, tools), drawn small and
+/// quiet so what it says to you stands out.
+fn is_step(item: &Item) -> bool {
+    matches!(item, Item::Tool(_) | Item::Thinking(_))
+}
+
+/// The conversation: what you said, what Claude said, and between them its
+/// steps. A finished run of steps folds into one line ("Ran 3 commands,
+/// read 2 files"); the run it's on shows each step as it happens.
+fn draw_items(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    claude: &Claude,
+    views: &mut HashMap<usize, (u64, MarkdownView)>,
+    intents: &mut Vec<Intent>,
+) {
+    let items = &claude.transcript.items;
+    let mut index = 0;
+    while index < items.len() {
+        if !is_step(&items[index]) {
+            ui.push_id(index, |ui| draw_item(ui, context, &items[index], index, views, intents));
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < items.len() && is_step(&items[index]) {
+            index += 1;
+        }
+        let current = index == items.len() && claude.busy;
+        ui.add_space(2.0);
+        if index - start >= 2 && !current {
+            let title = vec![(summary(&items[start..index]), step_format(ui, StepTone::Quiet, false))];
+            folding(ui, ("steps", start), title, |ui| {
+                for (at, item) in items.iter().enumerate().take(index).skip(start) {
+                    ui.push_id(at, |ui| draw_step(ui, item, at, false));
+                }
+            });
+        } else {
+            for (at, item) in items.iter().enumerate().take(index).skip(start) {
+                let last = current && at + 1 == index;
+                ui.push_id(at, |ui| draw_step(ui, item, at, last));
+            }
+        }
+        ui.add_space(2.0);
+    }
+    // While Claude works and isn't waiting on you: a quiet line saying so.
+    if claude.busy && claude.permissions.is_empty() {
+        ui.add_space(4.0);
+        let size = step_size(ui);
+        ui.label(egui::RichText::new("Working…").italics().size(size).color(ui.visuals().weak_text_color()));
+    }
+}
+
+/// A run of steps in a line: "Ran 3 commands, read 2 files, thought".
+fn summary(items: &[Item]) -> String {
+    let mut counts: Vec<(&str, &str, usize)> = Vec::new();
+    for item in items {
+        let (one, many) = match item {
+            Item::Thinking(_) => ("thought", "thought"),
+            Item::Tool(tool) => match tool.name.as_str() {
+                "Bash" | "PowerShell" => ("ran a command", "ran {} commands"),
+                "Read" | "NotebookRead" => ("read a file", "read {} files"),
+                "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ("edited a file", "edited {} files"),
+                "Grep" | "Glob" | "WebSearch" | "ToolSearch" => ("searched", "searched {} times"),
+                "WebFetch" => ("fetched a page", "fetched {} pages"),
+                "Task" | "Agent" => ("ran an agent", "ran {} agents"),
+                "TodoWrite" | "TaskCreate" | "TaskUpdate" => ("updated the to-dos", "updated the to-dos"),
+                _ => ("used a tool", "used {} tools"),
+            },
+            _ => continue,
+        };
+        match counts.iter_mut().find(|entry| entry.0 == one) {
+            Some(entry) => entry.2 += 1,
+            None => counts.push((one, many, 1)),
+        }
+    }
+    let text = counts
+        .iter()
+        .map(|(one, many, n)| if *n == 1 { (*one).to_owned() } else { many.replace("{}", &n.to_string()) })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StepTone {
+    Quiet,
+    Running,
+    Failed,
+}
+
+fn step_size(ui: &egui::Ui) -> f32 {
+    egui::TextStyle::Body.resolve(ui.style()).size * 0.88
+}
+
+fn step_format(ui: &egui::Ui, tone: StepTone, mono: bool) -> egui::TextFormat {
+    let visuals = ui.visuals();
+    let color = match tone {
+        StepTone::Quiet => visuals.weak_text_color(),
+        StepTone::Running => visuals.text_color(),
+        StepTone::Failed => visuals.error_fg_color,
+    };
+    let size = step_size(ui);
+    let font_id = if mono { egui::FontId::monospace(size * 0.95) } else { egui::FontId::proportional(size) };
+    egui::TextFormat { font_id, color, ..Default::default() }
+}
+
+/// One step: thinking, or a tool with what it's about; open, its input
+/// and what came back. `last`: the one Claude's on now, a shade brighter.
+fn draw_step(ui: &mut egui::Ui, item: &Item, index: usize, last: bool) {
+    match item {
+        Item::Thinking(text) => {
+            let tone = if last { StepTone::Running } else { StepTone::Quiet };
+            let mut format = step_format(ui, tone, false);
+            format.italics = true;
+            folding(ui, ("thinking", index), vec![("Thinking".into(), format)], |ui| {
+                let size = step_size(ui);
+                let color = ui.visuals().weak_text_color();
+                ui.add(egui::Label::new(egui::RichText::new(text).italics().size(size).color(color)).wrap());
+            });
+        }
+        Item::Tool(tool) => {
+            let tone = if tool.error {
+                StepTone::Failed
+            } else if tool.result.is_none() && last {
+                StepTone::Running
+            } else {
+                StepTone::Quiet
+            };
+            let mut title = vec![(tool.name.clone(), step_format(ui, tone, false))];
+            let summary = tool.summary();
+            if !summary.is_empty() {
+                title.push((format!("  {summary}"), step_format(ui, StepTone::Quiet, true)));
+            }
+            folding(ui, ("tool", index), title, |ui| {
+                match tool.name.as_str() {
+                    "Edit" | "MultiEdit" => diff(ui, &tool.input),
+                    "Write" => code(ui, tool.input.get("content").and_then(Value::as_str).unwrap_or_default(), 30),
+                    "Bash" | "PowerShell" => {
+                        code(ui, tool.input.get("command").and_then(Value::as_str).unwrap_or_default(), 30)
+                    }
+                    _ if !tool.input.is_null() => {
+                        code(ui, &serde_json::to_string_pretty(&tool.input).unwrap_or_default(), 20)
+                    }
+                    _ => {}
+                }
+                if let Some(result) = &tool.result {
+                    ui.add_space(4.0);
+                    code(ui, result, 40);
+                }
+            });
+        }
+        _ => {}
+    }
 }
 
 fn draw_item(
@@ -330,7 +490,7 @@ fn draw_item(
     let rounding = context.metrics.rounding.max(6.0);
     match item {
         Item::User(text) => {
-            ui.add_space(6.0);
+            ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 egui::Frame::NONE
                     .fill(visuals.selection.stroke.color.gamma_multiply(0.16))
@@ -341,72 +501,50 @@ fn draw_item(
                         ui.add(egui::Label::new(text).wrap().selectable(true));
                     });
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
         }
         Item::Text(text) => {
+            ui.add_space(4.0);
             if let Some(link) = markdown(ui, context, index, text, views) {
                 intents.push(Intent::Open(link));
             }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
         }
-        Item::Thinking(text) => {
-            egui::CollapsingHeader::new(egui::RichText::new("Thinking").weak().italics())
-                .id_salt(("thinking", index))
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
-                });
-        }
-        Item::Tool(tool) => draw_tool(ui, tool, index),
         Item::Note { text, error } => {
             let color = if *error { visuals.error_fg_color } else { visuals.weak_text_color() };
-            ui.add(egui::Label::new(egui::RichText::new(text).small().color(color)).wrap());
+            let size = step_size(ui);
+            ui.add(egui::Label::new(egui::RichText::new(text).size(size).color(color)).wrap());
             ui.add_space(4.0);
         }
+        Item::Tool(_) | Item::Thinking(_) => draw_step(ui, item, index, false),
     }
 }
 
-/// A tool Claude used: its name and what it's about, folded open to its
-/// input and what came back.
-fn draw_tool(ui: &mut egui::Ui, tool: &Tool, index: usize) {
-    let visuals = ui.visuals().clone();
-    let summary = tool.summary();
-    let mut title = egui::text::LayoutJob::default();
-    let body = egui::TextStyle::Body.resolve(ui.style());
-    let mono = egui::TextStyle::Monospace.resolve(ui.style());
-    let tone = match (&tool.result, tool.error) {
-        (_, true) => visuals.error_fg_color,
-        (None, _) => visuals.weak_text_color(),
-        (Some(_), false) => visuals.text_color(),
-    };
-    title.append(&tool.name, 0.0, egui::TextFormat { font_id: body.clone(), color: tone, ..Default::default() });
-    if !summary.is_empty() {
-        title.append(
-            &summary,
-            8.0,
-            egui::TextFormat { font_id: mono.clone(), color: visuals.weak_text_color(), ..Default::default() },
-        );
-    }
-    title.wrap.max_rows = 1;
-    title.wrap.break_anywhere = true;
-    egui::CollapsingHeader::new(title)
-        .id_salt(("tool", index))
-        .default_open(false)
-        .show(ui, |ui| {
-            match tool.name.as_str() {
-                "Edit" | "MultiEdit" => diff(ui, &tool.input),
-                "Write" => code(ui, tool.input.get("content").and_then(Value::as_str).unwrap_or_default(), 30),
-                "Bash" | "PowerShell" => code(ui, tool.input.get("command").and_then(Value::as_str).unwrap_or_default(), 30),
-                _ if !tool.input.is_null() => {
-                    code(ui, &serde_json::to_string_pretty(&tool.input).unwrap_or_default(), 20)
-                }
-                _ => {}
-            }
-            if let Some(result) = &tool.result {
-                ui.add_space(4.0);
-                code(ui, result, 40);
-            }
-        });
+/// A folded row: an arrow and its title on one line, cut with an ellipsis
+/// at the panel's edge (a title wider than the panel would widen the
+/// scroll area, and everything in it), opening to `body`. Clicking the
+/// title opens it too.
+fn folding(ui: &mut egui::Ui, id: (&str, usize), title: Vec<(String, egui::TextFormat)>, body: impl FnOnce(&mut egui::Ui)) {
+    use egui::collapsing_header::{CollapsingState, paint_default_icon};
+    let id = ui.make_persistent_id(id);
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let header = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        state.show_toggle_button(ui, paint_default_icon);
+        let room = ui.available_width().max(20.0);
+        let mut job = egui::text::LayoutJob::default();
+        for (text, format) in title {
+            job.append(&text, 0.0, format);
+        }
+        // One row, cut at the room left. `truncate` too: in a horizontal
+        // row a Label otherwise lays text out whole (TextWrapMode::Extend),
+        // whatever the job says.
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        if ui.add(egui::Label::new(job).truncate().sense(egui::Sense::click())).clicked() {
+            state.toggle(ui);
+        }
+    });
+    state.show_body_indented(&header.response, ui, body);
 }
 
 /// Monospace text in a box, at most `lines` of it.
@@ -643,7 +781,7 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
                     ui.add(
                         egui::TextEdit::multiline(&mut claude.input)
                             .id(input_id())
-                            .hint_text(if busy { "Claude is working… a message now waits its turn" } else { "Ask Claude to explain, fix or build something…" })
+                            .hint_text("Ask Claude to explain, fix or build something…")
                             .desired_rows(2)
                             .desired_width(room)
                             .frame(egui::Frame::NONE),
