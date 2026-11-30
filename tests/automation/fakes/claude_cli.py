@@ -125,6 +125,13 @@ def main():
                 })
                 send({"type": "system", "subtype": "init", "session_id": SESSION,
                       "permissionMode": "default", "model": "claude-opus"})
+            elif subtype == "interrupt":
+                # As Claude Code ends an interrupted turn: an error result.
+                control_response(message["request_id"], {})
+                if waiting:
+                    waiting = None
+                    send({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                          "session_id": SESSION})
             elif subtype == "remote_control":
                 control_response(message["request_id"], {
                     "session_url": "https://claude.ai/code/session_fake" if request.get("enabled") else None,
@@ -162,6 +169,10 @@ def main():
             think(str(uuid.uuid4()), "")
             stream_text(str(uuid.uuid4()), "Got the image and the file.")
             send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})
+        elif kind == "user" and said(message) == "keep going":
+            # A turn that goes on until it's interrupted.
+            stream_text(str(uuid.uuid4()), "Working on it")
+            waiting = "slow"
         elif kind == "user" and said(message) == "/clear":
             send({"type": "conversation_reset", "new_conversation_id": str(uuid.uuid4()), "trigger": "clear"})
             send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})

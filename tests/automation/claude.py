@@ -233,6 +233,13 @@ with tempfile.TemporaryDirectory() as folder:
         bed.key("Primary+A")
         bed.key("Backspace")
 
+        # Stop while Claude writes: "Interrupted", not an error.
+        write(bed, "keep going")
+        until(bed, lambda: said(bed, "claude: Working on it") and report(bed)["busy"], "Claude writing")
+        bed.click("stop")
+        until(bed, lambda: said(bed, "note: Interrupted") and not report(bed)["busy"], "interrupted")
+        assert not any("stopped" in item or "error_during" in item for item in report(bed)["items"]), report(bed)["items"]
+
         # Sessions: a second one, asking something, while the first is shown.
         bed.click("plus")
         until(bed, lambda: len(report(bed)["sessions"]) == 2 and report(bed)["active"] == 1, "a second session")

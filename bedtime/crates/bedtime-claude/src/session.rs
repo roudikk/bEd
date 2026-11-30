@@ -108,6 +108,9 @@ pub struct Session {
     pub title: Option<String>,
     /// It finished (or asked something) while another was shown.
     pub unread: bool,
+    /// Stop was pressed: the turn's end (an error, to Claude Code) is an
+    /// interruption, not a failure.
+    interrupting: bool,
 }
 
 impl Session {
@@ -399,6 +402,9 @@ pub fn interrupt(world: &mut World) {
             cli.respond(&permission.request, json!({ "behavior": "deny", "message": "The user interrupted.", "interrupt": true }));
         }
     }
+    if claude.busy {
+        claude.interrupting = true;
+    }
     claude.request(json!({ "subtype": "interrupt" }), Asked::Other("interrupt"));
 }
 
@@ -649,15 +655,28 @@ fn take(world: &mut World, index: usize, message: Value) {
             let mut logged_out = false;
             let session = &mut claude.sessions[index];
             session.busy = false;
+            let interrupted = std::mem::take(&mut session.interrupting);
             if message.get("is_error").and_then(Value::as_bool) == Some(true) {
-                let text = message
-                    .get("result")
-                    .and_then(Value::as_str)
-                    .or_else(|| message.get("subtype").and_then(Value::as_str))
-                    .unwrap_or("Claude Code stopped with an error")
-                    .to_owned();
-                logged_out = text.contains("authenticate") || text.contains("/login") || text.contains("OAuth");
-                session.transcript.note(text, true);
+                let subtype = message.get("subtype").and_then(Value::as_str).unwrap_or_default();
+                if interrupted && subtype == "error_during_execution" {
+                    // Stop, as Claude Code says it.
+                    session.transcript.note("Interrupted", false);
+                } else {
+                    let text = message
+                        .get("result")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| match subtype {
+                            "error_max_turns" => "Claude Code stopped: it reached its turn limit".into(),
+                            "error_max_budget_usd" => "Claude Code stopped: it reached its spending limit".into(),
+                            "error_during_execution" => "Claude Code stopped with an error".into(),
+                            "" => "Claude Code stopped with an error".into(),
+                            other => format!("Claude Code stopped: {}", other.replace('_', " ")),
+                        });
+                    logged_out = text.contains("authenticate") || text.contains("/login") || text.contains("OAuth");
+                    session.transcript.note(text, true);
+                }
             }
             if logged_out {
                 claude.logged_out = true;
