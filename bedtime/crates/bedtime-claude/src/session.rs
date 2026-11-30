@@ -99,8 +99,10 @@ pub struct Session {
     asked: HashMap<String, Asked>,
     /// Typed in the box.
     pub input: String,
-    /// Images to go with the next message: (media type, base64, name).
-    pub images: Vec<(String, String, String)>,
+    /// What the box mentions (files, folders, images), as Copilot Chat's.
+    pub attachments: Vec<bedtime_copilot::composer::Attachment>,
+    /// Attachments just added, to mention at the caret (the box does).
+    pub mention: Vec<usize>,
     /// A conversation to continue when it next starts.
     resume: Option<String>,
     pub title: Option<String>,
@@ -171,6 +173,8 @@ pub struct Claude {
     pub missing: bool,
     /// The sessions list is open.
     pub listing: bool,
+    /// `@`: the folder's files and folders to mention.
+    pub picker: bedtime_copilot::composer::ContextPicker,
 }
 
 impl Default for Claude {
@@ -184,6 +188,7 @@ impl Default for Claude {
             logged_out: false,
             missing: false,
             listing: false,
+            picker: Default::default(),
         }
     }
 }
@@ -345,23 +350,19 @@ pub fn resume(world: &mut World, id: String, title: String) {
 /// Send what's typed (and the images) in the shown conversation.
 pub fn send(world: &mut World) {
     start(world);
+    let root = world.get_resource::<Root>().map(|root| root.0.clone());
     let mut claude = world.resource_mut::<Claude>();
     let text = claude.input.trim().to_owned();
-    if text.is_empty() && claude.images.is_empty() {
+    if text.is_empty() {
         return;
     }
-    let images: Vec<_> = std::mem::take(&mut claude.images)
-        .into_iter()
-        .map(|(media, data, _)| (media, data))
-        .collect();
+    let content = crate::message::content(&text, &claude.attachments, root.as_deref());
     let Some(cli) = &claude.cli else { return };
-    cli.say(&text, &images);
+    cli.say(content);
     claude.input.clear();
-    let shown = if images.is_empty() {
-        text
-    } else {
-        format!("{text}\n\n*{} image{}*", images.len(), if images.len() == 1 { "" } else { "s" })
-    };
+    claude.attachments.clear();
+    // What you wrote, mentions as written (`@main.rs`, `@Image 1`).
+    let shown = text.replace('\u{a0}', " ");
     if claude.title.is_none() && !shown.starts_with('/') {
         claude.title = Some(shown.lines().next().unwrap_or_default().chars().take(60).collect());
     }

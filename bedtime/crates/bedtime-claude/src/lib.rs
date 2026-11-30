@@ -19,6 +19,7 @@
 //!   and the status bar; and your account, with Log In when it's needed.
 mod cli;
 mod history;
+mod message;
 mod panel;
 mod session;
 mod status;

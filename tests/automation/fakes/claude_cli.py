@@ -156,6 +156,10 @@ def main():
                 "unifiedWindows": {"seven_day": {"utilization": 0.12, "resetsAt": 4102444800}}}})
             send({"type": "result", "subtype": "success", "is_error": False, "result": "done",
                   "session_id": SESSION, "total_cost_usd": 0.01})
+        elif kind == "user" and any(part.get("type") == "image" for part in message["message"]["content"]
+                                    if isinstance(message["message"]["content"], list)):
+            stream_text(str(uuid.uuid4()), "Got the image and the file.")
+            send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})
         elif kind == "user" and said(message) == "/clear":
             send({"type": "conversation_reset", "new_conversation_id": str(uuid.uuid4()), "trigger": "clear"})
             send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})

@@ -23,7 +23,7 @@
 pub mod chat;
 mod commands;
 pub mod composer;
-mod mentions;
+pub mod mentions;
 pub mod tools;
 pub mod documents;
 pub mod inline;

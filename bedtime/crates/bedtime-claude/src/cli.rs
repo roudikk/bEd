@@ -175,15 +175,8 @@ impl Cli {
         let _ = stdin.flush();
     }
 
-    /// A user message: text, and images (`(media type, base64)`).
-    pub fn say(&self, text: &str, images: &[(String, String)]) {
-        let mut content: Vec<Value> = images
-            .iter()
-            .map(|(media, data)| {
-                json!({ "type": "image", "source": { "type": "base64", "media_type": media, "data": data } })
-            })
-            .collect();
-        content.push(json!({ "type": "text", "text": text }));
+    /// A user message: its content blocks (text and images, in order).
+    pub fn say(&self, content: Vec<Value>) {
         self.send(&json!({
             "type": "user",
             "message": { "role": "user", "content": content },

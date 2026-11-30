@@ -33,7 +33,7 @@ impl Attachment {
         }
     }
 
-    fn path(&self) -> Option<&Path> {
+    pub fn path(&self) -> Option<&Path> {
         match self {
             Self::File(path) | Self::Folder(path) => Some(path),
             Self::Image(_) => None,
@@ -72,7 +72,7 @@ pub fn labels(attachments: &[Attachment]) -> Vec<String> {
 pub(crate) const NO_BREAK: &str = "\u{a0}";
 
 /// `label` as written out (its no-break spaces back as spaces).
-pub(crate) fn spaced(label: &str) -> String {
+pub fn spaced(label: &str) -> String {
     label.replace(NO_BREAK, " ")
 }
 
@@ -123,7 +123,8 @@ impl ImageAttachment {
         })
     }
 
-    #[cfg(test)]
+    /// An image without pixels, for tests (this crate's and others').
+    #[doc(hidden)]
     pub fn test(name: &str, url: &str) -> Self {
         Self {
             name: name.into(),
@@ -233,8 +234,12 @@ pub fn is_image(path: &Path) -> bool {
 
 /// The next image's name: `Image 1`, `Image 2`…
 pub fn next_image_name(chat: &Chat) -> String {
-    let taken = chat
-        .attachments
+    next_image_name_in(&chat.attachments)
+}
+
+/// The next free `Image N` among `attachments`.
+pub fn next_image_name_in(attachments: &[Attachment]) -> String {
+    let taken = attachments
         .iter()
         .filter_map(|a| match a {
             Attachment::Image(image) => image.name.strip_prefix("Image ")?.parse::<usize>().ok(),
@@ -249,23 +254,29 @@ pub fn next_image_name(chat: &Chat) -> String {
 /// images as images, folders and other files as context; one already
 /// there is mentioned again, not added twice.
 pub fn add_paths(chat: &mut Chat, paths: &[PathBuf]) -> Vec<String> {
+    add_paths_to(&mut chat.attachments, &mut chat.mention, paths)
+}
+
+/// [`add_paths`] for any composer: `attachments`, and `mention`, the ones
+/// to mention at the caret.
+pub fn add_paths_to(attachments: &mut Vec<Attachment>, mention: &mut Vec<usize>, paths: &[PathBuf]) -> Vec<String> {
     let mut problems = Vec::new();
     for path in paths {
-        let present = chat.attachments.iter().position(|a| match a {
+        let present = attachments.iter().position(|a| match a {
             Attachment::File(p) | Attachment::Folder(p) => p == path,
             Attachment::Image(image) => image.source == path.display().to_string(),
         });
         if let Some(index) = present {
-            chat.mention.push(index);
+            mention.push(index);
             continue;
         }
         if path.is_dir() {
-            chat.attachments.push(Attachment::Folder(path.clone()));
+            attachments.push(Attachment::Folder(path.clone()));
         } else if is_image(path) {
             match ImageAttachment::from_file(path) {
                 Ok(mut image) => {
-                    image.name = next_image_name(chat);
-                    chat.attachments.push(Attachment::Image(image));
+                    image.name = next_image_name_in(attachments);
+                    attachments.push(Attachment::Image(image));
                 }
                 Err(error) => {
                     problems.push(format!("{}: {error}", name_of(path)));
@@ -273,9 +284,9 @@ pub fn add_paths(chat: &mut Chat, paths: &[PathBuf]) -> Vec<String> {
                 }
             }
         } else {
-            chat.attachments.push(Attachment::File(path.clone()));
+            attachments.push(Attachment::File(path.clone()));
         }
-        chat.mention.push(chat.attachments.len() - 1);
+        mention.push(attachments.len() - 1);
     }
     problems
 }

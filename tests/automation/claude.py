@@ -8,13 +8,15 @@ shows in the status bar; Remote Control turns on and gives a link.
 What bEd sent is checked in the fake's log: the permission's answer, with
 the input, and the remote_control request."""
 import json
+import struct
+import zlib
 import os
 import stat
 import sys
 import tempfile
 import time
 from pathlib import Path
-from bed import Bed
+from bed import DOCUMENT_END, Bed
 
 ROOT = Path(__file__).resolve().parent
 FAKE = ROOT / "fakes" / "claude_cli.py"
@@ -43,6 +45,21 @@ def wrapper(folder, log):
         path.write_text(f'#!/bin/sh\nCLAUDE_FAKE_LOG="{log}" exec "{sys.executable}" -u "{FAKE}" "$@"\n')
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
+
+
+def png(width, height):
+    """A small picture to attach: an orange square."""
+    raw = b"".join(b"\x00" + bytes([200, 80, 40, 255]) * width for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def message_box(bed):
+    return [w for w in bed.widgets() if "Text" in (w["role"] or "") and "Input" in (w["role"] or "")][-1]
 
 
 def sent(log):
@@ -77,6 +94,7 @@ with tempfile.TemporaryDirectory() as folder:
     project = Path(folder) / "project"
     project.mkdir()
     (project / "README.md").write_text("# hi\n", encoding="utf-8")
+    (project / "shot.png").write_bytes(png(8, 8))
     settings = {"claude.path": json.dumps(str(program))}
     with Bed(project, settings=settings, name="claude") as bed:
         bed.invoke("claude.panel")
@@ -156,6 +174,32 @@ with tempfile.TemporaryDirectory() as folder:
         bed.key("Enter")
         until(bed, lambda: report(bed)["items"] == ["note: Conversation cleared"], "cleared")
 
+        # A file and an image dropped on the panel: chips in the box, sent
+        # as @path (Claude Code reads it) and as an image block.
+        add = bed.find("@ Add Context")["rect"]
+        bed.drop_files([project / "README.md", project / "shot.png"], ((add[0] + add[2]) / 2, add[1] - 60))
+        until(bed, lambda: "@README.md" in (message_box(bed).get("value") or ""), "the file mentioned in the box")
+        bed.screenshot("claude-attachments")
+        bed.click(message_box(bed))
+        bed.key(DOCUMENT_END)
+        bed.type("what are these")
+        bed.key("Enter")
+        until(bed, lambda: said(bed, "claude: Got the image and the file."), "Claude got them")
+        message = [m for m in sent(log) if m.get("type") == "user"][-1]["message"]["content"]
+        assert any(part.get("type") == "image" and part["source"]["media_type"] == "image/png" for part in message), message
+        text = " ".join(part.get("text", "") for part in message if part.get("type") == "text")
+        assert "@README.md" in text and "[Image 1]" in text, text
+
+        # The / list shows several commands at once, not a sliver.
+        bed.click(message_box(bed))
+        bed.type("/c")
+        until(bed, lambda: bed.exists("/clear") and bed.exists("/compact") and bed.exists("/context"),
+              "the /c commands, all in view")
+        bed.screenshot("claude-commands-all")
+        bed.key("Escape")
+        bed.key("Backspace")
+        bed.key("Backspace")
+
         # Sessions: a second one, asking something, while the first is shown.
         bed.click("plus")
         until(bed, lambda: len(report(bed)["sessions"]) == 2 and report(bed)["active"] == 1, "a second session")
@@ -164,7 +208,7 @@ with tempfile.TemporaryDirectory() as folder:
         bed.click("history")
         until(bed, lambda: report(bed)["listing"], "the sessions list")
         bed.screenshot("claude-sessions")
-        bed.click("New session")
+        bed.click("@README.md @Image 1 what are these")
         until(bed, lambda: report(bed)["active"] == 0 and not report(bed)["listing"], "back in the first")
         assert report(bed)["sessions"][1] == "Second session here: NeedsYou", report(bed)["sessions"]
 

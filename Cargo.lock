@@ -607,6 +607,7 @@ dependencies = [
 name = "bedtime-claude"
 version = "0.1.0"
 dependencies = [
+ "bedtime-copilot",
  "bedtime-host",
  "bedtime-ui",
  "bedtime-workbench",

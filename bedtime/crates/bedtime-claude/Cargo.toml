@@ -7,6 +7,7 @@ license.workspace = true
 description = "Claude Code in a panel: the claude program run as the Agent SDK runs it, with permission prompts, Remote Control, past conversations and usage"
 
 [dependencies]
+bedtime-copilot.workspace = true
 bedtime-host.workspace = true
 bedtime-ui = { workspace = true, features = ["markdown", "syntax"] }
 bedtime-workbench = { workspace = true, features = ["persistence"] }

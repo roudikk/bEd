@@ -15,7 +15,7 @@ use bedtime_ui::{
     BuiltinIcon, LinksWorldExt as _, UiContext, egui,
     markdown::{MarkdownStyle, MarkdownView},
 };
-use bedtime_workbench::{DraggedPaths, Panel, PanelFactoryPayload, PanelsAppExt as _, Root, ShowPanel};
+use bedtime_workbench::{Panel, PanelsAppExt as _, Root, ShowPanel};
 use bevy::prelude::*;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -92,6 +92,10 @@ enum Intent {
     Close(usize),
     /// A command picked from the `/` list: its name, in the box.
     Complete(String),
+    /// Ctrl+V with an image on the clipboard.
+    PasteImage,
+    /// `@`, or Add Context: the folder's files and folders to mention.
+    OpenPicker,
 }
 
 /// Claude Code's permission modes, as its desktop app names them.
@@ -108,7 +112,9 @@ impl Panel for ClaudePanel {
 
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, _panel: Entity) {
         let mut intents = Vec::new();
-        let dropped = take_drops(ui, ui.max_rect());
+        // Dropped files and images (from the tree or outside bEd), as
+        // Copilot Chat takes them, the drop shown while it hovers.
+        let dropped = bedtime_copilot::composer::take_drops(ui, ui.max_rect());
         if !dropped.is_empty() {
             intents.push(Intent::Dropped(dropped));
         }
@@ -168,6 +174,14 @@ impl Panel for ClaudePanel {
         // Views for items no longer there (a new conversation) go.
         let count = world.resource::<Claude>().transcript.items.len();
         views.retain(|index, _| *index < count || *index >= 1_000_000);
+        // The folder's files for @, once found.
+        {
+            let mut claude = world.resource_mut::<Claude>();
+            if let Some(found) = claude.picker.finding.as_ref().and_then(|task| task.try_recv().ok()) {
+                claude.picker.finding = None;
+                claude.picker.files = Some(found);
+            }
+        }
         world.resource_mut::<Views>().0 = views;
         world.resource_mut::<Views>().1 = past;
         for intent in intents {
@@ -205,25 +219,15 @@ impl Panel for ClaudePanel {
                     complete_at_end(ui.ctx());
                 }
                 Intent::Dropped(paths) => {
-                    let mentions: Vec<String> = paths
-                        .iter()
-                        .map(|path| {
-                            let shown = root
-                                .as_deref()
-                                .and_then(|root| path.strip_prefix(root).ok())
-                                .unwrap_or(path);
-                            let shown = shown.to_string_lossy().replace('\\', "/");
-                            if shown.contains(' ') { format!("@\"{shown}\"") } else { format!("@{shown}") }
-                        })
-                        .collect();
                     let mut claude = world.resource_mut::<Claude>();
-                    if !claude.input.is_empty() && !claude.input.ends_with([' ', '\n']) {
-                        claude.input.push(' ');
+                    let claude = &mut **claude;
+                    let problems = bedtime_copilot::composer::add_paths_to(&mut claude.attachments, &mut claude.mention, &paths);
+                    for problem in problems {
+                        claude.transcript.note(format!("Couldn't attach {problem}"), true);
                     }
-                    claude.input.push_str(&mentions.join(" "));
-                    claude.input.push(' ');
-                    ui.memory_mut(|memory| memory.request_focus(input_id()));
                 }
+                Intent::PasteImage => paste_image(world),
+                Intent::OpenPicker => open_picker(world),
             }
         }
     }
@@ -490,6 +494,48 @@ fn complete_at_end(ctx: &egui::Context) {
     ctx.memory_mut(|memory| memory.request_focus(input_id()));
 }
 
+/// Ctrl+V's image, if the clipboard has one: attached, mentioned at the
+/// caret (text pastes as text).
+fn paste_image(world: &mut World) {
+    let image = world
+        .get_resource_mut::<bedtime_workbench::Clipboard>()
+        .and_then(|mut clipboard| clipboard.read_image_if_present().ok().flatten());
+    let Some(image) = image else { return };
+    let mut claude = world.resource_mut::<Claude>();
+    let name = bedtime_copilot::composer::next_image_name_in(&claude.attachments);
+    match bedtime_copilot::composer::ImageAttachment::from_rgba(name, image.width, image.height, image.rgba) {
+        Ok(attachment) => {
+            claude.attachments.push(bedtime_copilot::composer::Attachment::Image(attachment));
+            let index = claude.attachments.len() - 1;
+            claude.mention.push(index);
+        }
+        Err(error) => claude.transcript.note(format!("Couldn't paste the image: {error}"), true),
+    }
+}
+
+/// `@`: the folder's files and folders, found the first time.
+fn open_picker(world: &mut World) {
+    let root = world.get_resource::<Root>().map(|root| root.0.clone());
+    let needs_files = {
+        let claude = world.resource::<Claude>();
+        claude.picker.files.is_none() && claude.picker.finding.is_none()
+    };
+    if needs_files && let Some(root) = root.clone() {
+        let walked = root.clone();
+        let task = world
+            .resource_mut::<bedtime_workbench::ManagedWork>()
+            .spawn_task(None, "Find the folder's files", move |_| bedtime_copilot::composer::project_entries(&walked));
+        if let Ok(task) = task {
+            world.resource_mut::<Claude>().picker.finding = Some(task);
+        }
+    }
+    let mut claude = world.resource_mut::<Claude>();
+    claude.picker.open = true;
+    claude.picker.query.clear();
+    claude.picker.selected = 0;
+    claude.picker.root = root;
+}
+
 fn markdown(ui: &mut egui::Ui, context: &UiContext<'_>, key: usize, text: &str, views: &mut HashMap<usize, (u64, MarkdownView)>) -> Option<String> {
     let wanted = hash(text);
     let entry = views.entry(key).or_insert_with(|| (0, MarkdownView::new("")));
@@ -676,9 +722,20 @@ fn draw_item(
                     .corner_radius(rounding)
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width() * 0.85);
-                        // Left-aligned in the bubble: the bubble's at the
-                        // right (a right-to-left layout), its lines aren't.
+                        // As wide as its text (up to most of the panel),
+                        // its lines left-aligned: the bubble's at the right
+                        // (a right-to-left layout), its lines aren't. Laid
+                        // out first for its width, since a left-to-right
+                        // layout in here would take all the room there is.
+                        let most = ui.available_width() * 0.85;
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let width = ui
+                            .painter()
+                            .layout(text.clone(), font, egui::Color32::WHITE, most)
+                            .size()
+                            .x
+                            .ceil();
+                        ui.set_width(width);
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.add(egui::Label::new(text).wrap().selectable(true));
                         });
@@ -933,6 +990,39 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
         log_in_prompt(ui, intents);
         ui.add_space(4.0);
     }
+    use bedtime_copilot::{composer::labels, mentions};
+    // What was added (picked, dropped, pasted): mentioned at the caret.
+    if !claude.mention.is_empty() {
+        let names = labels(&claude.attachments);
+        for index in std::mem::take(&mut claude.mention) {
+            if let Some(name) = names.get(index) {
+                mentions::insert(ui.ctx(), input_id(), &mut claude.input, name);
+            }
+        }
+        ui.memory_mut(|memory| memory.request_focus(input_id()));
+    }
+    let typing = ui.memory(|memory| memory.has_focus(input_id()));
+    // Ctrl+V: an image on the clipboard is attached (text pastes as text).
+    if typing
+        && ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Paste(text) if text.is_empty())
+                    || matches!(event, egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. } if modifiers.command)
+            })
+        })
+    {
+        intents.push(Intent::PasteImage);
+    }
+    // `@` at the start of a word: the files and folders to mention.
+    if typing
+        && ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Text(text) if text == "@")))
+        && (claude.input.is_empty() || claude.input.ends_with(char::is_whitespace))
+    {
+        ui.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Text(text) if text == "@")));
+        intents.push(Intent::OpenPicker);
+    }
+    // While the picker's open it has the keys (Enter picks, not sends).
+    let picking = claude.picker.open;
     // `/` lists Claude Code's commands and skills: Up and Down pick, Tab
     // completes, Enter runs one that takes nothing after it (else
     // completes it), Escape closes the list.
@@ -940,7 +1030,7 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
     let dismissed_id = egui::Id::new("claude-commands-dismissed");
     let choice_id = egui::Id::new("claude-commands-choice");
     let dismissed = ui.data(|data| data.get_temp::<String>(dismissed_id)).is_some_and(|text| text == claude.input);
-    let found: Vec<session::Command> = if focused && !dismissed {
+    let found: Vec<session::Command> = if focused && !dismissed && !picking {
         matching(&claude.commands, &claude.input).into_iter().cloned().collect()
     } else {
         Vec::new()
@@ -978,6 +1068,7 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
             ui.set_width(ui.available_width());
             // Enter sends; Shift+Enter is a new line.
             let enter = focused
+                && !picking
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             let busy = claude.busy;
             let side = context.metrics.font_size;
@@ -997,13 +1088,43 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
                 }
                 let room = ui.available_width().max(40.0);
                 ui.allocate_ui_with_layout(egui::vec2(room, 0.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut claude.input)
-                            .id(input_id())
-                            .hint_text("Ask Claude to explain, fix or build something…")
-                            .desired_rows(2)
-                            .desired_width(room)
-                            .frame(egui::Frame::NONE),
+                    // Mentions drawn as chips (as in Copilot Chat), removed whole.
+                    let shown: Vec<mentions::Mention> = {
+                        let names = labels(&claude.attachments);
+                        claude
+                            .attachments
+                            .iter_mut()
+                            .zip(names)
+                            .map(|(attachment, name)| mentions::Mention::of(attachment, name, ui.ctx()))
+                            .collect()
+                    };
+                    let names: Vec<&str> = shown.iter().map(|mention| mention.label.as_str()).collect();
+                    if focused {
+                        mentions::delete_whole(ui, input_id(), &mut claude.input, &names);
+                    }
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let ink = ui.visuals().text_color();
+                    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                        mentions::layout(ui, text.as_str(), &shown, font.clone(), ink, wrap)
+                    };
+                    let behind = ui.painter().add(egui::Shape::Noop);
+                    let output = egui::TextEdit::multiline(&mut claude.input)
+                        .id(input_id())
+                        .hint_text("Ask Claude to explain, fix or build something… (@ mentions a file; paste or drop images)")
+                        .desired_rows(2)
+                        .desired_width(room)
+                        .frame(egui::Frame::NONE)
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    mentions::decorate(
+                        ui,
+                        context,
+                        &output.galley,
+                        output.galley_pos,
+                        &claude.input,
+                        &shown,
+                        output.text_clip_rect,
+                        behind,
                     );
                 });
             });
@@ -1019,6 +1140,13 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
             };
             ui.with_layout(layout, |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
+                if ui
+                    .add(egui::Button::new(egui::RichText::new("@ Add Context").small()).corner_radius(4.0))
+                    .on_hover_text("Files and folders of this folder (or type @)")
+                    .clicked()
+                {
+                    intents.push(Intent::OpenPicker);
+                }
                 let mode = MODES
                     .iter()
                     .find(|(key, ..)| *key == claude.mode)
@@ -1080,6 +1208,13 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
     if !found.is_empty() {
         command_list(ui, &found, choice, moved, frame.response.rect, intents);
     }
+    let mut picked = Vec::new();
+    bedtime_copilot::composer::draw_picker(ui, &mut claude.picker, frame.response.rect, &mut picked);
+    for intent in picked {
+        if let bedtime_copilot::composer::ComposerIntent::Add(path) = intent {
+            intents.push(Intent::Dropped(vec![path]));
+        }
+    }
 }
 
 /// The `/` list, above the message box (`at`), as wide as it.
@@ -1099,12 +1234,17 @@ fn command_list(
         .show(ui.ctx(), |ui| {
             // Opaque, whatever the theme's translucency: the conversation
             // mustn't show through the names.
-            let frame = egui::Frame::popup(ui.style()).fill(ui.visuals().window_fill.to_opaque());
+            let [r, g, b, _] = ui.visuals().window_fill.to_srgba_unmultiplied();
+            let frame = egui::Frame::popup(ui.style()).fill(egui::Color32::from_rgb(r, g, b));
             // As wide as the box, margins and border included.
             let inset = frame.total_margin().sum().x;
             frame.show(ui, |ui| {
                 ui.set_width((at.width() - inset).max(40.0));
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                // Up to 8 rows tall, whatever the area's size last frame
+                // (a scroll area in a popup otherwise shrinks to a row).
+                let row = ui.spacing().interact_size.y + 4.0 + ui.spacing().item_spacing.y;
+                let tall = row * found.len().min(8) as f32;
+                egui::ScrollArea::vertical().min_scrolled_height(tall).max_height(tall).show(ui, |ui| {
                     let small = egui::TextStyle::Body.resolve(ui.style()).size * 0.85;
                     for (index, command) in found.iter().enumerate() {
                         let width = ui.available_width();
@@ -1114,8 +1254,11 @@ fn command_list(
                         );
                         let name = format!("/{}", command.name);
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
-                        if index == choice || response.hovered() {
+                        // The picked one lit; another under the pointer, a shade.
+                        if index == choice {
                             ui.painter().rect_filled(rect, 4.0, visuals.selection.bg_fill.gamma_multiply(0.6));
+                        } else if response.hovered() {
+                            ui.painter().rect_filled(rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
                         }
                         if index == choice && moved {
                             response.scroll_to_me(None);
@@ -1163,25 +1306,4 @@ fn command_list(
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
-
-/// Files dropped on the panel, from the file tree or outside bEd.
-fn take_drops(ui: &egui::Ui, panel: egui::Rect) -> Vec<PathBuf> {
-    let ctx = ui.ctx();
-    if !ctx.pointer_latest_pos().is_some_and(|at| panel.contains(at)) {
-        return Vec::new();
-    }
-    let dropped: Vec<PathBuf> =
-        ui.input(|input| input.raw.dropped_files.iter().map(|file| file.path().to_owned()).collect());
-    if !dropped.is_empty() {
-        return dropped;
-    }
-    let tree = egui::DragAndDrop::payload::<PanelFactoryPayload>(ctx).and_then(|payload| payload.content::<DraggedPaths>());
-    let Some(tree) = tree else { return Vec::new() };
-    PanelFactoryPayload::reserve_for_content(ctx);
-    if ui.input(|input| input.pointer.primary_released()) {
-        egui::DragAndDrop::take_payload::<PanelFactoryPayload>(ctx);
-        return tree.paths.clone();
-    }
-    Vec::new()
 }
