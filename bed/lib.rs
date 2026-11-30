@@ -65,6 +65,9 @@ impl PluginGroup for BedPlugins {
             // GitHub Copilot: ghost text in the editor, its status item
             // and Copilot Chat.
             .add(bedtime::copilot::CopilotPlugin)
+            // Claude Code: its panel, permission prompts, Remote Control
+            // and usage.
+            .add(bedtime::claude::ClaudePlugin)
             .add(bedtime::compose::ComposePreviewPlugin)
             .add(bedtime::hex::HexPlugin)
             .add(bedtime::image::ImagePlugin)

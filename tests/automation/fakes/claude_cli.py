@@ -1,0 +1,132 @@
+"""A fake `claude` for tests/automation/claude.py: it speaks Claude Code's
+stream-json over stdin and stdout as `claude -p --input-format stream-json
+--output-format stream-json --permission-prompt-tool stdio` does, scripted:
+
+- `initialize` is answered with two models, an account and Remote Control
+  available; `remote_control` with a session URL.
+- Each message gets: a streamed "Let me look." and a Bash tool use
+  (`git status`), whose permission is asked (`can_use_tool`); allowed, the
+  tool's result and a streamed "All clean." follow (denied, "Not run."),
+  then a rate limit report (34% of the 5 hours, 12% of the week) and the
+  result.
+
+What it receives is logged, one JSON object a line, to the file named by
+CLAUDE_FAKE_LOG, if set."""
+import json
+import os
+import sys
+import uuid
+
+LOG = os.environ.get("CLAUDE_FAKE_LOG")
+SESSION = str(uuid.uuid4())
+
+
+def log(message):
+    if LOG:
+        with open(LOG, "a", encoding="utf-8") as file:
+            file.write(json.dumps(message) + "\n")
+
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def event(event):
+    send({"type": "stream_event", "event": event, "parent_tool_use_id": None, "session_id": SESSION})
+
+
+def stream_text(message_id, text, then_tool=None):
+    event({"type": "message_start", "message": {"id": message_id}})
+    event({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    for word in text.split(" "):
+        event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word + " "}})
+    event({"type": "content_block_stop", "index": 0})
+    content = [{"type": "text", "text": text}]
+    if then_tool:
+        tool_id, name, tool_input = then_tool
+        event({"type": "content_block_start", "index": 1,
+               "content_block": {"type": "tool_use", "id": tool_id, "name": name, "input": {}}})
+        event({"type": "content_block_delta", "index": 1,
+               "delta": {"type": "input_json_delta", "partial_json": json.dumps(tool_input)}})
+        event({"type": "content_block_stop", "index": 1})
+        content.append({"type": "tool_use", "id": tool_id, "name": name, "input": tool_input})
+    send({"type": "assistant", "message": {"id": message_id, "role": "assistant", "content": content},
+          "parent_tool_use_id": None, "session_id": SESSION})
+    event({"type": "message_stop"})
+
+
+def control_response(request_id, response):
+    send({"type": "control_response",
+          "response": {"subtype": "success", "request_id": request_id, "response": response}})
+
+
+def main():
+    turn = 0
+    waiting = None  # the tool use waiting for its permission
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        log(message)
+        kind = message.get("type")
+        if kind == "control_request":
+            request = message["request"]
+            subtype = request.get("subtype")
+            if subtype == "initialize":
+                control_response(message["request_id"], {
+                    "models": [
+                        {"value": "default", "displayName": "Default (recommended)", "description": "Opus",
+                         "supportedEffortLevels": ["low", "medium", "high"]},
+                        {"value": "haiku", "displayName": "Haiku", "description": "Fastest",
+                         "supportedEffortLevels": []},
+                    ],
+                    "account": {"email": "someone@example.com", "subscriptionType": "max", "organization": ""},
+                    "current_permission_mode": "default",
+                    "remote_control_available": True,
+                })
+                send({"type": "system", "subtype": "init", "session_id": SESSION,
+                      "permissionMode": "default", "model": "claude-opus"})
+            elif subtype == "remote_control":
+                control_response(message["request_id"], {
+                    "session_url": "https://claude.ai/code/session_fake" if request.get("enabled") else None,
+                    "bridge_session_id": "session_fake",
+                })
+            else:
+                control_response(message["request_id"], {})
+        elif kind == "control_response" and waiting:
+            answer = message["response"]["response"]
+            tool_id = waiting
+            waiting = None
+            if answer.get("behavior") == "allow":
+                send({"type": "user", "parent_tool_use_id": None, "session_id": SESSION, "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": tool_id,
+                                 "content": "On branch master\nnothing to commit, working tree clean"}]}})
+                stream_text(f"m{turn}b", "All clean.")
+            else:
+                send({"type": "user", "parent_tool_use_id": None, "session_id": SESSION, "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": tool_id, "is_error": True,
+                                 "content": "The user denied this."}]}})
+                stream_text(f"m{turn}b", "Not run.")
+            send({"type": "rate_limit_event", "session_id": SESSION, "rate_limit_info": {
+                "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.34, "resetsAt": 4102444800,
+                "unifiedWindows": {"seven_day": {"utilization": 0.12, "resetsAt": 4102444800}}}})
+            send({"type": "result", "subtype": "success", "is_error": False, "result": "done",
+                  "session_id": SESSION, "total_cost_usd": 0.01})
+        elif kind == "user":
+            turn += 1
+            tool_id = f"toolu_{turn}"
+            stream_text(f"m{turn}a", "Let me look.", (tool_id, "Bash", {"command": "git status"}))
+            waiting = tool_id
+            send({"type": "control_request", "request_id": f"perm{turn}", "request": {
+                "subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash",
+                "input": {"command": "git status"}, "tool_use_id": tool_id,
+                "permission_suggestions": [{"type": "addRules", "behavior": "allow", "destination": "localSettings",
+                                            "rules": [{"toolName": "Bash", "ruleContent": "git status:*"}]}]}})
+
+
+if __name__ == "__main__":
+    main()

@@ -533,6 +533,7 @@ dependencies = [
  "bedtime-audio",
  "bedtime-automation",
  "bedtime-cat",
+ "bedtime-claude",
  "bedtime-code",
  "bedtime-compose",
  "bedtime-copilot",
@@ -600,6 +601,18 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "gltf",
+]
+
+[[package]]
+name = "bedtime-claude"
+version = "0.1.0"
+dependencies = [
+ "bedtime-host",
+ "bedtime-ui",
+ "bedtime-workbench",
+ "bevy",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -29,6 +29,8 @@ pub use bedtime_cat as cat;
 pub use bedtime_code as code;
 #[cfg(feature = "copilot")]
 pub use bedtime_copilot as copilot;
+#[cfg(feature = "claude")]
+pub use bedtime_claude as claude;
 #[cfg(feature = "datatree")]
 pub use bedtime_datatree as datatree;
 #[cfg(feature = "diagram")]
