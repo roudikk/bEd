@@ -2844,7 +2844,15 @@ impl EditorView {
                                     continue;
                                 }
                                 let column = geometry.column_for(range.end, true);
-                                let mut x = origin.x + 8.0 + (column as f32 + 2.0) * metrics.cell;
+                                // A folded line ends in its " …": the hints
+                                // after that, not over it (as blame does).
+                                let folded = if self.folding.collapsed_at(&display, segment.line) {
+                                    layout::FOLD_MARKER_GAP
+                                        + layout::FOLD_MARKER.chars().count() as f32 * metrics.cell
+                                } else {
+                                    0.0
+                                };
+                                let mut x = origin.x + 8.0 + folded + (column as f32 + 2.0) * metrics.cell;
                                 let y = origin.y + 6.0 + geometry.row_y(row) * metrics.height;
                                 for (index, (chip, lens)) in chips.into_iter().enumerate() {
                                     let color = if lens { lens_ink } else { ink };
