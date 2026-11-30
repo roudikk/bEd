@@ -391,12 +391,16 @@ These came from you during the work; they're done when ticked.
     conversations continued; Remote Control from the header (and a setting
     for every conversation); usage (5-hour and weekly) in Settings and the
     status bar; the account, with Log In.
-85q. [ ] **Claude Code: @ to pick a file, pasted images, slash commands**
-    in the box (dropped files are mentioned; Claude Code reads `@path`).
-85r. [ ] **Claude Code checked in a real conversation**: the panel,
-    `initialize` and Log In were checked against claude 2.1.287, but its
-    login had expired, so a real turn (and the real `can_use_tool` and
-    `rate_limit_event`) only against the fake.
+85q. [ ] **Claude Code: @ to pick a file, pasted images** in the box
+    (dropped files are mentioned; Claude Code reads `@path`).
+85s. [x] **Claude Code sessions as its app has them**: several open at
+    once (each its own `claude`), listed with Working / Needs you / unread,
+    closed with ×, the folder's earlier ones continued.
+85t. [x] **Claude Code slash commands**, with completion: `/` lists its
+    commands and skills; `/clear` empties the conversation.
+85r. [x] **Claude Code checked in a real conversation**: used against
+    claude 2.1.287 (replies, tools, Bypass permissions); `rate_limit_event`,
+    `/context` and `/clear` checked on the wire.
 
 ## Performance
 
