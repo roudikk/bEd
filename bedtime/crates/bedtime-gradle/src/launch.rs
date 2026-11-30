@@ -118,7 +118,14 @@ pub fn launch(target: &RunTarget, context: &Context) -> Result<Launch, String> {
             let task = target.task.as_deref().ok_or("It has no Gradle task")?;
             // --rerun: run them even when the test task is up to date, as
             // IntelliJ does (Gradle would otherwise skip them).
-            let mut args = vec![task.to_owned(), "--rerun".to_owned(), "--tests".to_owned(), filter.clone()];
+            let mut args = vec![task.to_owned(), "--rerun".to_owned()];
+            // Every test: no filter. A bare `*` reached Java's launcher on
+            // Windows (through gradlew.bat), which expands it to the
+            // folder's files: `--tests .bed .claude …`, and Gradle looked
+            // for a task named `.claude`.
+            if filter != "*" {
+                args.extend(["--tests".to_owned(), filter.clone()]);
+            }
             if let Some(report) = report {
                 // Its report written again even when Gradle thinks it's current.
                 args.extend([report.clone(), "--rerun".to_owned()]);
@@ -281,6 +288,15 @@ mod tests {
             kind,
             unavailable: None,
         }
+    }
+
+    #[test]
+    fn every_test_is_no_filter_not_a_star_for_the_launcher_to_expand() {
+        let kind = |filter: &str| TargetKind::Test { filter: filter.into(), report: None };
+        let all = launch(&target(":design:jvmTest", kind("*")), &context(Platform::Windows)).unwrap();
+        assert_eq!(all.args, [":design:jvmTest", "--rerun"]);
+        let package = launch(&target(":design:jvmTest", kind("com.example.*")), &context(Platform::Windows)).unwrap();
+        assert_eq!(package.args, [":design:jvmTest", "--rerun", "--tests", "com.example.*"]);
     }
 
     #[test]
