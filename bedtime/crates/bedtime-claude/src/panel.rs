@@ -138,6 +138,10 @@ impl Panel for ClaudePanel {
                 .ctx()
                 .data(|data| data.get_temp::<f32>(composer_id))
                 .unwrap_or(context.metrics.font_size * 7.0);
+            // The box at most most of the panel: what it measured last
+            // frame can't take all the conversation's room (it once grew
+            // to fill it).
+            let composer_height = composer_height.min(ui.available_height() * 0.8);
             let transcript_height = (ui.available_height() - composer_height - 12.0).max(60.0);
             // At most the panel's width: a vertical scroll area otherwise
             // keeps the width of anything once laid out wider.
@@ -575,6 +579,11 @@ fn draw_items(
             index += 1;
         }
         let current = index == items.len() && claude.busy;
+        // Only thinking without its text, done: nothing to show.
+        let empty = items[start..index].iter().all(|item| matches!(item, Item::Thinking(text) if text.trim().is_empty()));
+        if empty && !current {
+            continue;
+        }
         ui.add_space(2.0);
         if index - start >= 2 && !current {
             let title = vec![(summary(&items[start..index]), step_format(ui, StepTone::Quiet, false))];
@@ -592,7 +601,9 @@ fn draw_items(
         ui.add_space(2.0);
     }
     // While Claude works and isn't waiting on you: a quiet line saying so.
-    if claude.busy && claude.permissions.is_empty() {
+    // (Not under a "Thinking…" saying as much.)
+    let thinking = matches!(items.last(), Some(Item::Thinking(text)) if text.trim().is_empty());
+    if claude.busy && claude.permissions.is_empty() && !thinking {
         ui.add_space(4.0);
         let size = step_size(ui);
         ui.label(egui::RichText::new("Working…").italics().size(size).color(ui.visuals().weak_text_color()));
@@ -658,6 +669,22 @@ fn step_format(ui: &egui::Ui, tone: StepTone, mono: bool) -> egui::TextFormat {
 /// and what came back. `last`: the one Claude's on now, a shade brighter.
 fn draw_step(ui: &mut egui::Ui, item: &Item, index: usize, last: bool) {
     match item {
+        // Thinking Claude Code left the text out of (it does for some):
+        // nothing to open. While it's the step Claude's on, a line saying
+        // so, in line with the rows' titles; after, nothing (the group's
+        // summary still says "thought").
+        Item::Thinking(text) if text.trim().is_empty() => {
+            if last {
+                ui.horizontal(|ui| {
+                    ui.add_space(ui.spacing().icon_width + 4.0);
+                    let mut format = step_format(ui, StepTone::Running, false);
+                    format.italics = true;
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append("Thinking…", 0.0, format);
+                    ui.label(job);
+                });
+            }
+        }
         Item::Thinking(text) => {
             let tone = if last { StepTone::Running } else { StepTone::Quiet };
             let mut format = step_format(ui, tone, false);
@@ -1113,7 +1140,7 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
                     let behind = ui.painter().add(egui::Shape::Noop);
                     let output = egui::TextEdit::multiline(&mut claude.input)
                         .id(input_id())
-                        .hint_text("Ask Claude to explain, fix or build something… (@ mentions a file; paste or drop images)")
+                        .hint_text("Ask Claude… (@ for files, paste images)")
                         .desired_rows(2)
                         .desired_width(room)
                         .frame(egui::Frame::NONE)
@@ -1136,12 +1163,10 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
             }
             // In a row when there's room; one under another in a narrow
             // panel (a ComboBox doesn't wrap in a wrapping row).
-            let layout = if ui.available_width() < 380.0 {
-                egui::Layout::top_down(egui::Align::Min)
-            } else {
-                egui::Layout::left_to_right(egui::Align::Center)
-            };
-            ui.with_layout(layout, |ui| {
+            // (A row, not `with_layout`: a left-to-right layout centres
+            // in all the height there is, and the box grew to fill it.)
+            let narrow = ui.available_width() < 380.0;
+            let pickers = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if ui
                     .add(egui::Button::new(egui::RichText::new("@ Add Context").small()).corner_radius(4.0))
@@ -1206,7 +1231,12 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
                             }
                         });
                 }
-            });
+            };
+            if narrow {
+                ui.vertical(pickers);
+            } else {
+                ui.horizontal(pickers);
+            }
         });
     if !found.is_empty() {
         command_list(ui, &found, choice, moved, frame.response.rect, intents);

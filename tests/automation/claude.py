@@ -102,6 +102,21 @@ with tempfile.TemporaryDirectory() as folder:
         until(bed, lambda: bed.exists("Effort: Default") or any("Effort" in l for l in labels(bed)), "the models came")
         assert bed.exists("Remote Control"), labels(bed)
 
+        # Wide (the panel dragged wider): the pickers in a row right under
+        # the text, the box in the bottom half, not filling the panel.
+        tab = bed.find("Close Claude Code")["rect"]
+        edge = tab[2] + 12
+        bed.drag((edge, 400), (edge + 480, 400))
+        bed.settle(5)
+        box = message_box(bed)["rect"]
+        add = bed.find("@ Add Context")["rect"]
+        assert add[1] - box[3] < 40, ("the pickers under the text", box, add)
+        window = bed.find("Close Claude Code")["rect"]
+        assert box[1] > 300, ("the box in the bottom half", box)
+        bed.screenshot("claude-wide")
+        bed.drag((edge + 480, 400), (edge, 400))
+        bed.settle(5)
+
         write(bed, "What's the git status?")
         until(bed, lambda: report(bed)["permissions"] == ["Bash"], "Claude asks before running Bash")
         assert said(bed, "you: What's the git status?"), report(bed)
@@ -185,6 +200,8 @@ with tempfile.TemporaryDirectory() as folder:
         bed.type("what are these")
         bed.key("Enter")
         until(bed, lambda: said(bed, "claude: Got the image and the file."), "Claude got them")
+        assert "thinking: " in report(bed)["items"], "the empty thinking came"
+        bed.screenshot("claude-empty-thinking")
         message = [m for m in sent(log) if m.get("type") == "user"][-1]["message"]["content"]
         assert any(part.get("type") == "image" and part["source"]["media_type"] == "image/png" for part in message), message
         text = " ".join(part.get("text", "") for part in message if part.get("type") == "text")

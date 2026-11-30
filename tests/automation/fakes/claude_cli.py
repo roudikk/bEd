@@ -158,6 +158,8 @@ def main():
                   "session_id": SESSION, "total_cost_usd": 0.01})
         elif kind == "user" and any(part.get("type") == "image" for part in message["message"]["content"]
                                     if isinstance(message["message"]["content"], list)):
+            # Thinking whose text Claude Code leaves out, as it does for some.
+            think(str(uuid.uuid4()), "")
             stream_text(str(uuid.uuid4()), "Got the image and the file.")
             send({"type": "result", "subtype": "success", "is_error": False, "session_id": SESSION})
         elif kind == "user" and said(message) == "/clear":
