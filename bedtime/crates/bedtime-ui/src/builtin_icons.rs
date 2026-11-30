@@ -171,4 +171,5 @@ icon_catalog! {
     Java => "java",
     Package => "package",
     Stop => "stop",
+    History => "history",
 }

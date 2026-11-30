@@ -220,7 +220,7 @@ fn header(
             }
             let history = context
                 .frame(ui)
-                .icon_button_sized(BuiltinIcon::RotateCcw, side)
+                .icon_button_sized(BuiltinIcon::History, side)
                 .on_hover_text("Past conversations in this folder");
             egui::Popup::menu(&history).show(|ui| {
                 ui.set_min_width(260.0);
@@ -498,7 +498,11 @@ fn draw_item(
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.set_max_width(ui.available_width() * 0.85);
-                        ui.add(egui::Label::new(text).wrap().selectable(true));
+                        // Left-aligned in the bubble: the bubble's at the
+                        // right (a right-to-left layout), its lines aren't.
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.add(egui::Label::new(text).wrap().selectable(true));
+                        });
                     });
             });
             ui.add_space(8.0);

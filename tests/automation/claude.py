@@ -129,10 +129,11 @@ with tempfile.TemporaryDirectory() as folder:
         bed.key("Escape")
 
         # Deny, on the next message: Claude's told, and says it didn't run.
-        write(bed, "Again")
+        write(bed, "Again please, and tell me which branch it's on too")
         until(bed, lambda: report(bed)["permissions"] == ["Bash"], "asked again")
         bed.click("Deny")
         until(bed, lambda: said(bed, "claude: Not run."), "Claude says it didn't run")
+        bed.screenshot("claude-denied")
         denied = [m for m in sent(log) if m.get("type") == "control_response"][-1]["response"]["response"]
         assert denied["behavior"] == "deny", denied
 

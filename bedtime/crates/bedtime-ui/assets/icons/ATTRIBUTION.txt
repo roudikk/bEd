@@ -48,3 +48,6 @@ Bedtime artwork, licensed under the workspace LICENSE.
 The file-tree additions: java.svg is Lucide's coffee icon (ISC); package.svg
 (Lucide's folder with a dot) and stop.svg (a rounded square) are original
 Bedtime artwork, licensed under the workspace LICENSE.
+
+The Claude Code panel's history.svg (past conversations) follows Lucide's
+history icon (ISC).
