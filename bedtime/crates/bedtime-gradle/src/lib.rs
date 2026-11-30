@@ -24,6 +24,8 @@ pub mod devices;
 pub mod testing;
 pub mod discovery;
 pub mod launch;
+pub mod logcat;
+pub mod logcat_ui;
 mod picker;
 pub mod project;
 pub mod toolchain;
@@ -107,7 +109,7 @@ impl Plugin for GradlePlugin {
             .init_resource::<RunPicker>()
             .init_resource::<AndroidDevices>()
             .init_resource::<testing::TestRuns>()
-            .add_plugins(catalog::install)
+            .add_plugins((catalog::install, logcat_ui::install))
             .add_systems(Update, (testing::run_requests, testing::collect_results))
             .add_path_action(bedtime_workbench::PathAction {
                 label: testing::package_label,

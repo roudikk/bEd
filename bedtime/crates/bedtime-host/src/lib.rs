@@ -330,8 +330,12 @@ pub fn android_sdk_candidates(host: &Host, local_properties: Option<&str>) -> Ve
     candidates
 }
 
-/// `adb` in an SDK.
+/// `adb` in an SDK; or the program `BEDTIME_ADB` names, for scripts and
+/// tests (tests/automation's fake adb) to stand in for it.
 pub fn adb(sdk: &Path, platform: Platform) -> PathBuf {
+    if let Some(program) = std::env::var_os("BEDTIME_ADB").filter(|program| !program.is_empty()) {
+        return PathBuf::from(program);
+    }
     sdk.join("platform-tools").join(platform.executable("adb"))
 }
 
