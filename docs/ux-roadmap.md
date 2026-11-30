@@ -399,6 +399,9 @@ These came from you during the work; they're done when ticked.
 85w. [x] **Android Logcat** as Android Studio's: device, Logcat's filter
     query (package:mine, tag:, level:, -), coloured levels and tags, apps
     named, Pause, Clear, copy and filter from a line.
+85y. [x] **Copilot replies in 3–5 s**, not 11–18: the server walked the
+    whole workspace for nested AGENTS.md/CLAUDE.md every turn; bEd gives
+    it the instruction locations without them.
 85x. [x] **Running every test in a source set's root** (KMP commonTest):
     no `--tests *`, which Java's launcher expanded to the folder's files.
 85s. [x] **Claude Code sessions as its app has them**: several open at
