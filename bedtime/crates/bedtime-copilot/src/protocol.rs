@@ -40,14 +40,38 @@ pub fn initialize(process_id: u32, root: Option<&str>, root_name: &str) -> Value
 
 /// `workspace/didChangeConfiguration`'s parameters: no proxy of our own,
 /// github.com, and telemetry as the server's default.
+///
+/// And where custom instructions are: the server's own list also searches
+/// the whole workspace for nested `AGENTS.md`, `CLAUDE.md` and
+/// `CLAUDE.local.md` (globs without .gitignore) on every turn, before it
+/// writes the prompt, and only then leaves them out (they're off unless
+/// asked for). In a large project that walk was most of each reply's wait:
+/// 6–10 s of 11–14 in a Kotlin Multiplatform build with its build output,
+/// 0.2 s without (tests/automation's copilot timing). Given locations, the
+/// server uses those instead: the same files, at the workspace's top.
 pub fn configuration() -> Value {
     json!({
         "settings": {
             "http": { "proxy": null, "proxyStrictSSL": true },
             "github-enterprise": { "uri": null },
             "telemetry": { "telemetryLevel": "all" },
+            "github": { "copilot": { "instructionFileLocations": instruction_locations() } },
         }
     })
+}
+
+/// The custom instruction files Copilot reads, where they are: its own
+/// defaults without the nested (`**/`) ones.
+fn instruction_locations() -> Value {
+    let location = |path: &str, source: &str| json!({ "type": "location", "path": path, "source": source });
+    json!([
+        location(".github/copilot-instructions.md", "copilotInstructions"),
+        location(".github/git-commit-instructions.md", "gitCommitInstructions"),
+        location("AGENTS.md", "agentsMdInstructions"),
+        location("CLAUDE.md", "claudeMdInstructions"),
+        location("CLAUDE.local.md", "claudeMdInstructions"),
+        location(".github/instructions", "customInstructionFiles"),
+    ])
 }
 
 pub fn did_open(uri: &str, language: &str, version: i64, text: &str) -> Value {
@@ -541,6 +565,22 @@ pub fn chat_progress(value: &Value) -> ChatProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instruction_locations_leave_out_the_nested_workspace_wide_searches() {
+        let settings = configuration();
+        let locations = settings["settings"]["github"]["copilot"]["instructionFileLocations"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(locations.iter().any(|l| l["path"] == "AGENTS.md" && l["source"] == "agentsMdInstructions"));
+        assert!(locations.iter().any(|l| l["path"] == ".github/instructions" && l["source"] == "customInstructionFiles"));
+        assert!(
+            locations.iter().all(|l| !l["path"].as_str().unwrap().contains("**")
+                && !l["source"].as_str().unwrap().starts_with("nested")),
+            "no `**/AGENTS.md`-like walk of the whole workspace"
+        );
+    }
 
     #[test]
     fn initialize_names_the_editor_and_plugin() {
