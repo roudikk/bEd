@@ -377,6 +377,26 @@ These came from you during the work; they're done when ticked.
     presenting, or Windows (each keystroke also moves the IME's caret area,
     `set_ime_cursor_area`). Likely the window flicker seen with screen
     effects on.
+85n. [x] **Ctrl+C copies a terminal's selection** (as Windows Terminal):
+    with text selected it copies and clears the selection; with none it's
+    still an interrupt. The Run window too.
+85o. [x] **Copilot runs commands in Agent mode** (`run_in_terminal`): it
+    asks with the command shown, runs it in the workspace folder and gets
+    the output and exit code; a command that keeps running opens in a
+    terminal panel.
+85p. [x] **Claude Code** (`bedtime-claude`), as its desktop app: a panel on
+    the installed `claude` (stream-json, as the Agent SDK runs it) with
+    streamed replies, tool rows, Allow / Always Allow / Deny before tools,
+    plans and questions answered; permission mode, model and effort; past
+    conversations continued; Remote Control from the header (and a setting
+    for every conversation); usage (5-hour and weekly) in Settings and the
+    status bar; the account, with Log In.
+85q. [ ] **Claude Code: @ to pick a file, pasted images, slash commands**
+    in the box (dropped files are mentioned; Claude Code reads `@path`).
+85r. [ ] **Claude Code checked in a real conversation**: the panel,
+    `initialize` and Log In were checked against claude 2.1.287, but its
+    login had expired, so a real turn (and the real `can_use_tool` and
+    `rate_limit_event`) only against the fake.
 
 ## Performance
 
