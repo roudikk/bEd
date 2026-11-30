@@ -410,6 +410,9 @@ impl TerminalView {
             });
         }
         let mapped = if keyboard_owned {
+            self.keyboard.selected = self
+                .selected_text(snapshot)
+                .is_some_and(|text| !text.is_empty());
             self.keyboard
                 .map_events(&events, allow_input, reserved, cfg!(target_os = "macos"))
         } else {
@@ -432,6 +435,13 @@ impl TerminalView {
                         if let Some(text) = self.selected_text(snapshot) {
                             ui.ctx().copy_text(text);
                         }
+                    }
+                    KeyboardAction::ClearSelection => {
+                        self.local_selection = None;
+                        self.frozen_selection = false;
+                        output
+                            .inputs
+                            .push(TerminalInput::Command(TerminalCommand::ClearSelection));
                     }
                     KeyboardAction::SelectAll if allow_input => {
                         output

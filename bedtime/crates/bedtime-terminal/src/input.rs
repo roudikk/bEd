@@ -24,6 +24,7 @@ pub(crate) enum TerminalInput {
 pub(crate) enum KeyboardAction {
     Input(TerminalInput),
     Copy,
+    ClearSelection,
     SelectAll,
     ScrollPage(i32),
     ScrollEdge {
@@ -78,6 +79,9 @@ pub(crate) struct InputMapper {
     held: BTreeMap<Key, HeldKey>,
     composing: bool,
     pub preedit: String,
+    /// Text is selected: Ctrl+C copies it, as in Windows Terminal, instead
+    /// of interrupting (off macOS, where Cmd+C copies anyway).
+    pub selected: bool,
 }
 
 impl InputMapper {
@@ -167,7 +171,7 @@ impl InputMapper {
             {
                 let owner = if is_reserved(physical_key.unwrap_or(*key), *modifiers, reserved) {
                     ClipboardOwner::Reserved
-                } else if local_shortcut(*key, *modifiers, mac).is_some() {
+                } else if local_shortcut(*key, *modifiers, mac, self.selected).is_some() {
                     ClipboardOwner::Terminal
                 } else {
                     ClipboardOwner::Discard
@@ -233,10 +237,14 @@ impl InputMapper {
                         self.held.entry(identity).or_default().reserve_release = true;
                         continue;
                     }
-                    if let Some(shortcut) = local_shortcut(*key, *modifiers, mac) {
+                    if let Some(shortcut) = local_shortcut(*key, *modifiers, mac, self.selected) {
                         self.held.entry(identity).or_default().reserve_release = false;
                         match shortcut {
                             LocalShortcut::Copy => mapped[index].action(KeyboardAction::Copy),
+                            LocalShortcut::CopySelected => {
+                                mapped[index].action(KeyboardAction::Copy);
+                                mapped[index].action(KeyboardAction::ClearSelection);
+                            }
                             // The panel reads the clipboard (files, text or
                             // an image); the bridge's text joins it below.
                             LocalShortcut::Paste if allow_input => mapped[index]
@@ -401,6 +409,9 @@ fn is_reserved(key: Key, modifiers: Modifiers, reserved: &[KeyboardShortcut]) ->
 
 enum LocalShortcut {
     Copy,
+    /// Ctrl+C over a selection: copy, then clear it, so the next Ctrl+C
+    /// interrupts.
+    CopySelected,
     Paste,
     SelectAll,
     Page(i32),
@@ -408,7 +419,16 @@ enum LocalShortcut {
     Prompt { forward: bool },
 }
 
-fn local_shortcut(key: Key, modifiers: Modifiers, mac: bool) -> Option<LocalShortcut> {
+fn local_shortcut(key: Key, modifiers: Modifiers, mac: bool, selected: bool) -> Option<LocalShortcut> {
+    if selected
+        && !mac
+        && key == Key::C
+        && (modifiers.ctrl || modifiers.command)
+        && !modifiers.shift
+        && !modifiers.alt
+    {
+        return Some(LocalShortcut::CopySelected);
+    }
     let primary = if mac {
         (modifiers.mac_cmd || modifiers.command)
             && !modifiers.ctrl
@@ -731,6 +751,22 @@ mod tests {
         let mapped = mapper.map_events(&events, true, &[], false);
         assert!(mapped.iter().all(|event| event.consumed));
         assert_eq!(encoded(mapped), [vec![3], vec![22]]);
+    }
+
+    #[test]
+    fn ctrl_c_over_a_selection_copies_and_clears_it_instead_of_interrupting() {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let mut mapper = InputMapper {
+            selected: true,
+            ..Default::default()
+        };
+        let mapped = mapper.map_events(&[key(Key::C, ctrl, true, false), Event::Copy], true, &[], false);
+        assert!(matches!(
+            mapped[0].actions.as_slice(),
+            [KeyboardAction::Copy, KeyboardAction::ClearSelection]
+        ));
+        assert!(mapped[1].consumed && mapped[1].actions.is_empty());
+        assert!(encoded(mapped).is_empty());
     }
 
     #[test]
