@@ -200,6 +200,22 @@ with tempfile.TemporaryDirectory() as folder:
         bed.key("Backspace")
         bed.key("Backspace")
 
+        # Alt+Enter and Shift+Enter are new lines; only Enter sends.
+        before = len(report(bed)["items"])
+        bed.click(message_box(bed))
+        bed.key("Primary+A")
+        bed.key("Backspace")
+        bed.type("one")
+        bed.key("Alt+Enter")
+        bed.type("two")
+        bed.key("Shift+Enter")
+        bed.type("three")
+        bed.settle(3)
+        assert (message_box(bed).get("value") or "") == "one\ntwo\nthree", message_box(bed).get("value")
+        assert len(report(bed)["items"]) == before, "nothing was sent"
+        bed.key("Primary+A")
+        bed.key("Backspace")
+
         # Sessions: a second one, asking something, while the first is shown.
         bed.click("plus")
         until(bed, lambda: len(report(bed)["sessions"]) == 2 and report(bed)["active"] == 1, "a second session")

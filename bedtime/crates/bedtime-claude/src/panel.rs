@@ -1049,7 +1049,10 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
             }
             if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
                 intents.push(Intent::Complete(found[choice].name.clone()));
-            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+            } else if input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())
+            }) {
+                input.events.retain(|event| !matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, .. }));
                 intents.push(Intent::Complete(found[choice].name.clone()));
                 if found[choice].hint.is_empty() {
                     intents.push(Intent::Send);
@@ -1069,7 +1072,7 @@ fn composer(ui: &mut egui::Ui, context: &UiContext<'_>, claude: &mut Claude, int
             // Enter sends; Shift+Enter is a new line.
             let enter = focused
                 && !picking
-                && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                && bedtime_copilot::composer::take_plain_enter(ui);
             let busy = claude.busy;
             let side = context.metrics.font_size;
             // Stop and Send at the right; the text in the room left.

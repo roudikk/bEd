@@ -347,6 +347,20 @@ pub enum ComposerIntent {
     Remove(usize),
 }
 
+/// Enter on its own (no Shift, Alt, Ctrl or Cmd) pressed: taken, so the
+/// message box doesn't also add a line. egui's `consume_key` would take
+/// Alt+Enter and Shift+Enter too (it ignores those two), which are a new
+/// line in a chat's box; left alone, the box adds that line itself.
+pub fn take_plain_enter(ui: &egui::Ui) -> bool {
+    ui.input_mut(|input| {
+        let before = input.events.len();
+        input.events.retain(|event| {
+            !matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())
+        });
+        input.events.len() != before
+    })
+}
+
 /// The context chips, the text, and the controls under it.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
@@ -371,7 +385,7 @@ pub fn draw(
     }
     let focused = ui.memory(|memory| memory.has_focus(id));
     // Enter sends; Shift+Enter is a new line.
-    if focused && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+    if focused && take_plain_enter(ui) {
         intents.push(ComposerIntent::Send);
     }
     // Ctrl+V: an image on the clipboard is attached (text pastes as text).
