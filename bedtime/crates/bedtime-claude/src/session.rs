@@ -3,7 +3,7 @@
 use crate::cli::{Cli, Incoming, Launch};
 use crate::transcript::Transcript;
 use crate::{ClaudeSettings, Usage};
-use bedtime_ui::{LinksWorldExt as _, UiWaker};
+use bedtime_ui::UiWaker;
 use bedtime_workbench::Root;
 use bevy::prelude::*;
 use serde_json::{Value, json};
@@ -372,8 +372,16 @@ fn take(world: &mut World, message: Value) {
                         .or_else(|| body.get("manualUrl"))
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    if let Some(url) = url {
-                        let _ = world.open_externally(&url);
+                    // In the system's browser, not bEd's own: signing in
+                    // with Google or Apple needs the browser you're signed
+                    // in to (and the page's redirect back to Claude Code).
+                    if let Some(url) = url
+                        && let Err(error) = bedtime_ui::open_with_system(&url)
+                    {
+                        world
+                            .resource_mut::<Claude>()
+                            .transcript
+                            .note(format!("Couldn't open the login page ({error}): {url}"), true);
                     }
                     world
                         .resource_mut::<Claude>()

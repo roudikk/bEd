@@ -64,6 +64,8 @@ enum Intent {
     Effort(Option<String>),
     Remote(bool),
     Open(String),
+    /// In the system's browser, where you're signed in to claude.ai.
+    Browse(String),
     LogIn,
     Dropped(Vec<PathBuf>),
 }
@@ -156,6 +158,9 @@ impl Panel for ClaudePanel {
                 Intent::Open(url) => {
                     let _ = world.open_externally(&url);
                 }
+                Intent::Browse(url) => {
+                    let _ = bedtime_ui::open_with_system(&url);
+                }
                 Intent::LogIn => session::log_in(world),
                 Intent::Dropped(paths) => {
                     let mentions: Vec<String> = paths
@@ -245,7 +250,7 @@ fn header(
                     egui::Popup::menu(&chip).show(|ui| {
                         if let Some(url) = &claude.remote.url {
                             if ui.button("Open on claude.ai").clicked() {
-                                intents.push(Intent::Open(url.clone()));
+                                intents.push(Intent::Browse(url.clone()));
                             }
                             if ui.button("Copy Link").clicked() {
                                 ui.ctx().copy_text(url.clone());

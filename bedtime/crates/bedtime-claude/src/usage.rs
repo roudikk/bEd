@@ -40,19 +40,10 @@ pub struct Usage {
     pub status: String,
     /// When it was reported (Unix seconds).
     pub at: i64,
-}
-
-fn file() -> Option<std::path::PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::home_dir().map(|home| home.join("Library/Caches"))
-    } else {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::home_dir().map(|home| home.join(".cache")))
-    };
-    Some(base?.join("bed").join("claude-usage.json"))
+    /// Where it's kept: `claude-usage.json` in bEd's config directory (a
+    /// test's own, under tests/automation), so a test's never yours.
+    #[serde(skip)]
+    file: Option<std::path::PathBuf>,
 }
 
 fn now() -> i64 {
@@ -63,18 +54,20 @@ fn now() -> i64 {
 }
 
 impl Usage {
-    pub fn load() -> Self {
-        file()
+    /// What's kept in `directory`, kept there from now on.
+    pub fn load(directory: Option<&std::path::Path>) -> Self {
+        let file = directory.map(|directory| directory.join("claude-usage.json"));
+        let mut usage: Self = file
+            .as_ref()
             .and_then(|file| std::fs::read_to_string(file).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        usage.file = file;
+        usage
     }
 
     fn save(&self) {
-        if cfg!(test) {
-            return;
-        }
-        if let Some(file) = file() {
+        if let Some(file) = &self.file {
             if let Some(folder) = file.parent() {
                 let _ = std::fs::create_dir_all(folder);
             }

@@ -117,13 +117,22 @@ fn report(claude: Res<Claude>, mut report: ResMut<ClaudeReport>) {
     report.remote_url = claude.remote.url.clone();
 }
 
+/// The usage kept in bEd's config directory (none without one: in memory).
+fn load_usage(world: &mut World) {
+    let directory = world
+        .get_resource::<bedtime_workbench::persistence::PersistenceDirectory>()
+        .and_then(|directory| directory.path().map(std::path::Path::to_path_buf));
+    world.insert_resource(Usage::load(directory.as_deref()));
+}
+
 pub struct ClaudePlugin;
 
 impl Plugin for ClaudePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClaudeSettings>()
             .init_resource::<Claude>()
-            .insert_resource(Usage::load())
+            .init_resource::<Usage>()
+            .add_systems(Startup, load_usage)
             .register_setting::<ClaudePath>()
             .register_setting::<ClaudeRemoteControl>()
             .register_setting::<ClaudeAccountRow>()

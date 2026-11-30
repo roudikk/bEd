@@ -106,6 +106,9 @@ with tempfile.TemporaryDirectory() as folder:
 
         # The usage it reported, in the status bar.
         until(bed, lambda: any(l.startswith("Claude 34%") for l in labels(bed)), "usage in the status bar")
+        # Kept in this test's own config directory, never the real one.
+        assert (Path(bed.config) / "claude-usage.json").exists()
+        assert not (Path(os.environ.get("LOCALAPPDATA", folder)) / "bed" / "claude-usage.json").exists()
         bed.screenshot("claude-reply")
 
         # Remote Control: on, with a link.
