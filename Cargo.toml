@@ -50,6 +50,7 @@ embed-manifest = "=1.5.1"
 members = [
     ".",
     "src/hello",
+    "tools/wgc-probe",
     "bedtime/crates/bedtime-clipboard",
     "bedtime/crates/bedtime-code",
     "bedtime/crates/bedtime-compose",

@@ -9196,6 +9196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wgc-probe"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "wgpu"
 version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
