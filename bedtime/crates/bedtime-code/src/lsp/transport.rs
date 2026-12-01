@@ -530,19 +530,27 @@ fn pipe_reader(
 
 /// Put `child` in a job that ends when bEd does, however bEd ends: a server
 /// left running would hold its instance folder (and its memory).
+///
+/// With `children_outside`, what the server starts isn't in the job: the
+/// Kotlin server's Gradle import starts a Gradle daemon as its child, and
+/// ending that with bEd (mid-import, as often as not) left it in Gradle's
+/// registry as busy, so builds started more daemons, cold. A daemon ends
+/// itself when idle. Only for a server that is its own process, not a
+/// script's child, which would leave the job too.
 #[cfg(windows)]
-fn ends_with_app(child: &std::process::Child) {
+fn ends_with_app(child: &std::process::Child, children_outside: bool) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
-    // The job's handle stays open for bEd's life: Windows closes it when
-    // bEd exits, and that ends what's in it.
+    // The jobs' handles stay open for bEd's life: Windows closes them when
+    // bEd exits, and that ends what's in them.
     static JOB: OnceLock<usize> = OnceLock::new();
-    let job = *JOB.get_or_init(|| {
+    static JOB_CHILDREN_OUTSIDE: OnceLock<usize> = OnceLock::new();
+    let create = |flags: u32| {
         // SAFETY: plain calls; the limits structure is plain data that
         // outlives the call.
         unsafe {
@@ -551,7 +559,7 @@ fn ends_with_app(child: &std::process::Child) {
                 return 0;
             }
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            limits.BasicLimitInformation.LimitFlags = flags;
             SetInformationJobObject(
                 job,
                 JobObjectExtendedLimitInformation,
@@ -560,11 +568,30 @@ fn ends_with_app(child: &std::process::Child) {
             );
             job as usize
         }
-    });
+    };
+    let job = if children_outside {
+        *JOB_CHILDREN_OUTSIDE.get_or_init(|| {
+            create(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)
+        })
+    } else {
+        *JOB.get_or_init(|| create(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE))
+    };
     if job != 0 {
         // SAFETY: the job handle is open for the process's life.
         unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle()) };
     }
+}
+
+/// Whether the server is JetBrains' Kotlin server run as itself
+/// (`intellij-server`), whose children are Gradle daemons.
+#[cfg(windows)]
+fn starts_gradle_daemons(program: &std::path::Path) -> bool {
+    program
+        .file_stem()
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("intellij-server"))
+        && program
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
 }
 
 #[cfg(windows)]
@@ -572,7 +599,7 @@ impl Transport {
     pub fn start(launch: &Launch, mut wake: Wake) -> Result<Self, String> {
         validate(launch)?;
         let program = resolve_program(launch);
-        let mut child = super::environment::hide_console(&mut Command::new(program))
+        let mut child = super::environment::hide_console(&mut Command::new(&program))
             .args(arguments(launch))
             .envs(&launch.config.environment)
             .envs(jvm_environment(launch))
@@ -582,7 +609,7 @@ impl Transport {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("{}: {e}", launch.config.program))?;
-        ends_with_app(&child);
+        ends_with_app(&child, starts_gradle_daemons(&program));
         let input: ChildStdin = child.stdin.take().unwrap();
         let output: ChildStdout = child.stdout.take().unwrap();
         let error: ChildStderr = child.stderr.take().unwrap();

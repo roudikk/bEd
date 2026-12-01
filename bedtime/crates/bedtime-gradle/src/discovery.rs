@@ -87,6 +87,11 @@ pub fn discover(
         }
         let cancelled = wait(Duration::from_millis(200));
         if cancelled || started.elapsed() > TIMEOUT {
+            // The wrapper script alone would leave Gradle's client running
+            // the build (on Windows, a child outlives its parent), its
+            // daemon busy for minutes. The client ends too; the daemon
+            // cancels the build and stays.
+            bedtime_host::process::end_descendants(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return Err(if cancelled {

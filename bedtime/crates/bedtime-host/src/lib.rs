@@ -6,6 +6,8 @@
 //! Everything that looks for a JDK (Gradle runs, the Kotlin language server,
 //! Compose previews, the debugger) asks [`jdk`], so they all get the same one.
 //! The rules take a [`Host`], so they can be tested with any computer's.
+pub mod process;
+
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},

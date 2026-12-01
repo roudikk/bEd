@@ -13,6 +13,7 @@ persistence = ["bedtime-workbench/persistence"]
 
 [dependencies]
 bedtime-clipboard.workspace = true
+bedtime-host.workspace = true
 bedtime-ui.workspace = true
 bedtime-workbench.workspace = true
 bevy = { workspace = true, features = ["std"] }

@@ -1005,6 +1005,7 @@ name = "bedtime-terminal"
 version = "0.1.0"
 dependencies = [
  "bedtime-clipboard",
+ "bedtime-host",
  "bedtime-ui",
  "bedtime-workbench",
  "bevy",
