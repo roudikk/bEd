@@ -11,6 +11,12 @@
 //!
 //! Immutable row Arcs retain prepared galleys/geometry. Selection, focus and
 //! cursor/text blinking are paint overlays and do not invalidate text layout.
+//!
+//! A row's shaped glyphs are also kept as one mesh (`PreparedRow::placed`),
+//! each glyph's quad cropped to its cells on the CPU, so the row is one
+//! shape under the canvas's clip: egui merges the rows into one draw, where
+//! a shape per cell, each clipped to its cell, was a draw per cell. A row
+//! with a selection or hidden blinking text is drawn a cell at a time.
 pub(crate) use crate::input::TerminalInput;
 use crate::input::{InputMapper, KeyboardAction, MappedEvent, mouse_modifiers, mouse_packet};
 use crate::{
@@ -73,6 +79,10 @@ struct PreparedCluster {
     col: usize,
     width: usize,
     galley: Option<Arc<egui::Galley>>,
+    /// The galley's glyph quads, relative to the galley: where (points) and
+    /// what of the font atlas (texels). Empty for italics, whose quads are
+    /// slanted: those are drawn as text.
+    quads: Vec<(Rect, Rect)>,
     /// Box drawing, blocks and Braille, drawn to the cell instead of shaped.
     drawn: Option<char>,
     color: Color32,
@@ -92,6 +102,100 @@ struct PreparedRow {
     source: Arc<TerminalRow>,
     backgrounds: Vec<Background>,
     clusters: Vec<PreparedCluster>,
+    /// The glyph quads as one mesh, for where the row was last drawn and
+    /// the font atlas' size then (its UVs are normalised by it).
+    placed: Option<(Pos2, [usize; 2], Arc<egui::Mesh>)>,
+}
+
+impl PreparedCluster {
+    /// Whether its glyphs are in the row's mesh.
+    fn in_mesh(&self) -> bool {
+        !self.quads.is_empty()
+    }
+
+    /// Whether more than its glyphs are drawn (a sprite, an underline, a
+    /// strike).
+    fn has_extras(&self) -> bool {
+        self.drawn.is_some() || self.underline != TerminalUnderline::None || self.struck
+    }
+}
+
+impl PreparedRow {
+    /// The row's glyphs as one mesh at `origin` (made again when it moves
+    /// or the atlas grows).
+    fn placed(&mut self, origin: Pos2, cell: Vec2, density: f32, atlas: [usize; 2]) -> Arc<egui::Mesh> {
+        if let Some((at, size, mesh)) = &self.placed
+            && *at == origin
+            && *size == atlas
+        {
+            return mesh.clone();
+        }
+        let texels = vec2(atlas[0] as f32, atlas[1] as f32);
+        let mut mesh = egui::Mesh::default();
+        for cluster in self.clusters.iter().filter(|cluster| cluster.in_mesh()) {
+            let Some(galley) = &cluster.galley else { continue };
+            let rect = Rect::from_min_size(
+                origin + vec2(cluster.col as f32 * cell.x, 0.0),
+                vec2(cluster.width as f32 * cell.x, cell.y),
+            );
+            // Where `paint_cluster` puts the galley, to the pixel.
+            let position = rect.min
+                + vec2(
+                    ((rect.width() - galley.size().x) * 0.5).max(0.0),
+                    (cell.y - galley.size().y) * 0.5,
+                );
+            let position = vec2((position.x * density).round() / density, (position.y * density).round() / density);
+            for (quad, uv) in &cluster.quads {
+                let quad = quad.translate(position);
+                let shown = quad.intersect(rect);
+                if shown.width() <= 0.0 || shown.height() <= 0.0 {
+                    continue;
+                }
+                // The part of the glyph's texels the shown part is.
+                let at = |p: Pos2| {
+                    pos2(
+                        uv.min.x + (p.x - quad.min.x) / quad.width() * uv.width(),
+                        uv.min.y + (p.y - quad.min.y) / quad.height() * uv.height(),
+                    )
+                };
+                let (min, max) = (at(shown.min), at(shown.max));
+                let uv = Rect::from_min_max(
+                    pos2(min.x / texels.x, min.y / texels.y),
+                    pos2(max.x / texels.x, max.y / texels.y),
+                );
+                mesh.add_rect_with_uv(shown, uv, cluster.color);
+            }
+        }
+        let mesh = Arc::new(mesh);
+        self.placed = Some((origin, atlas, mesh.clone()));
+        mesh
+    }
+}
+
+/// `galley`'s glyph quads, relative to it: (where, texels), or none if
+/// any isn't a plain rectangle (italics).
+fn glyph_quads(galley: &egui::Galley) -> Vec<(Rect, Rect)> {
+    let mut quads = Vec::new();
+    for row in &galley.rows {
+        let visuals = &row.row.visuals;
+        let vertices = &visuals.mesh.vertices[visuals.glyph_vertex_range.clone()];
+        for quad in vertices.chunks(4) {
+            if quad.len() != 4 {
+                return Vec::new();
+            }
+            let at = Rect::from_points(&quad.iter().map(|v| v.pos).collect::<Vec<_>>());
+            let uv = Rect::from_points(&quad.iter().map(|v| v.uv).collect::<Vec<_>>());
+            // A plain rectangle: each corner on the bounds both ways.
+            let plain = quad.iter().all(|v| {
+                (v.pos.x == at.min.x || v.pos.x == at.max.x) && (v.pos.y == at.min.y || v.pos.y == at.max.y)
+            });
+            if !plain {
+                return Vec::new();
+            }
+            quads.push((at.translate(row.pos.to_vec2()), uv));
+        }
+    }
+    quads
 }
 
 #[derive(PartialEq)]
@@ -190,6 +294,10 @@ pub(crate) struct TerminalView {
     rows: HashMap<usize, PreparedRow>,
     #[cfg(test)]
     prepared_rows: usize,
+    /// Tests that look at each cell's text shape draw every row a cell at
+    /// a time.
+    #[cfg(test)]
+    cell_shapes: bool,
 }
 
 impl TerminalView {
@@ -841,12 +949,17 @@ impl TerminalView {
         let selected_color = bedtime_ui::theme::color(theme.palette.text);
         let selection_fill = bedtime_ui::theme::color(theme.palette.selection);
         let mut has_blink = false;
+        let atlas_size = ui.ctx().fonts(|fonts| fonts.font_image_size());
+        #[cfg(test)]
+        let per_cell = self.cell_shapes;
+        #[cfg(not(test))]
+        let per_cell = false;
         for (row_index, source) in snapshot.lines.iter().enumerate() {
             let origin = inner.min + vec2(0.0, row_index as f32 * cell.y);
             if origin.y >= inner.bottom().min(clip.bottom()) {
                 break;
             }
-            let row = &self.rows[&(Arc::as_ptr(source) as usize)];
+            let row = self.rows.get_mut(&(Arc::as_ptr(source) as usize)).unwrap();
             for fill in &row.backgrounds {
                 painter.rect_filled(
                     Rect::from_min_size(
@@ -867,8 +980,18 @@ impl TerminalView {
                     selection_fill,
                 );
             }
+            let row_blinks = row.clusters.iter().any(|cluster| cluster.blink);
+            has_blink |= row_blinks;
+            let row_selected = spans.iter().any(|span| span.row == row_index);
+            if !per_cell && !row_selected && !(row_blinks && !text_on) {
+                // The glyphs as one mesh; sprites and lines a cell at a time.
+                painter.add(egui::Shape::mesh(row.placed(origin, cell, density, atlas_size)));
+                for cluster in row.clusters.iter().filter(|cluster| !cluster.in_mesh() || cluster.has_extras()) {
+                    paint_cluster_parts(&painter, cluster, origin, cell, density, None, !cluster.in_mesh());
+                }
+                continue;
+            }
             for cluster in &row.clusters {
-                has_blink |= cluster.blink;
                 if cluster.blink && !text_on {
                     continue;
                 }
@@ -1669,6 +1792,7 @@ fn prepare_row(
         source: source.clone(),
         backgrounds: Vec::new(),
         clusters: Vec::new(),
+        placed: None,
     };
     for (col, cell) in source.cells.iter().enumerate() {
         if cell.width == 0 {
@@ -1737,10 +1861,16 @@ fn prepare_row(
         {
             continue;
         }
+        let quads = galley
+            .as_ref()
+            .filter(|_| cell.mode & ATTR_ITALIC == 0)
+            .map(|galley| glyph_quads(galley))
+            .unwrap_or_default();
         row.clusters.push(PreparedCluster {
             col,
             width,
             galley,
+            quads,
             drawn,
             color: fg,
             underline,
@@ -1762,13 +1892,27 @@ fn paint_cluster(
     density: f32,
     override_color: Option<Color32>,
 ) {
+    paint_cluster_parts(painter, cluster, origin, cell, density, override_color, true);
+}
+
+/// `paint_cluster`, without its glyphs unless `glyphs` (they're in the
+/// row's mesh).
+fn paint_cluster_parts(
+    painter: &Painter,
+    cluster: &PreparedCluster,
+    origin: Pos2,
+    cell: Vec2,
+    density: f32,
+    override_color: Option<Color32>,
+    glyphs: bool,
+) {
     let rect = Rect::from_min_size(
         origin + vec2(cluster.col as f32 * cell.x, 0.0),
         vec2(cluster.width as f32 * cell.x, cell.y),
     );
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let fg = override_color.unwrap_or(cluster.color);
-    if let Some(galley) = &cluster.galley {
+    if glyphs && let Some(galley) = &cluster.galley {
         // Center a fallback's natural-width glyph inside its terminal span; do
         // not stretch it, and never let it move following cells off the grid.
         let position = rect.min
@@ -2238,6 +2382,53 @@ mod tests {
         }
     }
 
+    /// A row drawn as one mesh puts every glyph where, and as, drawing a
+    /// text shape per cell does, and is one shape for the canvas, not one
+    /// per cell; a row with a selection is drawn a cell at a time.
+    #[test]
+    fn rows_drawn_as_one_mesh_match_text_drawn_cell_by_cell() {
+        for density in [1.0, 1.25, 2.0] {
+            let context = context();
+            context.set_pixels_per_point(density);
+            let mut terminal = Terminal::new_text_only(30, 4);
+            terminal.feed(b"hello \x1b[1mbold\x1b[0m \x1b[31mred\x1b[0m\r\nsecond line");
+            let snapshot = terminal.snapshot();
+            let draw = |cell_shapes: bool| {
+                let mut view = TerminalView { cell_shapes, ..TerminalView::default() };
+                let mut output = context.run_ui(egui::RawInput { focused: true, ..Default::default() }, |ui| {
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(0.3, 0.7), vec2(400.0, 160.0))),
+                    );
+                    view.show(&mut child, &snapshot, &bedtime_ui::Theme::dark(), 14.0, false, false, &[]);
+                });
+                output.textures_delta.clear();
+                let shapes = output.shapes.len();
+                let mut glyphs: Vec<[i64; 6]> = context
+                    .tessellate(output.shapes, density)
+                    .into_iter()
+                    .filter_map(|primitive| match primitive.primitive {
+                        egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == egui::TextureId::default() => Some(mesh),
+                        _ => None,
+                    })
+                    .flat_map(|mesh| mesh.vertices)
+                    // Glyph texels only (the font atlas' white pixel is at 0, 0).
+                    .filter(|v| v.uv.x > 0.0005 || v.uv.y > 0.0005)
+                    .map(|v| {
+                        let k = |f: f32| (f * 1000.0).round() as i64;
+                        [k(v.pos.x), k(v.pos.y), k(v.uv.x * 10.0), k(v.uv.y * 10.0), v.color.r() as i64, v.color.g() as i64]
+                    })
+                    .collect();
+                glyphs.sort();
+                (shapes, glyphs)
+            };
+            let (cell_shapes, by_cell) = draw(true);
+            let (mesh_shapes, by_row) = draw(false);
+            assert!(!by_cell.is_empty());
+            assert_eq!(by_row, by_cell, "the same glyphs at {density}");
+            assert!(mesh_shapes * 4 < cell_shapes, "{mesh_shapes} shapes, not {cell_shapes}");
+        }
+    }
+
     #[test]
     fn real_bold_italic_and_faint_text_stay_on_the_pixel_aligned_grid() {
         for density in [1.0, 1.25, 2.0] {
@@ -2246,7 +2437,7 @@ mod tests {
             let mut terminal = Terminal::new_text_only(20, 4);
             terminal.feed(b"M\x1b[1mM\x1b[3mM\x1b[2mM\x1b[0m");
             let snapshot = terminal.snapshot();
-            let mut view = TerminalView::default();
+            let mut view = TerminalView { cell_shapes: true, ..TerminalView::default() };
             let mut output = context.run_ui(
                 egui::RawInput {
                     focused: true,
@@ -2455,7 +2646,7 @@ mod tests {
         let [r, g, b] = terminal.palette()[DEFAULT_BG];
         terminal.feed(format!("N\x1b[41mR\x1b[0;48;2;{r};{g};{b}mT\x1b[0;7mI\x1b[0m").as_bytes());
         let snapshot = terminal.snapshot();
-        let mut view = TerminalView::default();
+        let mut view = TerminalView { cell_shapes: true, ..TerminalView::default() };
         let (_, output) = frame(&mut view, &context, &snapshot, vec![], false, false, 0.0);
         for (symbol, expected) in [
             ("N", None),
