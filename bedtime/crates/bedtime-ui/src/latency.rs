@@ -203,6 +203,39 @@ impl Plugin for LowLatencyPlugin {
                 }
             });
         }
+        // To compare presenting (tools/latency.py): `BEDTIME_PRESENT` =
+        // fifo, relaxed, mailbox, immediate or novsync, and
+        // `BEDTIME_FRAME_LATENCY` = how many frames may queue (wgpu's
+        // default is 2).
+        let present = std::env::var("BEDTIME_PRESENT").ok().and_then(|mode| {
+            use bevy::window::PresentMode;
+            Some(match mode.as_str() {
+                "fifo" => PresentMode::Fifo,
+                "relaxed" => PresentMode::FifoRelaxed,
+                "mailbox" => PresentMode::Mailbox,
+                "immediate" => PresentMode::Immediate,
+                "novsync" => PresentMode::AutoNoVsync,
+                _ => return None,
+            })
+        });
+        let queued = std::env::var("BEDTIME_FRAME_LATENCY")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .and_then(std::num::NonZero::new);
+        if present.is_some() || queued.is_some() {
+            app.add_systems(Update, move |mut windows: Query<&mut Window>| {
+                for mut window in &mut windows {
+                    if let Some(present) = present
+                        && window.present_mode != present
+                    {
+                        window.present_mode = present;
+                    }
+                    if queued.is_some() && window.desired_maximum_frame_latency != queued {
+                        window.desired_maximum_frame_latency = queued;
+                    }
+                }
+            });
+        }
     }
 
     /// After every plugin has built and finished, so every schedule exists,
