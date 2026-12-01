@@ -415,6 +415,7 @@ impl Backend {
         raw.retain(|s| !s.range.is_empty());
         let highlights = resolve_spans(raw, &budget)?;
         budget.check()?;
+        let facts = crate::facts::Facts::of(text, language, &highlights);
         self.previous = Some(Previous {
             key,
             tree: tree.clone(),
@@ -430,6 +431,7 @@ impl Backend {
             folds,
             imports,
             outline,
+            facts,
             incremental,
             elapsed: budget.start.elapsed(),
         })

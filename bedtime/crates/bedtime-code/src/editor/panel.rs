@@ -827,6 +827,10 @@ pub struct EditorPanel {
     /// gutter's "Is implemented by" marks.
     #[reflect(ignore)]
     implementables: (u64, Vec<crate::hierarchy::Implementable>),
+    /// The runnables and implementables being looked for on a thread, for
+    /// a revision and language.
+    #[reflect(ignore)]
+    runnables_job: Option<RunnablesJob>,
     /// The document's `.editorconfig` properties, read when it opens.
     #[reflect(ignore)]
     editorconfig: Option<(DocumentId, super::EditorConfig)>,
@@ -860,6 +864,16 @@ pub struct SymbolClicked {
 
 /// The gutter's marks: what can run (found again when the text changes),
 /// each as its tests last went, if they've run.
+/// Runnables and implementables looked for off the UI thread: the text is
+/// flattened and scanned there.
+struct RunnablesJob {
+    key: (u64, &'static str),
+    found: std::sync::Arc<std::sync::Mutex<Option<Found>>>,
+}
+
+/// What a `RunnablesJob` found.
+type Found = (Vec<crate::runnables::Runnable>, Vec<crate::hierarchy::Implementable>);
+
 /// How often the runnables follow the text while it's typed in, at most,
 /// while its lines stay the lines they were (their marks stay on them).
 const RUNNABLES_FOLLOW: f64 = 0.3;
@@ -884,7 +898,21 @@ fn gutter_marks(
     // Once per revision, at most: it reads the whole text. (A file without
     // any was read again every frame while its revision was 0.) While
     // typing on the same lines, every `RUNNABLES_FOLLOW`.
-    if editor.runnables.0 != Some((revision, language)) {
+    // A search's results, once in.
+    let done = editor
+        .runnables_job
+        .as_ref()
+        .and_then(|job| Some((job.key, job.found.lock().unwrap().take()?)));
+    if let Some((key, (runnables, implementables))) = done {
+        editor.runnables = (Some(key), runnables);
+        editor.implementables = (key.0, implementables);
+        editor.runnables_job = None;
+    }
+    let searching = editor
+        .runnables_job
+        .as_ref()
+        .is_some_and(|job| job.key == (revision, language));
+    if editor.runnables.0 != Some((revision, language)) && !searching {
         let workbench = world.bedtime();
         let text = workbench
             .cast_document::<TextBuffer>(document)
@@ -898,9 +926,22 @@ fn gutter_marks(
         if same_language && lines == lines_then && wait > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         } else {
-            let text = text.map(|text| text.to_string()).unwrap_or_default();
-            editor.runnables = (Some((revision, language)), runnables::find(language, &text));
-            editor.implementables = (revision, crate::hierarchy::find(language, &text));
+            // Found on a thread (they read the whole text), then the
+            // window is woken to show them.
+            let found = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let into = found.clone();
+            let waker = world.get_resource::<bedtime_ui::UiWaker>().cloned().unwrap_or_default();
+            let repaint = ctx.clone();
+            bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default)
+                .spawn(async move {
+                    let text = text.map(|text| text.to_string()).unwrap_or_default();
+                    let found = (runnables::find(language, &text), crate::hierarchy::find(language, &text));
+                    *into.lock().unwrap() = Some(found);
+                    repaint.request_repaint();
+                    waker.wake();
+                })
+                .detach();
+            editor.runnables_job = Some(RunnablesJob { key: (revision, language), found });
             editor.runnables_at = (now, lines);
         }
     }

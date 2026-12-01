@@ -13,7 +13,7 @@ pub const CHECK_REFORMAT: u8 = 1;
 pub const CHECK_DETEKT: u8 = 2;
 mod repository;
 /// The conflict markers' reading, the editor's (it's plain `std`).
-#[path = "../../bedtime-code/src/editor/conflicts.rs"]
+#[path = "../../bedtime-syntax/src/conflicts.rs"]
 #[allow(dead_code)]
 mod conflicts;
 

@@ -98,40 +98,11 @@ pub(super) fn galley(
     galley.unwrap()
 }
 
-/// The doc comments in `text`, from the text itself (so they're current
-/// while typing, a keystroke before analysis is): runs of `///` or `//!`
-/// lines, and `/** … */` starting their lines; whole lines each.
+/// The doc comments in `text`: the analysis finds them on its worker
+/// (`Facts::doc_blocks`); this is the same scan, for a file before its first
+/// analysis.
 pub(super) fn blocks_in(text: &str) -> Vec<Range<usize>> {
-    let mut blocks = Vec::new();
-    let mut lines = Vec::new();
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        lines.push((at, at + line.trim_end_matches(['\n', '\r']).len(), line.trim_start()));
-        at += line.len();
-    }
-    let mut index = 0;
-    while index < lines.len() {
-        let (start, _, body) = lines[index];
-        if body.starts_with("///") && !body.starts_with("////") || body.starts_with("//!") {
-            let marker = &body[..3];
-            let mut last = index;
-            while last + 1 < lines.len() && lines[last + 1].2.starts_with(marker) {
-                last += 1;
-            }
-            blocks.push(start..lines[last].1);
-            index = last + 1;
-        } else if (body.starts_with("/**") && !body.starts_with("/**/")) || body.starts_with("/*!") {
-            let mut last = index;
-            while !lines[last].2[if last == index { 3 } else { 0 }..].contains("*/") && last + 1 < lines.len() {
-                last += 1;
-            }
-            blocks.push(start..lines[last].1);
-            index = last + 1;
-        } else {
-            index += 1;
-        }
-    }
-    blocks
+    bedtime_syntax::facts::doc_blocks(text)
 }
 
 /// A doc comment's text without its comment syntax: `/**`, `*/`, each

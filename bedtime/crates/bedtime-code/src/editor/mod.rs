@@ -19,6 +19,7 @@ pub mod diff;
 mod changes;
 mod transform;
 mod rainbow;
+mod facts;
 mod editorconfig;
 pub use editorconfig::EditorConfig;
 pub use changes::{Baseline, BlameCommit, FileBlame, LineBaselines};
@@ -234,7 +235,7 @@ pub struct EditorView {
     /// Bookmarked lines (sorted), set by the host: a ribbon by each number.
     pub bookmarks: Vec<usize>,
     /// The doc comments (whole lines), found at a revision.
-    doc_blocks: Option<(u64, Vec<Range<usize>>)>,
+    doc_blocks: Option<(u64, std::sync::Arc<Vec<Range<usize>>>)>,
     /// Doc comments shown as their source (by first line), from the gutter.
     raw_docs: std::collections::HashSet<usize>,
     /// The fold regions' first lines of the last analysis of the text as it
@@ -249,8 +250,6 @@ pub struct EditorView {
     doc_selection: Option<docs::DocSelection>,
     /// A drag selecting in a rendered doc comment.
     doc_selecting: bool,
-    /// Git's conflicts in the text, at a revision.
-    conflicts: Option<(u64, Vec<conflicts::Conflict>)>,
     /// The Accept chips painted last frame: where, the conflict's range,
     /// and what it becomes.
     conflict_chips: Vec<(egui::Rect, std::ops::Range<usize>, String)>,
@@ -258,7 +257,7 @@ pub struct EditorView {
     /// which chip in it (a double-click inserts what it says).
     inlay_chips: Vec<(egui::Rect, usize, usize)>,
     /// Rendered doc comments' heights, at (revision, width, font size).
-    doc_heights: Option<((u64, u32, u32), Vec<docs::DocHeight>)>,
+    doc_heights: Option<((u64, usize, u32, u32), Vec<docs::DocHeight>)>,
     /// Whether `doc_heights` has every block measured (some are left for
     /// the next frames).
     doc_heights_complete: bool,
@@ -284,8 +283,9 @@ pub struct EditorView {
     /// The caret's line and since when it's been there: its blame shows
     /// once it rests.
     blame_rest: Option<(usize, f64)>,
-    /// The brackets' colours, with rainbow brackets on.
-    rainbow: rainbow::Rainbow,
+    /// The analysis' doc comments, brackets and conflicts, moved to the
+    /// text shown.
+    facts: facts::ShownFacts,
     /// Where to scroll to when next drawn (`restore_scroll`).
     pending_scroll: Option<egui::Vec2>,
     /// The document (as `syntax_identity`) whose imports were folded when
@@ -1156,10 +1156,12 @@ impl EditorView {
             .unwrap_or(ui.visuals().selection.bg_fill);
         let caret_line = snapshot.text.line_of(self.selection.head.min(snapshot.text.len()));
         let blame = self.inline_blame(ui, caret_line, snapshot.revision, now);
-        let bracket_inks = if self.settings.rainbow_brackets && self.composition.is_none() {
-            self.rainbow
-                .update(&snapshot.text, snapshot.revision, self.syntax_highlights.as_deref());
-            self.rainbow.inks.clone()
+        // Doc comments, brackets and conflicts: the analysis', moved through
+        // the edits made since it.
+        let fact_changes = self.highlight_changes(session, &snapshot).ok().flatten();
+        self.facts.update(&snapshot, self.language, self.syntax_highlights.as_ref(), fact_changes.as_deref());
+        let mut bracket_inks = if self.settings.rainbow_brackets && self.composition.is_none() {
+            self.facts.inks.clone()
         } else {
             std::sync::Arc::default()
         };
@@ -1768,6 +1770,17 @@ impl EditorView {
                                 failure = Some(error);
                                 None
                             });
+                        // A keystroke this frame made a new revision: the
+                        // facts follow it.
+                        self.facts.update(
+                            &snapshot,
+                            self.language,
+                            self.syntax_highlights.as_ref(),
+                            highlight_changes.as_deref(),
+                        );
+                        if self.settings.rainbow_brackets && self.composition.is_none() {
+                            bracket_inks = self.facts.inks.clone();
+                        }
                         let active_wrap = self.wrapping.index.as_ref().filter(|index| {
                             wrap_width.is_some() && index.snapshot.revision == snapshot.revision
                         });
@@ -2031,7 +2044,7 @@ impl EditorView {
                             // be): the heights may be of the text before a
                             // keystroke this frame took, and without them the
                             // source showed under every comment for a frame.
-                            refresh_doc_blocks(&mut self.doc_blocks, self.language, &snapshot);
+                            refresh_doc_blocks(&mut self.doc_blocks, &self.facts, self.language, &snapshot);
                             self.doc_blocks
                                 .as_ref()
                                 .filter(|(revision, _)| *revision == snapshot.revision)
@@ -2701,7 +2714,7 @@ impl EditorView {
                             && self.composition.is_none()
                         {
                             // From the text: current at every keystroke.
-                            refresh_doc_blocks(&mut self.doc_blocks, self.language, &snapshot);
+                            refresh_doc_blocks(&mut self.doc_blocks, &self.facts, self.language, &snapshot);
                             let blocks = self
                                 .doc_blocks
                                 .as_ref()
@@ -2710,7 +2723,7 @@ impl EditorView {
                                 .unwrap_or_default();
                             let style = self.doc_style(ui, &metrics);
                             let mut fades: Vec<egui::Mesh> = Vec::new();
-                            for block in blocks {
+                            for block in blocks.iter() {
                                 let line = display.line_of(block.start);
                                 let first_row = geometry.visual_row_for(block.start, false);
                                 let last_row = geometry.visual_row_for(block.end, false);
@@ -2875,16 +2888,11 @@ impl EditorView {
                         // <<<<<<< line, Accept Current / Incoming / Both.
                         self.conflict_chips.clear();
                         if geometry.diff.is_none() && geometry.rows() > 0 && snapshot.text.len() < 8 << 20 {
-                            if self.conflicts.as_ref().is_none_or(|(at, _)| *at != snapshot.revision) {
-                                let text = snapshot.text.to_string();
-                                let found = if text.contains("<<<<<<<") {
-                                    conflicts::parse(&text)
-                                } else {
-                                    Vec::new()
-                                };
-                                self.conflicts = Some((snapshot.revision, found));
-                            }
-                            let found = self.conflicts.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
+                            let found = if self.facts.revision == snapshot.revision {
+                                self.facts.conflicts.clone()
+                            } else {
+                                Default::default()
+                            };
                             if !found.is_empty() {
                                 let text = snapshot.text.to_string();
                                 let font = egui::FontId::new(metrics.font.size * 0.86, metrics.font.family.clone());
@@ -2899,7 +2907,7 @@ impl EditorView {
                                         egui::pos2(origin.x, y),
                                         egui::vec2(viewport.width().max(1.0) + 4000.0, metrics.height),
                                     );
-                                    for conflict in &found {
+                                    for conflict in found.iter() {
                                         if !conflict.range.contains(&line_start) {
                                             continue;
                                         }
@@ -4466,14 +4474,14 @@ impl EditorView {
         // outside (a formatter, detekt's autocorrect) arrives before a frame,
         // and with last revision's blocks every doc comment was shown at its
         // source's height for that frame, then rendered again: a flicker.
-        refresh_doc_blocks(&mut self.doc_blocks, self.language, snapshot);
+        refresh_doc_blocks(&mut self.doc_blocks, &self.facts, self.language, snapshot);
         let Some((revision, blocks)) = self.doc_blocks.as_ref() else {
             return Vec::new();
         };
         if *revision != snapshot.revision {
             return Vec::new();
         }
-        let key = (snapshot.revision, right.round() as u32, metrics.font.size.to_bits());
+        let key = (snapshot.revision, std::sync::Arc::as_ptr(blocks) as usize, right.round() as u32, metrics.font.size.to_bits());
         if self.doc_heights.as_ref().is_none_or(|(at, _)| *at != key) || !self.doc_heights_complete {
             let text = &snapshot.text;
             let wrap = self
@@ -4721,16 +4729,28 @@ fn wave(left: f32, right: f32, baseline: f32) -> Vec<egui::Pos2> {
     points
 }
 
-/// The doc comments' blocks of `snapshot`'s revision in `blocks`, found
-/// again if they're of another.
+/// The doc comments' blocks of `snapshot`'s revision in `blocks`: the
+/// analysis' (`facts`), else found in the text.
 fn refresh_doc_blocks(
-    blocks: &mut Option<(u64, Vec<std::ops::Range<usize>>)>,
+    blocks: &mut Option<(u64, std::sync::Arc<Vec<Range<usize>>>)>,
+    facts: &facts::ShownFacts,
     language: Option<&'static str>,
     snapshot: &TextSnapshot,
 ) {
-    if matches!(language, Some("kotlin" | "java" | "rust" | "swift" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "dart" | "scala" | "go"))
-        && blocks.as_ref().is_none_or(|(at, _)| *at != snapshot.revision)
+    if facts.revision == snapshot.revision && facts.is_set() {
+        if blocks
+            .as_ref()
+            .is_none_or(|(at, found)| *at != snapshot.revision || !std::sync::Arc::ptr_eq(found, &facts.doc_blocks))
+        {
+            *blocks = Some((snapshot.revision, facts.doc_blocks.clone()));
+        }
+    } else if blocks.as_ref().is_none_or(|(at, _)| *at != snapshot.revision)
+        && language.is_some_and(crate::syntax::facts::has_doc_comments)
     {
-        *blocks = Some((snapshot.revision, docs::blocks_in(&snapshot.text.to_string())));
+        let _scope = bedtime_ui::perf::scope("editor: doc blocks scanned");
+        *blocks = Some((
+            snapshot.revision,
+            std::sync::Arc::new(docs::blocks_in(&snapshot.text.to_string())),
+        ));
     }
 }

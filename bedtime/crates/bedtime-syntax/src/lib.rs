@@ -3,6 +3,8 @@
 //! Bevy or drawing: bedtime-code runs it for documents (`DocumentSyntax`),
 //! and bedtime-ui's theme says how highlights are coloured.
 mod analysis;
+pub mod conflicts;
+pub mod facts;
 mod folds;
 mod languages;
 mod outline;
@@ -85,6 +87,8 @@ pub struct Observation {
     /// IntelliJ folds them.
     pub imports: Option<FoldRegion>,
     pub outline: Vec<OutlineNode>,
+    /// Doc comments, brackets and conflicts (`facts`).
+    pub facts: facts::Facts,
     pub incremental: bool,
     pub elapsed: std::time::Duration,
 }
