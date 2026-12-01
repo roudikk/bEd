@@ -309,6 +309,9 @@ pub struct EditorView {
     /// A box selection's starting line and column, while dragging.
     box_anchor: Option<(usize, usize)>,
     observed_revision: Option<u64>,
+    /// The text at `observed_revision`: when it's replaced whole (reloaded
+    /// from disk), the caret is found again by its line.
+    observed_text: Option<TextBuffer>,
     navigation: Option<Navigation>,
     composition: Option<Composition>,
     caret: caret::CaretAnimation,
@@ -909,7 +912,13 @@ impl EditorView {
         }
         if let Some(before) = self.observed_revision {
             if before != snapshot.revision {
-                self.selection = map_selection(session, before, &snapshot, self.selection)?;
+                self.selection = match self.observed_text.as_ref() {
+                    // Replaced whole (reloaded from disk): on its line.
+                    Some(old) if replaced_whole(session, before, old.len())? => {
+                        selection_by_lines(old, &snapshot.text, self.selection)
+                    }
+                    _ => map_selection(session, before, &snapshot, self.selection)?,
+                };
                 session.end_undo_group();
             }
             self.sync_others(session, &snapshot)?;
@@ -3203,6 +3212,7 @@ impl EditorView {
         }
         self.scroll = scroll.state.offset;
         self.observed_revision = Some(snapshot.revision);
+        self.observed_text = Some(snapshot.text.clone());
         // Out while the minimap's geometry borrows the view.
         let mut minimap_cache = std::mem::take(&mut self.minimap);
         if let Some(map) = map {
@@ -3831,6 +3841,7 @@ impl EditorView {
         // This view's own edit: the next frame mustn't take it for another's
         // (which would end the undo group, splitting the drag into steps).
         self.observed_revision = Some(snapshot.revision);
+        self.observed_text = Some(snapshot.text.clone());
         Ok(true)
     }
 
@@ -4280,6 +4291,83 @@ fn blank_line_indent(text: &TextBuffer, line: usize) -> usize {
     let before = near(&mut (0..line).rev());
     let after = near(&mut (line + 1..text.line_count()));
     before.min(after)
+}
+
+/// Whether the text was replaced whole since `before` (it was `old_len`
+/// long then): no record of the edits, or one edit over all of it.
+fn replaced_whole(session: &dyn TextSession, before: u64, old_len: usize) -> Result<bool, EditorError> {
+    Ok(match session.changes_since(before)? {
+        None => true,
+        Some(commits) => commits.iter().any(|commit| {
+            commit.changes.as_ref().is_none_or(|changes| {
+                old_len > 0 && changes.iter().any(|c| c.range.start == 0 && c.range.end >= old_len)
+            })
+        }),
+    })
+}
+
+/// How far from its old line a caret's line is looked for in replaced text.
+const CARET_LINES: usize = 500;
+
+/// `selection` (of `old`) in `new`, which replaced it whole: each end on the
+/// line with the same text as its line had, nearest where it was, at the
+/// same column; else on the same line number.
+fn selection_by_lines(old: &TextBuffer, new: &TextBuffer, selection: TextSelection) -> TextSelection {
+    let find = |byte: usize| {
+        let byte = byte.min(old.len());
+        let line = old.line_of(byte);
+        let into = byte - old.line_start(line);
+        let text = old.range_text(old.line_range(line));
+        let last = new.line_count().saturating_sub(1);
+        let found = (0..=CARET_LINES)
+            .find_map(|distance| {
+                [line.checked_sub(distance), Some(line + distance)]
+                    .into_iter()
+                    .flatten()
+                    .filter(|&candidate| candidate <= last)
+                    .find(|&candidate| new.range_text(new.line_range(candidate)) == text)
+            })
+            .unwrap_or(line.min(last));
+        let range = new.line_range(found);
+        new.clamp_boundary((range.start + into).min(range.end))
+    };
+    TextSelection {
+        anchor: find(selection.anchor),
+        head: find(selection.head),
+    }
+}
+
+#[cfg(test)]
+mod reload_caret_tests {
+    use super::*;
+
+    /// A file reloaded with a line added above keeps the caret on its line
+    /// and column; a line that's gone leaves it on the same line number.
+    #[test]
+    fn the_caret_stays_on_its_line_when_the_text_is_replaced() {
+        let old = TextBuffer::from("package sample
+
+fun first() {}
+");
+        let new = TextBuffer::from("// added outside
+package sample
+
+fun first() {}
+");
+        let at = |text: &TextBuffer, line: usize, column: usize| text.line_start(line) + column;
+        let end_of_package = at(&old, 0, "package sample".len());
+        let caret = selection_by_lines(&old, &new, TextSelection { anchor: end_of_package, head: end_of_package });
+        assert_eq!(caret.head, at(&new, 1, "package sample".len()));
+        let inside_fun = at(&old, 2, 4);
+        let selection = selection_by_lines(&old, &new, TextSelection { anchor: end_of_package, head: inside_fun });
+        assert_eq!((selection.anchor, selection.head), (at(&new, 1, 14), at(&new, 3, 4)));
+        let renamed = TextBuffer::from("package other
+
+fun first() {}
+");
+        let caret = selection_by_lines(&old, &renamed, TextSelection { anchor: 3, head: 3 });
+        assert_eq!(caret.head, 3, "same line number and column");
+    }
 }
 
 fn map_selection(
