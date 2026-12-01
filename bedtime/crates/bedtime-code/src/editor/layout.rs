@@ -56,10 +56,14 @@ impl VisibleLine {
         row: usize,
         cells: Range<usize>,
     ) -> Self {
+        Self::fragment(ui, text, metrics, Self::shown_bytes(text, row, cells), 0.0)
+    }
+
+    /// The bytes of line `row` laid out to show `cells` (and two before).
+    pub fn shown_bytes(text: &TextBuffer, row: usize, cells: Range<usize>) -> Range<usize> {
         let start = text.byte_at_column(row, cells.start.saturating_sub(2));
         let end = text.byte_at_column(row, cells.end);
-        let end = text.clamp_boundary(end.min(start.saturating_add(MAX_LINE_LAYOUT_BYTES)));
-        Self::fragment(ui, text, metrics, start..end, 0.0)
+        start..text.clamp_boundary(end.min(start.saturating_add(MAX_LINE_LAYOUT_BYTES)))
     }
 
     pub fn fragment(
@@ -110,6 +114,17 @@ impl VisibleLine {
 
     pub fn left(&self) -> f32 {
         self.left
+    }
+
+    /// The same line, its text `by` bytes further on (text above it changed).
+    fn moved(mut self, by: isize) -> Self {
+        let shift = |at: usize| at.wrapping_add_signed(by);
+        self.start = shift(self.start);
+        self.end = shift(self.end);
+        for (at, _) in &mut self.carets {
+            *at = shift(*at);
+        }
+        self
     }
 
     pub fn right(&self) -> f32 {
@@ -380,13 +395,36 @@ impl Geometry<'_> {
 /// little) takes them from here, instead of laying out each line twice
 /// again. They're kept for what their frame was drawn from (`LineContext`),
 /// each line by where it is (`LineKey`). Lines not drawn in a frame are
-/// dropped.
+/// dropped. When the text changes (a keystroke), last frame's lines are
+/// kept by what they show instead (`ContentKey`: their text, colours and
+/// marks), so only the rows that changed are laid out again; the others
+/// are moved to where their text is now.
 #[derive(Default)]
 pub(crate) struct LineCache {
     context: Option<LineContext>,
     last: std::collections::HashMap<LineKey, VisibleLine>,
     this: std::collections::HashMap<LineKey, VisibleLine>,
+    /// Last frame's lines by their text, after the text changed: each with
+    /// where its segment started, the column it started at, and its
+    /// colours and marks (`LineContext::decorations`).
+    by_content: std::collections::HashMap<ContentKey, Vec<(usize, usize, u64, VisibleLine)>>,
 }
+
+/// A line's text, wherever it is in the text: its segment's text and the
+/// part of it laid out. (Its colours are compared only for a line that
+/// has a match, as working them out costs more than this.)
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ContentKey {
+    columns: usize,
+    indent: usize,
+    shown: (usize, usize),
+    len: usize,
+    text: u64,
+}
+
+/// Segments longer than this aren't kept by content (hashing them each
+/// keystroke would cost what laying them out does).
+const LONGEST_KEPT_BY_CONTENT: usize = 4096;
 
 /// What every line's layout depends on, beyond where the line is.
 pub(crate) struct LineContext {
@@ -436,25 +474,121 @@ impl PartialEq for LineContext {
     }
 }
 
-/// A line by its segment (its bytes and where they're drawn) and the
-/// columns in view.
+impl LineContext {
+    /// Whether lines laid out for `other` look as they would for this,
+    /// given the same text and colours: the same fonts, palette and pixels.
+    fn same_look(&self, other: &Self) -> bool {
+        self.observation.is_some() == other.observation.is_some()
+            && self.changes.is_some() == other.changes.is_some()
+            && Arc::ptr_eq(&self.interfaces, &other.interfaces)
+            && self.font == other.font
+            && self.color == other.color
+            && self.wrapped == other.wrapped
+            && self.pixels_per_point == other.pixels_per_point
+            && Arc::ptr_eq(&self.atlas, &other.atlas)
+            && self.palette == other.palette
+    }
+
+    /// The text of the line at `key`.
+    fn content_key(&self, key: &LineKey) -> Option<ContentKey> {
+        use std::hash::Hasher;
+        let bytes = key.bytes.clone();
+        if bytes.len() > LONGEST_KEPT_BY_CONTENT || bytes.end > self.text.len() {
+            return None;
+        }
+        // From the rope's pieces: no copy.
+        let mut text = std::hash::DefaultHasher::new();
+        let mut at = bytes.start;
+        while at < bytes.end {
+            let (chunk, base) = self.text.chunk_at(at);
+            let piece = &chunk.as_bytes()[at - base..(bytes.end - base).min(chunk.len())];
+            if piece.is_empty() {
+                return None;
+            }
+            text.write(piece);
+            at += piece.len();
+        }
+        Some(ContentKey {
+            columns: key.columns,
+            indent: key.indent,
+            shown: (key.shown.start.saturating_sub(bytes.start), key.shown.end.saturating_sub(bytes.start)),
+            len: bytes.len(),
+            text: text.finish(),
+        })
+    }
+
+    /// The colours and marks of `bytes`, relative to their start.
+    fn decorations(&self, bytes: &Range<usize>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let bytes = bytes.clone();
+        let relative = |range: &Range<usize>| {
+            let start = range.start.clamp(bytes.start, bytes.end) - bytes.start;
+            let end = range.end.clamp(bytes.start, bytes.end) - bytes.start;
+            (start, end)
+        };
+        let mut decorations = std::hash::DefaultHasher::new();
+        if let (Some(observation), Some(changes)) = (&self.observation, &self.changes) {
+            for span in crate::editor::syntax::mapped_highlights(observation, changes, bytes.clone()) {
+                let (start, end) = relative(&span.range);
+                if end > start {
+                    (start, end, &*span.capture).hash(&mut decorations);
+                }
+            }
+        }
+        0u8.hash(&mut decorations);
+        let first = self.brackets.partition_point(|(at, _)| *at < bytes.start);
+        for (at, ink) in self.brackets[first..].iter().take_while(|(at, _)| *at < bytes.end) {
+            (at - bytes.start, ink).hash(&mut decorations);
+        }
+        1u8.hash(&mut decorations);
+        for (range, mark) in &self.marked {
+            if range.start < bytes.end && range.end > bytes.start {
+                (relative(range), mark).hash(&mut decorations);
+            }
+        }
+        decorations.finish()
+    }
+}
+
+/// A line by its segment (its bytes and where they're drawn) and the part
+/// of it laid out: unwrapped, the bytes in the columns in view (so a line
+/// whose shown part is the same when the view scrolls sideways is kept).
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct LineKey {
     bytes: Range<usize>,
     columns: usize,
     indent: usize,
-    cells: Range<usize>,
+    shown: Range<usize>,
 }
 
 impl LineCache {
     /// A frame's lines start: what was kept stays if `context` is what it
     /// was kept for.
     pub fn begin(&mut self, context: LineContext) {
-        if self.context.as_ref() == Some(&context) {
-            std::mem::swap(&mut self.last, &mut self.this);
-        } else {
-            self.last.clear();
-            self.context = Some(context);
+        self.by_content.clear();
+        match &self.context {
+            Some(kept) if *kept == context => std::mem::swap(&mut self.last, &mut self.this),
+            Some(kept) if kept.same_look(&context) => {
+                // The text or its colours changed: last frame's lines by
+                // what they show, for the rows that show it still.
+                let _scope = bedtime_ui::perf::scope("editor: lines kept by content");
+                for (key, line) in self.this.drain() {
+                    if let Some(content) = kept.content_key(&key) {
+                        let column = kept.text.column(key.bytes.start);
+                        let decorations = kept.decorations(&key.bytes);
+                        self.by_content
+                            .entry(content)
+                            .or_default()
+                            .push((key.bytes.start, column, decorations, line));
+                    }
+                }
+                self.last.clear();
+                self.context = Some(context);
+            }
+            _ => {
+                self.last.clear();
+                self.context = Some(context);
+            }
         }
         self.this.clear();
     }
@@ -472,11 +606,29 @@ impl LineCache {
             bytes: segment.bytes,
             columns: segment.columns.start,
             indent: segment.indent,
-            cells: if geometry.wrap.is_some() { 0..0 } else { cells },
+            shown: if geometry.wrap.is_some() {
+                0..0
+            } else {
+                VisibleLine::shown_bytes(geometry.text, segment.line, cells)
+            },
         };
         let line = match self.last.remove(&key) {
             Some(line) => line,
-            None => build(),
+            None => {
+                let kept = self.context.as_ref().filter(|_| !self.by_content.is_empty()).and_then(|context| {
+                    let candidates = self.by_content.get_mut(&context.content_key(&key)?)?;
+                    let column = context.text.column(key.bytes.start);
+                    let decorations = context.decorations(&key.bytes);
+                    let index = candidates
+                        .iter()
+                        .position(|&(_, was_column, was_decorated, _)| was_column == column && was_decorated == decorations)?;
+                    Some(candidates.swap_remove(index))
+                });
+                match kept {
+                    Some((was_at, _, _, line)) => line.moved(key.bytes.start as isize - was_at as isize),
+                    None => build(),
+                }
+            }
         };
         self.this.insert(key, line.clone());
         line
@@ -484,7 +636,7 @@ impl LineCache {
 }
 
 /// Code a diagnostic marks, drawn as IntelliJ does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Marked {
     /// Faded: the `Unnecessary` tag.
     Unused,
@@ -631,6 +783,65 @@ impl VisibleLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A keystroke lays out only the row it changed: the rows below are
+    /// last frame's, moved to where their text is now, and the same as
+    /// laying them out again.
+    #[test]
+    fn a_keystroke_lays_out_only_its_row() {
+        let context = egui::Context::default();
+        context.set_fonts(bedtime_ui::fonts::definitions());
+        let folds = crate::editor::folding::FoldMap::default();
+        let metrics = Metrics { font: FontId::monospace(14.0), cell: 8.0, height: 16.0 };
+        let mut cache = LineCache::default();
+        let interfaces: Arc<std::collections::HashSet<String>> = Arc::default();
+        let frame = |text: &TextBuffer, cache: &mut LineCache| {
+            let mut built = Vec::new();
+            let mut lines = Vec::new();
+            let mut fresh = Vec::new();
+            let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                let geometry = Geometry { text, metrics: &metrics, wrap: None, folds: &folds, diff: None };
+                cache.begin(LineContext {
+                    text: text.clone(),
+                    observation: None,
+                    changes: None,
+                    palette: Default::default(),
+                    marked: Vec::new(),
+                    brackets: Arc::default(),
+                    interfaces: interfaces.clone(),
+                    font: metrics.font.clone(),
+                    color: ui.visuals().text_color(),
+                    wrapped: false,
+                    pixels_per_point: 1.0,
+                    atlas: atlas_probe(ui, &metrics.font),
+                });
+                for row in 0..geometry.rows() {
+                    let line = cache.line(&geometry, row, 0..80, || {
+                        built.push(row);
+                        geometry.line(ui, row, 0..80)
+                    });
+                    lines.push((line.start, line.end, line.carets.clone(), line.galley.text().to_owned()));
+                    let again = geometry.line(ui, row, 0..80);
+                    fresh.push((again.start, again.end, again.carets.clone(), again.galley.text().to_owned()));
+                }
+            });
+            output.textures_delta.clear();
+            (built, lines, fresh)
+        };
+        let before = TextBuffer::from("fun a() {\n    b()\n}\n");
+        let (built, ..) = frame(&before, &mut cache);
+        assert_eq!(built, [0, 1, 2, 3]);
+        // Typed on the first line: only it is laid out again.
+        let after = TextBuffer::from("fun ab() {\n    b()\n}\n");
+        let (built, lines, fresh) = frame(&after, &mut cache);
+        assert_eq!(built, [0]);
+        assert_eq!(lines, fresh, "kept lines are where their text is now");
+        // A line added above: the others are kept, moved down a row.
+        let added = TextBuffer::from("// hi\nfun ab() {\n    b()\n}\n");
+        let (built, lines, fresh) = frame(&added, &mut cache);
+        assert_eq!(built, [0]);
+        assert_eq!(lines, fresh);
+    }
 
     /// The kept lines are dropped when the fonts change, not otherwise: the
     /// probe is the same layout frame to frame, and another after.
