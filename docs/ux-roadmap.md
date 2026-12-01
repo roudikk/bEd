@@ -382,8 +382,9 @@ These came from you during the work; they're done when ticked.
     chat. Not in bEd's rendered frames (with the dots backdrop at 0.95
     opacity, every frame of a keystroke the same), so it's after them:
     presenting, or Windows (each keystroke also moves the IME's caret area,
-    `set_ime_cursor_area`). Likely the window flicker seen with screen
-    effects on.
+    `set_ime_cursor_area`). Likely the window flicker: the display's
+    variable refresh rate following bEd from idle to 240 frames a second
+    on each keystroke (see that item for the check).
 85n. [x] **Ctrl+C copies a terminal's selection** (as Windows Terminal):
     with text selected it copies and clears the selection; with none it's
     still an interrupt. The Run window too.
