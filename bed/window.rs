@@ -63,10 +63,19 @@ pub fn window_plugin() -> WindowPlugin {
 }
 
 /// The main window: transparent, its content under the titlebar. While a
-/// script drives the app it opens unfocused, behind what's being worked in.
+/// script drives the app it opens unfocused and off the screen (it still
+/// draws, and screenshots read its frames back), so it's never in the way
+/// of what's being worked in; `BEDTIME_SHOW_WINDOW=1` puts it on screen.
 pub fn window() -> Window {
+    let scripted = bedtime::workbench::driven_by_script();
+    let hidden = scripted && !std::env::var("BEDTIME_SHOW_WINDOW").is_ok_and(|value| value == "1");
     Window {
-        focused: !bedtime::workbench::driven_by_script(),
+        focused: !scripted,
+        position: if hidden {
+            bevy::window::WindowPosition::At(IVec2::new(-30000, -30000))
+        } else {
+            bevy::window::WindowPosition::Automatic
+        },
         resolution: (960, 640).into(),
         // Linux's app ID (WM_CLASS on X11): the .desktop file's StartupWMClass.
         name: Some("bed".into()),
