@@ -7,6 +7,9 @@ use std::ops::Range;
 pub(crate) struct Folding {
     pub collapsed: Vec<Range<usize>>,
     revision: Option<u64>,
+    /// The text `collapsed` is of: when it's replaced whole (reloaded from
+    /// disk), the folds are found again by their lines.
+    text: Option<TextBuffer>,
     pub map: FoldMap,
     pub display_map: FoldMap,
     visual_targets: Vec<Range<usize>>,
@@ -165,7 +168,22 @@ impl Folding {
         if self.revision == Some(snapshot.revision) {
             return;
         }
-        if self.revision.is_some() {
+        // Replaced whole (reloaded from disk, or no record of the edits):
+        // each fold kept where its lines are the same.
+        let old_len = self.text.as_ref().map(|text| text.len());
+        let whole = changes.is_none_or(|changes| {
+            old_len.is_some_and(|len| len > 0 && changes.iter().any(|c| c.range.start == 0 && c.range.end >= len))
+        });
+        if self.revision.is_some()
+            && whole
+            && let Some(old) = self.text.take()
+        {
+            self.collapsed = self
+                .collapsed
+                .iter()
+                .filter_map(|fold| refind(&old, &snapshot.text, fold))
+                .collect();
+        } else if self.revision.is_some() {
             if let Some(changes) = changes {
                 for change in changes {
                     self.collapsed.retain_mut(|fold| {
@@ -203,6 +221,7 @@ impl Folding {
         self.motions.clear();
         self.visual_targets = self.collapsed.clone();
         self.revision = Some(snapshot.revision);
+        self.text = Some(snapshot.text.clone());
         self.map_key = None;
     }
     pub fn prepare(
@@ -646,5 +665,77 @@ impl EditorView {
             }
         }
         self.set_carets(carets, snapshot.revision);
+    }
+}
+
+/// How far from its old line a fold's header is looked for in replaced text.
+const REFIND_LINES: usize = 500;
+
+/// `fold` (bytes of `old`) in `new`: where the same header line and the same
+/// last line are, the same number of lines apart, nearest its old line; at
+/// the same columns of them.
+fn refind(old: &TextBuffer, new: &TextBuffer, fold: &Range<usize>) -> Option<Range<usize>> {
+    if fold.end > old.len() || fold.start >= fold.end {
+        return None;
+    }
+    let first = old.line_of(fold.start);
+    let last = old.line_of(fold.end);
+    let span = last - first;
+    let header = old.range_text(old.line_range(first));
+    let footer = old.range_text(old.line_range(last));
+    let matches = |line: usize| {
+        line + span < new.line_count()
+            && new.range_text(new.line_range(line)) == header
+            && new.range_text(new.line_range(line + span)) == footer
+    };
+    let line = (0..=REFIND_LINES).find_map(|distance| {
+        [first.checked_sub(distance), Some(first + distance)]
+            .into_iter()
+            .flatten()
+            .find(|&line| matches(line))
+    })?;
+    let start = new.line_start(line) + (fold.start - old.line_start(first));
+    let end = new.line_start(line + span) + (fold.end - old.line_start(last));
+    (start < end && new.is_char_boundary(start) && new.is_char_boundary(end)).then_some(start..end)
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+
+    fn snapshot(text: &str, revision: u64) -> TextSnapshot {
+        TextSnapshot { text: TextBuffer::from(text), revision }
+    }
+
+    /// Text replaced whole (reloaded from disk) keeps its folds where their
+    /// first and last lines still are, moved with them; a fold whose header
+    /// is gone opens.
+    #[test]
+    fn folds_survive_a_reload() {
+        let before = "import a\nimport b\n\nfun f() {\n    x()\n}\n\nfun g() {\n    y()\n}\n";
+        let mut folding = Folding::default();
+        folding.reconcile(&snapshot(before, 0), None);
+        let imports = 0..before.find("\n\n").unwrap();
+        let f = before.find("fun f() {").unwrap() + "fun f() {".len()..before.find("}\n").unwrap() + 1;
+        let g_start = before.find("fun g() {").unwrap() + "fun g() {".len();
+        let g = g_start..before.rfind('}').unwrap() + 1;
+        folding.collapsed = vec![imports, f, g];
+        // Reloaded: a line added at the top, g's body changed.
+        let after = "// new\nimport a\nimport b\n\nfun f() {\n    x()\n}\n\nfun g() {\n    z()\n}\n";
+        folding.reconcile(&snapshot(after, 1), None);
+        let texts: Vec<&str> = folding.collapsed.iter().map(|r| &after[r.clone()]).collect();
+        // (g's body changed, but it's still g: it stays folded.)
+        assert_eq!(texts, ["import a\nimport b", "\n    x()\n}", "\n    z()\n}"]);
+        // A fold whose header is gone opens.
+        let renamed = after.replace("fun f()", "fun h()");
+        folding.reconcile(&snapshot(&renamed, 2), None);
+        assert_eq!(folding.collapsed.len(), 2);
+        // A whole replacement recorded as one edit is the same.
+        let mut folding2 = Folding::default();
+        folding2.reconcile(&snapshot(before, 0), None);
+        folding2.collapsed = vec![0..before.find("\n\n").unwrap()];
+        let whole = [TextDelta { range: 0..before.len(), inserted_bytes: after.len() }];
+        folding2.reconcile(&snapshot(after, 1), Some(&whole));
+        assert_eq!(&after[folding2.collapsed[0].clone()], "import a\nimport b");
     }
 }
