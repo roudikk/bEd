@@ -1002,7 +1002,16 @@ fn update_terminals(
     waker: Option<Res<bedtime_ui::UiWaker>>,
 ) {
     let waker = waker.map(|waker| waker.clone()).unwrap_or_default();
+    // Once a terminal is shown, one not drawn yet (a tab behind it,
+    // restored with the workspace) starts its shell too, at the shown one's
+    // size, and is resized when it's shown: else it waited, and showed
+    // nothing but a cursor for as long as the shell took to start once its
+    // tab was clicked. With none shown, none starts.
+    let shown_size = panels.iter().find_map(|(_, state, _)| state.size);
     for (panel, mut state, mut instance) in &mut panels {
+        if state.size.is_none() && matches!(state.status, TerminalStatus::Pending) {
+            state.size = shown_size;
+        }
         // A shell without a folder of its own starts in the workbench's.
         if state.options.working_directory.is_none()
             && let Some(root) = &root

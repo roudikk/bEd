@@ -1219,3 +1219,21 @@ fn shell_integration_marks_make_command_blocks_and_report_finishes() {
     );
     finish(&mut app);
 }
+
+/// A tab behind a shown terminal (restored with the workspace) starts its
+/// shell with it, at its size: clicked later, it isn't an empty pane while
+/// the shell starts.
+#[test]
+fn a_terminal_behind_a_shown_one_starts_with_it() {
+    let (mut app, workspace) = host();
+    let shown = panel(&mut app, workspace, TerminalOptions::default());
+    let behind = panel(&mut app, workspace, TerminalOptions::default());
+    app.update();
+    assert_eq!(app.world().get::<TerminalPanel>(behind).unwrap().status(), &TerminalStatus::Pending);
+    observe(&mut app, shown);
+    app.update();
+    let terminal = app.world().get::<TerminalPanel>(behind).unwrap();
+    assert_ne!(terminal.status(), &TerminalStatus::Pending);
+    assert_eq!(terminal.size.map(|size| (size.num_cols, size.num_lines)), Some((80, 24)));
+    finish(&mut app);
+}
