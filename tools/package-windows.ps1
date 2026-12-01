@@ -1,12 +1,17 @@
-# Build bEd for Windows: a folder and its ZIP; -Install also installs it for
-# this user, with a Start menu shortcut.
+# Build bEd for Windows: a folder and its ZIP; -Installer also makes a setup
+# .exe; -Install installs the folder for this user, with a Start menu shortcut.
 #
-#   powershell -ExecutionPolicy Bypass -File tools/package-windows.ps1 [-SkipBuild] [-Install]
+#   powershell -ExecutionPolicy Bypass -File tools/package-windows.ps1 [-SkipBuild] [-Installer] [-Install]
 #
 # Builds the release `bed.exe`, then makes target/dist/bEd/ and
-# target/dist/bEd-<version>-windows-<arch>.zip. -Install copies it to
-# %LOCALAPPDATA%\Programs\bEd (BED_INSTALL_DIR changes that) and adds a Start
-# menu shortcut. -SkipBuild packages the existing target/release/bed.exe.
+# target/dist/bEd-<version>-windows-<arch>.zip. -Installer compiles
+# tools/installer/bed.iss into target/dist/bEd-<version>-windows-<arch>-setup.exe
+# (Start menu, an optional desktop shortcut, "Open with bEd", an uninstaller
+# in Settings > Apps); it needs Inno Setup 6 (`winget install
+# JRSoftware.InnoSetup`; BED_ISCC names its ISCC.exe if it's elsewhere).
+# -Install copies the folder to %LOCALAPPDATA%\Programs\bEd (BED_INSTALL_DIR
+# changes that) and adds a Start menu shortcut, without an installer.
+# -SkipBuild packages the existing target/release/bed.exe.
 #
 # Needs Rust (the MSVC toolchain) and Python 3. BED_DIST_DIR changes the output
 # folder. Fonts, icons, grammars and themes are embedded in the executable.
@@ -14,6 +19,7 @@
 # (and current Windows 10) already has.
 param(
     [switch]$SkipBuild,
+    [switch]$Installer,
     [switch]$Install
 )
 $ErrorActionPreference = 'Stop'
@@ -40,6 +46,7 @@ New-Item -ItemType Directory -Force $app | Out-Null
 try {
     Copy-Item $binary (Join-Path $app 'bed.exe')
     Copy-Item src/bed/assets/bEd-iOS-Default-1024@1x.png (Join-Path $app 'bed.png')
+    Copy-Item src/bed/assets/bed.ico (Join-Path $app 'bed.ico')
 
     # Notices: bEd's license, then every dependency's and embedded asset's.
     Copy-Item LICENSE $app
@@ -59,6 +66,21 @@ try {
     Write-Output $zip
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage
+}
+
+if ($Installer) {
+    $iscc = @(
+        $env:BED_ISCC,
+        (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $iscc) { throw 'Inno Setup 6 not found: winget install JRSoftware.InnoSetup (or set BED_ISCC).' }
+    $name = "bEd-$version-windows-$arch-setup"
+    & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$final" "/DOutputDir=$dist" "/DOutputName=$name" tools/installer/bed.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Compiling the installer failed.' }
+    Write-Output (Join-Path $dist "$name.exe")
 }
 
 if ($Install) {

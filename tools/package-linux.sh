@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Build bEd for Linux: a folder and its tarball; --install also installs it
-# for this user (~/.local), with a desktop entry.
+# Build bEd for Linux: a folder and its tarball; --appimage also makes an
+# AppImage; --install installs it for this user (~/.local), with a desktop
+# entry.
 set -euo pipefail
 usage() {
     cat <<'EOF'
-Usage: tools/package-linux.sh [--skip-build] [--install]
+Usage: tools/package-linux.sh [--skip-build] [--appimage] [--install]
 
 Builds the release `bed`, then makes target/dist/bed/ and
 target/dist/bed-<version>-linux-<arch>.tar.gz, laid out as a prefix
-(bin/, share/applications/, share/icons/). --install copies it into
-~/.local (BED_INSTALL_PREFIX changes that). --skip-build packages the
-existing target/release/bed.
+(bin/, share/applications/, share/icons/). --appimage also makes
+target/dist/bEd-<version>-<arch>.AppImage: one file to run (chmod +x, then
+open it), with appimagetool (on PATH, or APPIMAGETOOL names it; from
+https://github.com/AppImage/appimagetool/releases). --install copies the
+prefix into ~/.local (BED_INSTALL_PREFIX changes that). --skip-build
+packages the existing target/release/bed.
 
 Needs Rust, Python 3 and the build packages in the README. At run time bed
 needs a Vulkan or OpenGL driver; video uses GStreamer and its plugins, and
@@ -19,10 +23,12 @@ the output folder.
 EOF
 }
 skip_build=false
+appimage=false
 install=false
 for argument in "$@"; do
     case "$argument" in
         --skip-build) skip_build=true ;;
+        --appimage) appimage=true ;;
         --install) install=true ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
@@ -79,6 +85,31 @@ rm -rf "$stage"
 trap - EXIT
 echo "$dist/bed"
 echo "$archive"
+
+if [ "$appimage" = true ]; then
+    tool=${APPIMAGETOOL:-$(command -v appimagetool || command -v appimagetool-$(uname -m).AppImage || true)}
+    test -n "$tool" || { echo 'appimagetool not found: put it on PATH or set APPIMAGETOOL.' >&2; exit 1; }
+    appdir=$(mktemp -d "$dist/.appdir.XXXXXX")
+    trap 'rm -rf "$appdir"' EXIT
+    # The prefix as usr/, with the desktop entry and icon at the top and an
+    # AppRun that starts bed with what it was given (a folder or a file).
+    mkdir -p "$appdir/usr"
+    cp -R "$dist/bed/." "$appdir/usr/"
+    cp "$appdir/usr/share/applications/bed.desktop" "$appdir/bed.desktop"
+    cp "$icon" "$appdir/bed.png"
+    ln -s bed.png "$appdir/.DirIcon"
+    cat > "$appdir/AppRun" <<'EOF'
+#!/bin/sh
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/usr/bin/bed" "$@"
+EOF
+    chmod 755 "$appdir/AppRun"
+    image="$dist/bEd-$version-$(uname -m).AppImage"
+    ARCH=$(uname -m) "$tool" --no-appstream "$appdir" "$image"
+    rm -rf "$appdir"
+    trap - EXIT
+    echo "$image"
+fi
 
 if [ "$install" = true ]; then
     destination=${BED_INSTALL_PREFIX:-$HOME/.local}

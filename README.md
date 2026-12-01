@@ -60,23 +60,28 @@ open /Applications/bEd.app
 
 ### build and install on Windows
 
-from PowerShell, the packaging script builds `target\dist\bEd` and a ZIP. `-Install` also copies it to `%LOCALAPPDATA%\Programs\bEd` and adds a Start menu shortcut:
+from PowerShell, the packaging script builds `target\dist\bEd` and a ZIP. `-Installer` also makes `target\dist\bEd-<version>-windows-x86_64-setup.exe`: double-click it to install bEd for your user (no administrator needed) with a Start menu entry, an optional desktop shortcut, **Open with bEd** on files and folders in File Explorer, and an uninstaller in Settings > Apps. it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) once:
 
 ```powershell
+winget install JRSoftware.InnoSetup
 git clone https://github.com/b3nten/bEd.git
 cd bEd
-powershell -ExecutionPolicy Bypass -File tools/package-windows.ps1 -Install
+powershell -ExecutionPolicy Bypass -File tools/package-windows.ps1 -Installer
 ```
+
+without an installer, `-Install` copies the folder to `%LOCALAPPDATA%\Programs\bEd` and adds a Start menu shortcut.
 
 ### build and install on Linux
 
-the packaging script builds `target/dist/bed` and a tarball laid out as a prefix (`bin/`, `share/`). `--install` also copies it into `~/.local`, with a desktop entry:
+the packaging script builds `target/dist/bed` and a tarball laid out as a prefix (`bin/`, `share/`). `--appimage` also makes `target/dist/bEd-<version>-x86_64.AppImage`, one file you can keep anywhere and open (`chmod +x` it first), with [appimagetool](https://github.com/AppImage/appimagetool/releases) on `PATH`. `--install` copies the prefix into `~/.local`, with a desktop entry:
 
 ```sh
 git clone https://github.com/b3nten/bEd.git
 cd bEd
-bash tools/package-linux.sh --install
+bash tools/package-linux.sh --appimage --install
 ```
+
+the AppImage uses the system's GTK/WebKitGTK, GStreamer and graphics drivers (it doesn't bundle them), as the build does.
 
 ### run from source
 
@@ -88,6 +93,9 @@ cargo run --locked --release -p bed
 
 # open a project folder
 cargo run --locked --release -p bed -- /path/to/project
+
+# open a file (its folder becomes the workspace)
+cargo run --locked --release -p bed -- /path/to/project/src/main.rs
 ```
 
 ## development
