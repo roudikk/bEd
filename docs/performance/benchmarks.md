@@ -234,6 +234,51 @@ at their source's height until then.
 | doc comment heights while opening | 33 ms, in the first frame | 21 ms, spread out |
 | worst frame opening the file | 33–40 ms | 24–32 ms |
 
+### 14. Document facts found once a revision, on the analysis worker
+
+**Found:** on each keystroke the editor flattened the text and scanned it
+for doc comments, rainbow brackets (twice: before and after the analysis
+came in) and conflict markers, and the gutter scanned it for runnables and
+implementables on the UI thread.
+
+**Fix:** the syntax worker finds doc blocks, bracket depths and conflicts
+(`bedtime_syntax::facts`) with each analysis; the editor moves the last
+ones through the edits made since (`editor/facts.rs`, cost per fact, not per
+byte) until the next arrives. Runnables and implementables are found on a
+task-pool thread. Only a file with no analysis yet is scanned on the UI
+thread (`editor: doc blocks scanned`, now absent while typing).
+
+### 15. Lines kept by content (`LineCache`)
+
+**Found:** any keystroke changed the text's identity, so every visible row
+was laid out again (`editor: lines laid out` 0.21–0.35 ms a frame).
+
+**Fix:** when the text or its colours change, last frame's rows are kept by
+their text (a hash read from the rope's pieces) and, for a candidate only,
+their colours and marks; a match is moved to its new bytes. Unwrapped rows
+are keyed by the bytes in view, not the columns, so a sideways scroll keeps
+rows whose visible part didn't change. A unit test checks that a keystroke
+lays out one row and that kept rows equal fresh layouts.
+
+**Measured** (2026-12-01, `tools/perf.py`, baseline and new builds run in
+alternating pairs, other builds running on the machine, so noisy):
+
+| Scenario | update median, before → after | `editor: lines laid out` | `paint: rows` |
+|---|---|---|---|
+| typing (long line, view scrolls sideways) | 3.46 / 3.06 → 3.00 / 2.89 ms | 0.33 → 0.24 ms | 0.81 → 0.69 ms |
+| typing line by line | 3.82 / 3.56 → 3.41 / 3.23 ms | 0.21 → 0.035 ms | 0.90 → 0.67 ms |
+
+### 16. Vendored epaint: galleys kept two frames, a taller atlas
+
+`vendor/epaint` (see its `BED_PATCHES.md`): galleys survive a frame unused;
+the font atlas starts 512 tall (no re-uploads while it doubles from 32) and
+may grow to the GPU's limit (at most 8192, bevy_egui now tells egui the
+limit) before egui makes it anew, about 4× later than at 2048; each atlas
+has a generation, which the editor's and terminal's kept rows compare
+instead of laying out a probe glyph each frame. The `zoom` scenario never
+fills the atlas, so it shows only a little: texels written ~107k → ~98k a
+run, median 5.45 → 5.28 ms.
+
 ### Checked and found fine
 
 - **Project search.** The engine alone (`search_speed`, ignored test)
@@ -309,7 +354,10 @@ display's rate in all of these.
 See `architecture.md` §6: measured costs left, with what would remove them.
 The largest are:
 
-- the per-revision text scans every feature repeats (`DocumentFacts`);
-- rows re-laid out on each keystroke (key `LineCache` by content);
-- glyph rasterisation and whole-atlas uploads on zoom and first open
-  (vendored epaint, then a retained glyph renderer).
+- glyph rasterisation and whole-atlas uploads on zoom and first open: a
+  retained glyph renderer (instanced quads through bevy_egui's paint
+  callback), the terminal first;
+- present mode and frame latency: `BEDTIME_PRESENT` (fifo, relaxed,
+  mailbox, immediate, novsync) and `BEDTIME_FRAME_LATENCY` set them for an
+  A/B, which needs a latency measurement that doesn't go through the
+  automation channel (its round trip is ~17 ms, more than the effect).

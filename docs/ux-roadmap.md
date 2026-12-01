@@ -139,11 +139,13 @@ These came from you during the work; they're done when ticked.
   on a Ctrl+click.
 - [x] **Tab titles a little further from the tab bar's rounded edge.**
 - [x] **Clicking a fold's … expands it**, with a hand cursor over it.
-- [ ] **No empty Terminal tab** when a project opens. Set aside (2026-11-30):
-  not reproduced; a project reopened with its terminal (shown, or behind
-  another tab) comes back as a working shell named after it (pwsh).
-- [ ] **A file reloaded from disk keeps its folds** (found while testing):
-  its text replaced whole, every fold opens, the imports too.
+- [x] **No empty Terminal tab** when a project opens: a terminal restored
+  behind another tab started its shell only once shown (it needs a size),
+  so it was a tab named "Terminal" and, clicked, an empty pane until pwsh
+  started. Now it starts with the shown one, at its size.
+- [x] **A file reloaded from disk keeps its folds** (found while testing):
+  its text replaced whole, each fold is found again where its first and
+  last lines are (moved with them); one whose header is gone opens.
 - [x] **WGSL and WESL**: highlighting, folds and outline (tree-sitter-wesl,
   bundled), and wgsl-analyzer as their language server (completion,
   diagnostics) where it's installed.
@@ -442,18 +444,23 @@ research behind them is in `docs/performance/`.
     (bevy_egui vendored).
 94. [x] **Opening a file** measures the doc comments below the view over the
     next frames: worst frame 33–40 → 19–20 ms.
-95. [ ] **Document facts** computed once per revision off the UI thread
-    (doc blocks, brackets, conflicts, runnables, imports), instead of each
-    feature scanning the text on each keystroke.
-96. [ ] **Visible lines kept by content**, so a keystroke lays out only the
-    row it changed.
-97. [ ] **Vendored epaint**: galleys kept two frames, a taller starting atlas,
-    an atlas generation; then a **retained glyph renderer** (instanced
-    quads through bevy_egui's paint callback) for the terminal, then the
-    editor.
+95. [x] **Document facts** computed once per revision off the UI thread:
+    doc blocks, brackets and conflicts on the analysis worker (moved
+    through the edits since while the next comes), runnables and
+    implementables on a task thread. (Imports already came from the
+    analysis.)
+96. [x] **Visible lines kept by content**, so a keystroke lays out only the
+    row it changed: typing line by line, rows laid out 0.21 → 0.035 ms a
+    frame.
+97. [x] **Vendored epaint**: galleys kept two frames, a taller starting atlas
+    (up to the GPU's limit), an atlas generation.
+97b. [ ] A **retained glyph renderer** (instanced quads through bevy_egui's
+    paint callback) for the terminal, then the editor.
 98. [x] **Doc comments don't rewrap while the view scrolls sideways**: they
     wrap at the view's width and scroll with the code (they rewrapped at
     its right edge each frame: ~1.3 ms, and the editor jumped as their
     heights changed).
 99. [ ] **Present mode / frame latency** A/B (`desired_maximum_frame_latency
-    = 1`) with a latency measurement.
+    = 1`) with a latency measurement. `BEDTIME_PRESENT` and
+    `BEDTIME_FRAME_LATENCY` set them; the measurement on Windows is still to
+    do (through automation it's swamped by the ~17 ms round trip).
