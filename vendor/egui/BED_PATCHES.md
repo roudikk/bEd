@@ -15,8 +15,8 @@ layout documentation examples reference the local icon instead of reaching
 outside the crate. The manifest includes these fixtures for standalone builds.
 
 The root Cargo patch supplies the same egui package to UI2, workbench and
-upstream bevy_egui. Public upstream signatures are preserved. Neither bevy_egui
-nor emath/epaint is vendored or modified.
+upstream bevy_egui. Public upstream signatures are preserved. bevy_egui and
+epaint are vendored beside it, each with its own patch record; emath is not.
 
 ## Widget transitions
 

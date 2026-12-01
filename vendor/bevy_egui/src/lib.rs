@@ -1819,9 +1819,21 @@ pub struct UpdateUiSizeAndScaleQuery {
     camera: &'static bevy_camera::Camera,
 }
 
-/// Updates UI [`egui::RawInput::screen_rect`].
-pub fn update_ui_screen_rect(mut contexts: Query<UpdateUiSizeAndScaleQuery>) {
+/// Updates UI [`egui::RawInput::screen_rect`], and (bEd) its
+/// `max_texture_side`, the GPU's: the font atlas may grow that tall before
+/// egui makes it anew.
+pub fn update_ui_screen_rect(
+    mut contexts: Query<UpdateUiSizeAndScaleQuery>,
+    #[cfg(feature = "render")] device: Option<Res<bevy_render::renderer::RenderDevice>>,
+) {
+    #[cfg(feature = "render")]
+    let max_texture_side = device.map(|device| device.limits().max_texture_dimension_2d as usize);
+    #[cfg(not(feature = "render"))]
+    let max_texture_side: Option<usize> = None;
     for mut context in contexts.iter_mut() {
+        if max_texture_side.is_some() {
+            context.egui_input.max_texture_side = max_texture_side;
+        }
         let Some(viewport_rect) = context.camera.physical_viewport_rect() else {
             continue;
         };

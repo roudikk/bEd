@@ -93,7 +93,7 @@ members = [
     "bedtime/crates/bedtime-debug",
 ]
 default-members = ["."]
-exclude = ["vendor/arboard", "vendor/egui", "vendor/rio-vt", "vendor/bevy_egui"]
+exclude = ["vendor/arboard", "vendor/egui", "vendor/epaint", "vendor/rio-vt", "vendor/bevy_egui"]
 resolver = "3"
 
 [workspace.package]
@@ -192,5 +192,6 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 bevy_render = { path = "vendor/bevy_render" }
 bevy_egui = { path = "vendor/bevy_egui" }
 egui = { path = "vendor/egui" }
+epaint = { path = "vendor/epaint" }
 rio-vt = { path = "vendor/rio-vt" }
 arboard = { path = "vendor/arboard" }

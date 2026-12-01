@@ -186,7 +186,7 @@ pub(crate) struct TerminalView {
     /// A link was opened on a press, so its click doesn't open it again.
     link_pressed: bool,
     paint_key: Option<PaintKey>,
-    atlas_probe: Option<Arc<egui::Galley>>,
+    atlas_probe: Option<u64>,
     rows: HashMap<usize, PreparedRow>,
     #[cfg(test)]
     prepared_rows: usize,
@@ -1140,20 +1140,12 @@ impl TerminalView {
             faint_palette: snapshot.faint_palette.clone(),
             reverse: snapshot.modes.reverse,
         };
-        // Galleys contain ephemeral atlas UVs. epaint 0.36 exposes no public
-        // atlas generation through FontsView; Fonts::begin_pass recreates its
-        // galley cache when the atlas fills or TextOptions change, even with
-        // unchanged definitions/DPI. Touch one memoized glyph each visible
-        // frame as a generation witness. Its Arc stays identical on cache hits
-        // (including cursor blinks), and changes after those resets or a fresh
-        // Context. Cache eviction while hidden conservatively rebuilds once.
-        let atlas_probe =
-            ui.painter()
-                .layout_no_wrap("M".into(), font.clone(), Color32::TRANSPARENT);
-        let atlas_changed = self
-            .atlas_probe
-            .as_ref()
-            .is_none_or(|previous| !Arc::ptr_eq(previous, &atlas_probe));
+        // Galleys contain ephemeral atlas UVs. Fonts::begin_pass makes the
+        // atlas anew when it fills or TextOptions change, even with unchanged
+        // definitions/DPI; vendored epaint numbers each atlas, so rows are
+        // prepared again exactly then (and not after being hidden a while).
+        let atlas_probe = ui.ctx().fonts(|fonts| fonts.atlas_generation());
+        let atlas_changed = self.atlas_probe != Some(atlas_probe);
         self.atlas_probe = Some(atlas_probe);
         if self.paint_key.as_ref() != Some(&key) || atlas_changed {
             self.rows.clear();
@@ -2211,7 +2203,7 @@ mod tests {
             }
             let prepared = view.prepared_rows;
             let distinct_rows = view.rows.len();
-            let previous_probe = view.atlas_probe.as_ref().unwrap().clone();
+            let previous_probe = view.atlas_probe.unwrap();
             let previous_galley = view.rows[&(Arc::as_ptr(&snapshot.lines[0]) as usize)].clusters
                 [0]
             .galley
@@ -2226,10 +2218,7 @@ mod tests {
             assert_eq!(context.pixels_per_point(), density);
             assert_eq!(view.paint_key.as_ref().unwrap().cell, cell);
             assert_eq!(view.prepared_rows, prepared + distinct_rows);
-            assert!(!Arc::ptr_eq(
-                view.atlas_probe.as_ref().unwrap(),
-                &previous_probe
-            ));
+            assert_ne!(view.atlas_probe.unwrap(), previous_probe);
             let refreshed = view.rows[&(Arc::as_ptr(&snapshot.lines[0]) as usize)].clusters[0]
                 .galley
                 .as_ref()

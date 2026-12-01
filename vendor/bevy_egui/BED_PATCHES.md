@@ -11,6 +11,13 @@ through `bevy_color::Color`. Now each row's bytes are copied, in the
 `Rgba8UnormSrgb` layout that `color_image_as_bevy_image` makes. tools/perf.py
 `zoom` (2026-11-29): 0.15 → 0.10 ms a frame in the system.
 
+## The GPU's largest texture side
+
+`update_ui_screen_rect` sets `RawInput::max_texture_side` from the
+`RenderDevice`'s `max_texture_dimension_2d` (it was left unset, so egui
+assumed 2048). The vendored epaint lets the font atlas grow that tall (at
+most 8192), so it fills up, and is made anew, far less often.
+
 ## Texture update timing
 
 `take_texture_update_stats()` returns the time spent in

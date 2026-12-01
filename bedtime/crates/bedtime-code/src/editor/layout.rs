@@ -440,17 +440,15 @@ pub(crate) struct LineContext {
     pub color: egui::Color32,
     pub wrapped: bool,
     pub pixels_per_point: f32,
-    /// A one-letter layout in `font`, by identity: egui keeps giving the
-    /// same one until its fonts change (another family, say), when the
-    /// kept lines' glyphs point into a font atlas that's gone. See
-    /// [`atlas_probe`].
-    pub atlas: Arc<egui::Galley>,
+    /// The font atlas' generation (vendored epaint): another when its fonts
+    /// change (another family, say) or it fills up, when the kept lines'
+    /// glyphs point into an atlas that's gone. See [`atlas_probe`].
+    pub atlas: u64,
 }
 
-/// `font`'s probe for [`LineContext::atlas`].
-pub(crate) fn atlas_probe(ui: &egui::Ui, font: &FontId) -> Arc<egui::Galley> {
-    ui.painter()
-        .layout_no_wrap("M".into(), font.clone(), egui::Color32::TRANSPARENT)
+/// The font atlas' generation, for [`LineContext::atlas`].
+pub(crate) fn atlas_probe(ui: &egui::Ui, _font: &FontId) -> u64 {
+    ui.ctx().fonts(|fonts| fonts.atlas_generation())
 }
 
 impl PartialEq for LineContext {
@@ -468,7 +466,7 @@ impl PartialEq for LineContext {
             && self.color == other.color
             && self.wrapped == other.wrapped
             && self.pixels_per_point == other.pixels_per_point
-            && Arc::ptr_eq(&self.atlas, &other.atlas)
+            && self.atlas == other.atlas
             && self.marked == other.marked
             && self.palette == other.palette
     }
@@ -485,7 +483,7 @@ impl LineContext {
             && self.color == other.color
             && self.wrapped == other.wrapped
             && self.pixels_per_point == other.pixels_per_point
-            && Arc::ptr_eq(&self.atlas, &other.atlas)
+            && self.atlas == other.atlas
             && self.palette == other.palette
     }
 
@@ -850,7 +848,7 @@ mod tests {
         let context = egui::Context::default();
         context.set_fonts(bedtime_ui::fonts::definitions());
         let font = FontId::monospace(14.0);
-        let mut probe = |context: &egui::Context| {
+        let probe = |context: &egui::Context| {
             let mut found = None;
             let mut output = context.run_ui(egui::RawInput::default(), |ui| {
                 found = Some(atlas_probe(ui, &font));
@@ -860,10 +858,10 @@ mod tests {
         };
         let first = probe(&context);
         let again = probe(&context);
-        assert!(Arc::ptr_eq(&first, &again), "an idle frame keeps the lines");
+        assert_eq!(first, again, "an idle frame keeps the lines");
         // Another family (here: egui's own) under the same FontId.
         context.set_fonts(egui::FontDefinitions::default());
         let after = probe(&context);
-        assert!(!Arc::ptr_eq(&again, &after), "new fonts drop the lines");
+        assert_ne!(again, after, "new fonts drop the lines");
     }
 }
