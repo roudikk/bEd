@@ -243,16 +243,55 @@ pub(crate) enum Start {
 /// `open_workspace` switches to another one in place.
 pub struct WorkspacesPlugin {
     folder: Option<PathBuf>,
+    /// A file the command line named: its folder is the workspace, and the
+    /// file opens in it ("Open with" a file in a file manager).
+    file: Option<PathBuf>,
     /// A folder gets its own settings layer (over the global one).
     workspace_settings: bool,
 }
 
 impl Default for WorkspacesPlugin {
     fn default() -> Self {
+        let (folder, file) = folder_and_file(std::env::args_os().nth(1).map(PathBuf::from));
         Self {
-            folder: std::env::args_os().nth(1).map(PathBuf::from),
+            folder,
+            file,
             workspace_settings: true,
         }
+    }
+}
+
+/// The command line's argument as a folder to open, and a file to open in
+/// it: a file's folder is opened.
+fn folder_and_file(argument: Option<PathBuf>) -> (Option<PathBuf>, Option<PathBuf>) {
+    match argument {
+        Some(path) if path.is_file() => {
+            let path = std::path::absolute(&path).unwrap_or(path);
+            (path.parent().map(PathBuf::from), Some(path))
+        }
+        other => (other, None),
+    }
+}
+
+/// The command line's file, opened once a layout is there to show it.
+#[cfg(feature = "files")]
+#[derive(Resource)]
+struct OpenAtStart(PathBuf);
+
+#[cfg(feature = "files")]
+fn open_at_start(world: &mut World) {
+    let Some(OpenAtStart(path)) = world.remove_resource::<OpenAtStart>() else {
+        return;
+    };
+    if world.bedtime().layouts().active().is_none() {
+        world.insert_resource(OpenAtStart(path));
+        return;
+    }
+    if let Err(error) = world.bedtime_mut().open_path(&path, crate::PathOptions::default()) {
+        let name = path.file_name().unwrap_or(path.as_os_str()).display();
+        world
+            .bedtime_mut()
+            .notify(Notification::error(format!("Couldn't open {name}: {error}")));
     }
 }
 
@@ -267,6 +306,7 @@ impl WorkspacesPlugin {
     pub fn folder(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: Some(folder.into()),
+            file: None,
             workspace_settings: true,
         }
     }
@@ -334,6 +374,11 @@ impl Plugin for WorkspacesPlugin {
                 workspace_settings: self.workspace_settings,
             })
             .add_systems(Update, report_unclaimed);
+        #[cfg(feature = "files")]
+        if let Some(file) = &self.file {
+            app.insert_resource(OpenAtStart(file.clone()))
+                .add_systems(Update, open_at_start.run_if(resource_exists::<OpenAtStart>));
+        }
         crate::workspace_menus::install(app);
         // The workspace's name, in the status bar.
         #[cfg(feature = "ui")]
@@ -580,6 +625,22 @@ fn report_unclaimed(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file on the command line opens its folder, with the file in it; a
+    /// folder (or nothing) opens as before.
+    #[test]
+    fn a_file_argument_opens_its_folder_and_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("notes.txt");
+        std::fs::write(&file, "hi").unwrap();
+        let (opened, at_start) = folder_and_file(Some(file.clone()));
+        assert_eq!(opened.as_deref(), Some(folder.path()));
+        assert_eq!(at_start, Some(file));
+        let (opened, at_start) = folder_and_file(Some(folder.path().to_path_buf()));
+        assert_eq!(opened.as_deref(), Some(folder.path()));
+        assert_eq!(at_start, None);
+        assert_eq!(folder_and_file(None), (None, None));
+    }
 
     #[test]
     fn a_folder_maps_to_the_same_store_directory_every_time() {
