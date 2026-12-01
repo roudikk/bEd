@@ -126,8 +126,13 @@ These came from you during the work; they're done when ticked.
   tests) fails: "no library targets found in package".
 - [ ] **The window flickers** a shade lighter and back when clicking around.
   With screen effects on, the burn-in brightens what changed for ~6 frames
-  (measured); with them off, bEd's frames don't change (measured), so it'd
-  be after rendering (Windows composition, the driver).
+  (measured); with them off, bEd's frames don't change (measured), and nor
+  do its frames as Windows composites them (tools/wgc-probe, 40 clicks:
+  alpha always opaque, no frame lighter). Likely the display's variable
+  refresh rate: bEd goes from no frames (idle) to 240 a second on a click,
+  and VRR panels (OLED especially) flicker in brightness on such jumps.
+  To check: turn off Variable refresh rate (Settings, Display, Graphics)
+  or FreeSync for bed.exe, and click around.
 - [x] **A file's colours come sooner**: each language's queries compiled
   once, warmed as the workspace opens. (Waiting for them before drawing a
   file was tried and taken out: plain text first, then colours.)
@@ -454,8 +459,13 @@ research behind them is in `docs/performance/`.
     frame.
 97. [x] **Vendored epaint**: galleys kept two frames, a taller starting atlas
     (up to the GPU's limit), an atlas generation.
-97b. [ ] A **retained glyph renderer** (instanced quads through bevy_egui's
-    paint callback) for the terminal, then the editor.
+97b. [x] **Retained glyphs in the terminal**: a row's glyphs are one mesh,
+    made when the row changes (each quad cropped to its cells on the CPU),
+    so the terminal is a few draws, not one per cell (each cell was its own
+    text shape, clipped to itself, which egui can't merge). Pixel for pixel
+    the same (tested, and compared on a full coloured terminal); frames
+    1.42/1.78 -> 1.29/1.66 ms still, 1.47/1.86 -> 1.40/1.79 ms typing, before
+    the draws saved. The editor already draws a row as one text shape.
 98. [x] **Doc comments don't rewrap while the view scrolls sideways**: they
     wrap at the view's width and scroll with the code (they rewrapped at
     its right edge each frame: ~1.3 ms, and the editor jumped as their
