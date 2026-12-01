@@ -2061,6 +2061,7 @@ impl EditorView {
                             color: ui.visuals().text_color(),
                             wrapped: geometry.wrap.is_some(),
                             pixels_per_point: ui.ctx().pixels_per_point(),
+                            atlas: layout::atlas_probe(ui, &metrics.font),
                         });
                         for row in first..last {
                             if let Some(projection) = geometry.diff {

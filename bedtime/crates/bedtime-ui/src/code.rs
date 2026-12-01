@@ -45,6 +45,19 @@ struct LayoutKey {
     palette: SyntaxPalette,
     spans_revision: u64,
     matched: Option<(String, usize)>,
+    atlas: Atlas,
+}
+
+/// A one-letter layout in the view's font, by identity: egui gives the same
+/// one until its fonts change (another family, say), when a kept layout's
+/// glyphs point into a font atlas that's gone.
+#[derive(Clone)]
+struct Atlas(Arc<egui::Galley>);
+
+impl PartialEq for Atlas {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl CodeView {
@@ -166,6 +179,11 @@ impl CodeView {
                 palette: palette.clone(),
                 spans_revision,
                 matched: matched.clone(),
+                atlas: Atlas(ui.painter().layout_no_wrap(
+                    "M".into(),
+                    font.clone(),
+                    egui::Color32::TRANSPARENT,
+                )),
             };
             if let Some((cached, galley)) = layout.as_ref()
                 && *cached == key
