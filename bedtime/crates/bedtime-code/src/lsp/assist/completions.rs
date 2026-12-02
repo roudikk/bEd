@@ -66,6 +66,19 @@ pub(super) struct CompletionSession {
     /// `list` is a remembered one, shown while the server's comes: an item
     /// chosen from it waits for that.
     remembered: bool,
+    /// Its word is an anchored completion's (`AnchoredCompletions`): any
+    /// characters but a value's delimiters.
+    loose: bool,
+    /// `anchored_changed()`'s count when it was last asked.
+    epoch: u64,
+}
+
+/// What an anchored completion's list needs between frames: where the caret
+/// was when last typed at, and the last `anchored_changed()` seen.
+#[derive(Default)]
+pub(super) struct AnchoredState {
+    typed_at: Option<usize>,
+    epoch: u64,
 }
 
 /// The lists a server gave after a receiver (`listState.`), at most
@@ -157,12 +170,19 @@ impl CompletionSession {
             return None;
         }
         let word = text.range_text(self.anchor..caret);
-        (word.chars().all(is_word) && (self.open_empty || !word.is_empty())).then_some(word)
+        let fits = if self.loose { word.chars().all(is_loose) } else { word.chars().all(is_word) };
+        (fits && (self.open_empty || !word.is_empty())).then_some(word)
     }
 }
 
 pub(super) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// A character of an anchored completion's word: a crate's name (`-`), a
+/// version (`^1.0`): anything but whitespace and a value's delimiters.
+fn is_loose(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, '"' | '\'' | ',' | '[' | ']' | '{' | '}' | '=' | '#')
 }
 
 /// Where the word ending at `byte` starts.
@@ -320,20 +340,58 @@ pub struct LocalCompletions(
     pub Vec<fn(&std::path::Path, &TextBuffer, usize) -> Vec<LocalCompletion>>,
 );
 
+/// Completions of bEd's own whose word isn't the word before the caret but
+/// their `range` (a version in a string, `"1.0.2`; a crate's name, `serde-j`):
+/// the list opens on any character typed there (a quote, a digit), stays
+/// open while the range's characters are typed, and is filtered by them.
+/// A provider that finds more later (from the network) says so with
+/// [`anchored_changed`], and the list is asked again.
+#[derive(Resource, Default)]
+pub struct AnchoredCompletions(
+    pub Vec<fn(&std::path::Path, &TextBuffer, usize) -> Vec<LocalCompletion>>,
+);
+
+static ANCHORED_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An anchored provider has more to offer than when it was last asked: an
+/// open list is asked again (and one that closed for want of items, where
+/// it was typed, opens).
+pub fn anchored_changed() {
+    ANCHORED_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn anchored_epoch() -> u64 {
+    ANCHORED_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Where an anchored completion's word at `caret` starts, if any provider
+/// has completions there.
+fn anchored_start(world: &World, panel: Entity, text: &TextBuffer, caret: usize) -> Option<usize> {
+    let providers = world.get_resource::<AnchoredCompletions>()?;
+    let file = world
+        .get::<bedtime_workbench::DocumentReference>(panel)
+        .and_then(|reference| world.bedtime().document_file(reference.document()))?;
+    providers
+        .0
+        .iter()
+        .flat_map(|provider| provider(&file, text, caret))
+        .map(|completion| completion.range.start)
+        .min()
+}
+
 /// The local completions for `list`'s file, as server entries.
 pub(super) fn local(world: &World, panel: Entity, list: &Completions) -> Vec<CompletionEntry> {
-    let Some(providers) = world.get_resource::<LocalCompletions>() else {
-        return Vec::new();
-    };
     let Some(file) = world
         .get::<bedtime_workbench::DocumentReference>(panel)
         .and_then(|reference| world.bedtime().document_file(reference.document()))
     else {
         return Vec::new();
     };
-    providers
-        .0
+    let plain = world.get_resource::<LocalCompletions>().map(|p| p.0.clone()).unwrap_or_default();
+    let anchored = world.get_resource::<AnchoredCompletions>().map(|p| p.0.clone()).unwrap_or_default();
+    plain
         .iter()
+        .chain(&anchored)
         .flat_map(|provider| provider(&file, &list.source, list.byte))
         .map(|completion| {
             // Shown at the right (without a server's label details).
@@ -464,10 +522,28 @@ pub(super) fn update(
     let Some(text) = text else {
         return;
     };
+    // An anchored completion's list (a version in a string): opened by
+    // anything typed where a provider has items, or, where it was typed,
+    // once a provider has found more (crates.io answered).
+    let epoch = anchored_epoch();
+    if output.typed.is_some() {
+        state.anchored.typed_at = Some(caret);
+    }
+    let reopen = epoch != state.anchored.epoch
+        && state.completion.is_none()
+        && state.anchored.typed_at == Some(caret);
+    state.anchored.epoch = epoch;
+    let anchored = (live
+        && collapsed
+        && state.completion.is_none()
+        && (output.typed.is_some() || output.completion_requested || reopen))
+        .then(|| anchored_start(world, panel, &text, caret))
+        .flatten();
     // Without a server that completes (none, or one still starting), bEd's
     // own entries alone: only where there are some.
     let activity = activity.filter(|a| a.supports_completion);
     if activity.is_none()
+        && anchored.is_none()
         && state.completion.is_none()
         && (output.typed.is_none() && !output.completion_requested
             || local(
@@ -498,16 +574,22 @@ pub(super) fn update(
     let saving = world
         .get_resource::<bedtime_workbench::PowerSaveMode>()
         .is_some_and(|mode| mode.0);
-    if requested || (!saving && state.completion.is_none() && (trigger.is_some() || typed_word)) {
-        let anchor = if trigger.is_some() && !requested {
+    if requested
+        || anchored.is_some()
+        || (!saving && state.completion.is_none() && (trigger.is_some() || typed_word))
+    {
+        let anchor = if let Some(start) = anchored {
+            start
+        } else if trigger.is_some() && !requested {
             caret
         } else {
             word_start(&text, caret)
         };
-        // A number isn't a name to complete.
-        let number = text
-            .range_text(anchor..caret)
-            .starts_with(|c: char| c.is_ascii_digit());
+        // A number isn't a name to complete (a version is).
+        let number = anchored.is_none()
+            && text
+                .range_text(anchor..caret)
+                .starts_with(|c: char| c.is_ascii_digit());
         if requested || !number {
             let session = state.completion.get_or_insert_with(|| CompletionSession {
                 anchor,
@@ -527,8 +609,10 @@ pub(super) fn update(
                 accepting: None,
                 remember_as: None,
                 remembered: false,
+                loose: anchored.is_some(),
+                epoch,
             });
-            session.open_empty |= requested || trigger.is_some();
+            session.open_empty |= requested || trigger.is_some() || anchored.is_some();
             let context = completion_context(trigger.map(String::as_str), false);
             if !ask(world, panel, session, &state.memory, &text, caret, context, requested, now) {
                 clear(world, panel, state);
@@ -539,6 +623,11 @@ pub(super) fn update(
     let Some(session) = &mut state.completion else {
         return;
     };
+    // Its provider found more since: asked again.
+    if session.loose && session.epoch != epoch && session.pending.is_none() {
+        ask(world, panel, session, &state.memory, &text, caret, completion_context(None, true), false, now);
+        session.filtered = None;
+    }
     let word = text.range_text(session.anchor..caret);
     // The server's list wasn't all of it: ask again for the word as it is
     // (one request at a time, so typing doesn't starve the answer; the last
@@ -643,6 +732,12 @@ fn ask(
     };
     let items = local(world, panel, &interim);
     let has_local = !items.is_empty();
+    session.epoch = anchored_epoch();
+    // An anchored completion's word starts where its items' do.
+    if let Some(start) = anchored_start(world, panel, text, caret) {
+        session.anchor = start;
+        session.loose = true;
+    }
     if has_local {
         session.list = Some(Completions { items, ..interim });
         session.filtered = None;

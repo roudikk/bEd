@@ -69,6 +69,8 @@ pub use bedtime_notes as notes;
 pub use bedtime_compose as compose;
 #[cfg(feature = "bevy_editor")]
 pub use bedtime_bevy as bevy_editor;
+#[cfg(feature = "cargo_manifests")]
+pub use bedtime_cargo as cargo_manifests;
 #[cfg(feature = "persistence")]
 pub use bedtime_persistence as persistence;
 #[cfg(feature = "schedules")]

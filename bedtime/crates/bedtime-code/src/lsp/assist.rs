@@ -4,7 +4,7 @@
 //! the text). An accepted completion is queued into the editor, which checks
 //! it is still current before applying it.
 mod completions;
-pub use completions::{LocalCompletion, LocalCompletions};
+pub use completions::{AnchoredCompletions, LocalCompletion, LocalCompletions, anchored_changed};
 mod parameters;
 
 use super::{
@@ -37,6 +37,7 @@ pub(crate) struct Assist {
     documentation_rect: Option<egui::Rect>,
     /// The lists the server gave after `receiver.`, shown at once next time.
     memory: completions::Memory,
+    anchored: completions::AnchoredState,
 }
 
 /// Whether `panel`'s queries are the editor's own (its answers come here).

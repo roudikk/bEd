@@ -32,7 +32,7 @@ pub use actions::{
     ask_symbols, run_command, show_places, apply_workspace_edit, LocalAction, LocalCodeActions,
 };
 pub(crate) mod assist;
-pub use assist::{LocalCompletion, LocalCompletions};
+pub use assist::{AnchoredCompletions, LocalCompletion, LocalCompletions, anchored_changed};
 mod documentation;
 mod documents;
 mod quick;

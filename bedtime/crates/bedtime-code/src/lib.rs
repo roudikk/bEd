@@ -32,7 +32,7 @@ pub use editor::{
 };
 pub use editor::{
     ASIDE_SWITCH_WIDTH, AsideMode, Baseline, BlameCommit, EditorAside, FileBlame, LineBaselines,
-    ClickClaims, CloseComparison, CodePlugin, ComparisonRequest, EditorComparison, TransientComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
+    ClickClaims, CloseComparison, GutterLink, GutterLinks, LocalInlayHints, CodePlugin, ComparisonRequest, EditorComparison, TransientComparison, EditorDefaults, EditorPanel, ToggleWordWrap,
     SymbolClicked, draw_editor, navigate_change, scroll_line_to_top,
 };
 pub use goto::{GoToLine, RecentFiles, Switcher};

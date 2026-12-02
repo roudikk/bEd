@@ -986,6 +986,19 @@ fn gutter_marks(
         }
         marks.sort_by_key(|mark| mark.line);
     }
+    // Links another plugin put on the document (a manifest's crates).
+    if let Some(links) = world.get::<crate::editor::GutterLinks>(document.entity()) {
+        for link in &links.0 {
+            if marks.iter().all(|mark| mark.line != link.line) {
+                marks.push(GutterMark {
+                    line: link.line,
+                    kind: GutterMarkKind::Link,
+                    tooltip: link.tooltip.clone(),
+                });
+            }
+        }
+        marks.sort_by_key(|mark| mark.line);
+    }
     if editor.view.marks != marks {
         editor.view.marks = marks;
     }
@@ -1430,7 +1443,12 @@ fn draw(
     editor.view.language_tools = server || claimed();
     editor.view.inlay_hints = world
         .get::<crate::lsp::DocumentServer>(document.entity())
-        .and_then(|server| server.inlay_hints.clone());
+        .and_then(|server| server.inlay_hints.clone())
+        .or_else(|| {
+            world
+                .get::<crate::editor::LocalInlayHints>(document.entity())
+                .map(|hints| hints.0.clone())
+        });
     editor.view.code_lens = world
         .get::<crate::lsp::DocumentServer>(document.entity())
         .and_then(|server| server.code_lens.clone());
@@ -1515,7 +1533,18 @@ fn draw(
         && let Some(index) = output.mark_clicked
         && let Some(mark) = editor.view.marks.get(index)
     {
-        if mark.kind == crate::editor::GutterMarkKind::Implemented {
+        if mark.kind == crate::editor::GutterMarkKind::Link {
+            let url = session
+                .world
+                .get::<crate::editor::GutterLinks>(document.entity())
+                .and_then(|links| links.0.iter().find(|link| link.line == mark.line))
+                .map(|link| link.url.clone());
+            if let Some(url) = url
+                && let Err(error) = bedtime_ui::LinksWorldExt::open_externally_from(session.world, &url, panel)
+            {
+                session.world.bedtime_mut().notify(Notification::warning(error));
+            }
+        } else if mark.kind == crate::editor::GutterMarkKind::Implemented {
             implementations_at = editor
                 .implementables
                 .1

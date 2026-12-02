@@ -28,6 +28,8 @@ code = ["dep:bedtime-code", "workbench", "filesystem"]
 # The Bevy Editor: a Bevy project's game run with bEd's agent in it, its world
 # shown and edited (scene and game views, hierarchy, inspector).
 bevy_editor = ["dep:bedtime-bevy", "workbench"]
+# Cargo manifests: crates, versions and features completed, crates.io links.
+cargo_manifests = ["dep:bedtime-cargo", "code"]
 # Compose previews of Kotlin files.
 compose = ["dep:bedtime-compose", "code"]
 # Terminal panels.
@@ -120,6 +122,7 @@ bedtime-model = { workspace = true, optional = true }
 bedtime-notes = { workspace = true, optional = true }
 bedtime-compose = { workspace = true, optional = true }
 bedtime-bevy = { workspace = true, optional = true }
+bedtime-cargo = { workspace = true, optional = true }
 bedtime-schedules = { workspace = true, optional = true }
 bedtime-search = { workspace = true, optional = true }
 bedtime-sqlite = { workspace = true, optional = true }

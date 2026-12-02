@@ -459,6 +459,26 @@ pub enum GutterMarkKind {
     Failed,
     /// IntelliJ's "Is implemented by": an interface, trait or open member.
     Implemented,
+    /// A link out (a dependency's page): its `GutterLinks` entry's URL.
+    Link,
+}
+
+/// On a document: inlay hints of bEd's own (a manifest's newer versions),
+/// shown where its language server gives none.
+#[derive(Component, Clone, Debug)]
+pub struct LocalInlayHints(pub std::sync::Arc<InlayHints>);
+
+/// On a document: links in its gutter, each on a line (a manifest's
+/// dependencies, to their pages), set by whoever knows them. A click opens
+/// the URL; the tooltip says what it is.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct GutterLinks(pub Vec<GutterLink>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GutterLink {
+    pub line: usize,
+    pub tooltip: String,
+    pub url: String,
 }
 impl Navigation {
     /// Zero-based logical line. Reveal-only preserves the view's caret.
@@ -4749,6 +4769,7 @@ fn paint_mark(painter: &egui::Painter, center: egui::Pos2, line: f32, kind: Gutt
         GutterMarkKind::Run | GutterMarkKind::Passed => green,
         GutterMarkKind::Failed => red,
         GutterMarkKind::Implemented => egui::Color32::from_rgb(0x4D, 0xB6, 0xAC),
+        GutterMarkKind::Link => egui::Color32::from_rgb(0xE0, 0x8E, 0x45),
     };
     let s = (line / 16.0).clamp(0.75, 3.0);
     if hovered {
@@ -4788,6 +4809,30 @@ fn paint_mark(painter: &egui::Painter, center: egui::Pos2, line: f32, kind: Gutt
                     center + egui::vec2(-2.4, 0.6) * s,
                     center + egui::vec2(0.0, 3.0) * s,
                     center + egui::vec2(2.4, 0.6) * s,
+                ],
+                stroke,
+            );
+        }
+        GutterMarkKind::Link => {
+            // A box with an arrow out of its corner: "opens elsewhere".
+            let stroke = egui::Stroke::new(1.3 * s, ink);
+            let (l, t, r, b) = (-4.5 * s, -3.0 * s, 3.0 * s, 4.5 * s);
+            painter.line(
+                vec![
+                    center + egui::vec2(-1.0 * s, t),
+                    center + egui::vec2(l, t),
+                    center + egui::vec2(l, b),
+                    center + egui::vec2(r, b),
+                    center + egui::vec2(r, 1.0 * s),
+                ],
+                stroke,
+            );
+            painter.line_segment([center + egui::vec2(-0.5, 0.5) * s, center + egui::vec2(4.5, -4.5) * s], stroke);
+            painter.line(
+                vec![
+                    center + egui::vec2(1.0, -4.5) * s,
+                    center + egui::vec2(4.5, -4.5) * s,
+                    center + egui::vec2(4.5, -1.0) * s,
                 ],
                 stroke,
             );
