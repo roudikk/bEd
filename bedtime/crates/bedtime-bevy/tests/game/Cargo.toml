@@ -1,0 +1,18 @@
+# A small Bevy game for the editor's live test (tests/live.rs). Its own
+# workspace: bEd's doesn't build it.
+[workspace]
+
+[package]
+name = "bed-editor-sample"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy = "0.20"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

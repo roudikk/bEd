@@ -69,6 +69,8 @@ impl PluginGroup for BedPlugins {
             // and usage.
             .add(bedtime::claude::ClaudePlugin)
             .add(bedtime::compose::ComposePreviewPlugin)
+            // The Bevy Editor: Bevy projects' games, run and edited.
+            .add(bedtime::bevy_editor::BevyEditorPlugin)
             .add(bedtime::hex::HexPlugin)
             .add(bedtime::image::ImagePlugin)
             .add(bedtime::model::ModelViewerPlugin)

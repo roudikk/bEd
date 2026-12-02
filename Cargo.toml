@@ -31,7 +31,7 @@ bedtime = { workspace = true, features = [
     "markdown", "datatree", "table", "sqlite", "diagram", "hex",
     "image", "audio", "video", "model", "font",
     "http_client", "web", "notes", "schedules", "mascots",
-    "cat", "frame_rate", "compose", "gradle", "copilot", "claude", "debug",
+    "cat", "frame_rate", "compose", "gradle", "copilot", "claude", "debug", "bevy_editor",
 ] }
 bevy_egui.workspace = true
 bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_winit", "bevy_log", "png", "keyboard", "mouse", "x11", "wayland"] }
@@ -92,6 +92,7 @@ members = [
     "bedtime/crates/bedtime-claude",
     "bedtime/crates/bedtime-host",
     "bedtime/crates/bedtime-debug",
+    "bedtime/crates/bedtime-bevy",
 ]
 default-members = ["."]
 exclude = ["vendor/arboard", "vendor/egui", "vendor/epaint", "vendor/rio-vt", "vendor/bevy_egui"]
@@ -151,6 +152,7 @@ bedtime-copilot = { path = "bedtime/crates/bedtime-copilot" }
 bedtime-claude = { path = "bedtime/crates/bedtime-claude" }
 bedtime-host = { path = "bedtime/crates/bedtime-host" }
 bedtime-debug = { path = "bedtime/crates/bedtime-debug" }
+bedtime-bevy = { path = "bedtime/crates/bedtime-bevy" }
 wgpu = "=30.0.2"
 bevy = { version = "=0.20.1", default-features = false }
 egui = "=0.36.2"

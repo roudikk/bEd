@@ -532,6 +532,7 @@ version = "0.1.0"
 dependencies = [
  "bedtime-audio",
  "bedtime-automation",
+ "bedtime-bevy",
  "bedtime-cat",
  "bedtime-claude",
  "bedtime-code",
@@ -590,6 +591,19 @@ dependencies = [
  "bevy_egui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bedtime-bevy"
+version = "0.1.0"
+dependencies = [
+ "bedtime-persistence",
+ "bedtime-ui",
+ "bedtime-workbench",
+ "bevy",
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

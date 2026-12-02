@@ -1,0 +1,16 @@
+[package]
+name = "bedtime-bevy"
+version.workspace = true
+edition = "2024"
+publish = false
+license.workspace = true
+description = "A visual editor for Bevy games: runs a project's game with bEd's agent in it, and shows and edits its world (scene and game views, hierarchy, inspector, gizmos)"
+
+[dependencies]
+bedtime-ui.workspace = true
+bedtime-workbench = { workspace = true, features = ["persistence"] }
+bedtime-persistence.workspace = true
+bevy = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+toml = { workspace = true, features = ["std", "parse", "serde", "display", "preserve_order"] }
